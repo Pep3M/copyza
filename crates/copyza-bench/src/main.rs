@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! `copyza-bench`: corpus reproducible y comparativa contra otros copiadores.
+//!
+//! ```text
+//! copyza-bench corpus --dir /ruta/corpus --escala 0.1
+//! copyza-bench herramientas
+//! copyza-bench run --corpus /ruta/corpus --destino /otro/disco/bench
+//! ```
+
+mod comparar;
+mod corpus;
+mod rng;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+use corpus::Conjunto;
+
+#[derive(Parser)]
+#[command(
+    name = "copyza-bench",
+    version,
+    about = "Corpus y comparativas de Copyza"
+)]
+struct Cli {
+    #[command(subcommand)]
+    orden: Orden,
+}
+
+#[derive(Subcommand)]
+enum Orden {
+    /// Genera el corpus (o lo reutiliza si ya está generado con los mismos parámetros).
+    Corpus {
+        /// Carpeta donde se crea el corpus.
+        #[arg(long)]
+        dir: PathBuf,
+        /// Conjuntos a generar (por defecto, todos).
+        #[arg(long = "conjunto", value_enum)]
+        conjuntos: Vec<Conjunto>,
+        #[arg(long, default_value_t = 1)]
+        semilla: u64,
+        /// 1.0 = tamaño completo (~15 GiB y 100 000 ficheros pequeños); 0.1 para pruebas rápidas.
+        #[arg(long, default_value_t = 1.0)]
+        escala: f64,
+        /// Regenera aunque ya exista.
+        #[arg(long)]
+        forzar: bool,
+    },
+    /// Lista los copiadores del catálogo para este sistema y si están instalados.
+    Herramientas {
+        #[arg(long)]
+        herramientas: Option<PathBuf>,
+    },
+    /// Cronometra cada copiador sobre cada conjunto.
+    Run {
+        #[arg(long)]
+        corpus: PathBuf,
+        /// Carpeta de destino (idealmente en el disco que se quiere medir).
+        #[arg(long)]
+        destino: PathBuf,
+        #[arg(long = "conjunto", value_enum)]
+        conjuntos: Vec<Conjunto>,
+        /// Solo estas herramientas (por nombre del catálogo).
+        #[arg(long = "herramienta")]
+        solo: Vec<String>,
+        /// Catálogo alternativo en TOML.
+        #[arg(long)]
+        herramientas: Option<PathBuf>,
+        #[arg(long, default_value_t = 3)]
+        repeticiones: u32,
+        /// Vacía la caché antes de cada copia (Linux y macOS; necesita sudo sin contraseña).
+        #[arg(long)]
+        vaciar_cache: bool,
+        /// Además de nombres y tamaños, compara el contenido con BLAKE3.
+        #[arg(long)]
+        verificar: bool,
+        /// No esperar a que los datos lleguen al disco al terminar cada copia.
+        #[arg(long)]
+        sin_sync: bool,
+        #[arg(long, default_value = "bench-results")]
+        salida: PathBuf,
+        /// Descripción libre de la máquina («NVMe Crucial P3, Btrfs, Ryzen 7»).
+        #[arg(long)]
+        maquina: Option<String>,
+    },
+}
+
+fn conjuntos_o_todos(v: Vec<Conjunto>) -> Vec<Conjunto> {
+    if v.is_empty() {
+        Conjunto::TODOS.to_vec()
+    } else {
+        v
+    }
+}
+
+fn principal() -> Result<(), String> {
+    match Cli::parse().orden {
+        Orden::Corpus {
+            dir,
+            conjuntos,
+            semilla,
+            escala,
+            forzar,
+        } => {
+            if !(escala > 0.0 && escala <= 10.0) {
+                return Err("la escala debe estar entre 0 y 10".into());
+            }
+            for c in conjuntos_o_todos(conjuntos) {
+                corpus::generar(&dir, c, semilla, escala, forzar).map_err(|e| e.to_string())?;
+            }
+        }
+        Orden::Herramientas { herramientas } => {
+            let lista = comparar::cargar(herramientas.as_deref()).map_err(|e| e.to_string())?;
+            for h in lista {
+                let estado = if h.manual {
+                    "manual".to_string()
+                } else {
+                    match comparar::buscar(&h.comando[0]) {
+                        Some(p) => format!("ok ({})", p.display()),
+                        None => "no instalada".to_string(),
+                    }
+                };
+                println!("{:<16} {:<40} {}", h.nombre, estado, h.descripcion);
+            }
+        }
+        Orden::Run {
+            corpus,
+            destino,
+            conjuntos,
+            solo,
+            herramientas,
+            repeticiones,
+            vaciar_cache,
+            verificar,
+            sin_sync,
+            salida,
+            maquina,
+        } => {
+            let mut lista = comparar::cargar(herramientas.as_deref()).map_err(|e| e.to_string())?;
+            if !solo.is_empty() {
+                if let Some(x) = solo.iter().find(|n| !lista.iter().any(|h| &h.nombre == *n)) {
+                    return Err(format!(
+                        "la herramienta «{x}» no está en el catálogo de este sistema"
+                    ));
+                }
+                lista.retain(|h| solo.contains(&h.nombre));
+            } else {
+                lista.retain(|h| !h.manual);
+            }
+            lista.retain(|h| {
+                let hay = comparar::buscar(&h.comando[0]).is_some();
+                if !hay {
+                    eprintln!("· se salta {}: no está instalada", h.nombre);
+                }
+                hay
+            });
+            if lista.is_empty() {
+                return Err("no hay ninguna herramienta instalada que medir".into());
+            }
+            comparar::ejecutar(comparar::Opciones {
+                corpus: &corpus,
+                destino: &destino,
+                conjuntos: conjuntos_o_todos(conjuntos),
+                herramientas: lista,
+                repeticiones: repeticiones.max(1),
+                vaciar_cache,
+                verificar,
+                sync: !sin_sync,
+                salida: &salida,
+                maquina: maquina.as_deref(),
+            })
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match principal() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("copyza-bench: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

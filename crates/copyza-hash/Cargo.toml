@@ -1,0 +1,15 @@
+[package]
+name = "copyza-hash"
+description = "Hash en flujo (BLAKE3, XXH3, SHA-256) y manifiestos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

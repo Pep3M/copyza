@@ -1,0 +1,19 @@
+[package]
+name = "copyza-cli"
+description = "Binario copyza: copiar, mover y verificar desde la terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "copyza"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

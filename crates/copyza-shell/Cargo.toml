@@ -1,0 +1,15 @@
+[package]
+name = "copyza-shell"
+description = "Integración con Explorador, Finder, Nautilus, Dolphin, Thunar y Nemo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

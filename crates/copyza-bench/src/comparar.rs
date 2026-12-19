@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Ejecuta cada copiador sobre cada conjunto del corpus, cronometra y comprueba
+//! que la copia sea completa.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::corpus::{Conjunto, Manifiesto, bytes_humanos};
+
+const CATALOGO: &str = include_str!("../herramientas.toml");
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Herramienta {
+    pub nombre: String,
+    pub descripcion: String,
+    pub sistemas: Vec<String>,
+    pub comando: Vec<String>,
+    #[serde(default)]
+    pub codigos_ok: Option<Vec<i32>>,
+    #[serde(default)]
+    pub manual: bool,
+}
+
+#[derive(Deserialize)]
+struct Catalogo {
+    herramienta: Vec<Herramienta>,
+}
+
+pub fn sistema_actual() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "macos",
+        "windows" => "windows",
+        _ => "linux",
+    }
+}
+
+pub fn cargar(fichero: Option<&Path>) -> io::Result<Vec<Herramienta>> {
+    let texto = match fichero {
+        Some(f) => fs::read_to_string(f)?,
+        None => CATALOGO.to_string(),
+    };
+    let c: Catalogo = toml::from_str(&texto)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    Ok(c.herramienta
+        .into_iter()
+        .filter(|h| h.sistemas.iter().any(|s| s == sistema_actual()))
+        .collect())
+}
+
+/// Busca un programa en el PATH (y con las extensiones de PATHEXT en Windows).
+pub fn buscar(programa: &str) -> Option<PathBuf> {
+    let p = Path::new(programa);
+    if p.components().count() > 1 {
+        return p.is_file().then(|| p.to_path_buf());
+    }
+    let exts: Vec<String> = if cfg!(windows) {
+        let mut v = vec![String::new()];
+        v.extend(
+            std::env::var("PATHEXT")
+                .unwrap_or(".EXE;.BAT;.CMD".into())
+                .split(';')
+                .map(str::to_lowercase),
+        );
+        v
+    } else {
+        vec![String::new()]
+    };
+    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|dir| {
+        exts.iter()
+            .map(|e| dir.join(format!("{programa}{e}")))
+            .find(|c| c.is_file())
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct Medida {
+    pub herramienta: String,
+    pub conjunto: Conjunto,
+    pub repeticion: u32,
+    pub segundos: f64,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct Informe<'a> {
+    fecha_unix: u64,
+    sistema: &'static str,
+    arquitectura: &'static str,
+    nucleo: Option<String>,
+    maquina: Option<&'a str>,
+    cache_vaciada: bool,
+    incluye_sync: bool,
+    corpus: Vec<Manifiesto>,
+    medidas: &'a [Medida],
+}
+
+pub struct Opciones<'a> {
+    pub corpus: &'a Path,
+    pub destino: &'a Path,
+    pub conjuntos: Vec<Conjunto>,
+    pub herramientas: Vec<Herramienta>,
+    pub repeticiones: u32,
+    pub vaciar_cache: bool,
+    pub verificar: bool,
+    pub sync: bool,
+    pub salida: &'a Path,
+    pub maquina: Option<&'a str>,
+}
+
+fn ejecutar_silencioso(prog: &str, args: &[&str]) -> bool {
+    Command::new(prog)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn sincronizar() {
+    if cfg!(unix) {
+        ejecutar_silencioso("sync", &[]);
+    }
+}
+
+/// Vacía la caché de páginas para que la lectura del origen salga del disco.
+/// Necesita sudo sin contraseña; si no lo hay, devuelve false.
+fn vaciar_cache() -> bool {
+    match sistema_actual() {
+        "linux" => ejecutar_silencioso(
+            "sudo",
+            &[
+                "-n",
+                "sh",
+                "-c",
+                "sync && echo 3 > /proc/sys/vm/drop_caches",
+            ],
+        ),
+        "macos" => ejecutar_silencioso("sudo", &["-n", "purge"]),
+        _ => false,
+    }
+}
+
+fn texto_ruta(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+fn medir(h: &Herramienta, origen: &Path, destino: &Path, sync: bool) -> Result<f64, String> {
+    let padre = destino.parent().unwrap_or(destino);
+    let args: Vec<String> = h
+        .comando
+        .iter()
+        .map(|a| {
+            a.replace("{origen}", &texto_ruta(origen))
+                .replace("{destino}", &texto_ruta(destino))
+                .replace("{padre_destino}", &texto_ruta(padre))
+        })
+        .collect();
+    let inicio = Instant::now();
+    let salida = Command::new(&args[0])
+        .args(&args[1..])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("no se pudo lanzar {}: {e}", args[0]))?;
+    // Sin el sync, una herramienta que deja los datos en la caché parecería más rápida.
+    if sync {
+        sincronizar();
+    }
+    let segundos = inicio.elapsed().as_secs_f64();
+    let codigo = salida.status.code().unwrap_or(-1);
+    let ok = match &h.codigos_ok {
+        Some(v) => v.contains(&codigo),
+        None => codigo == 0,
+    };
+    if ok {
+        Ok(segundos)
+    } else {
+        let err = String::from_utf8_lossy(&salida.stderr);
+        Err(format!(
+            "código {codigo}: {}",
+            err.lines().take(3).collect::<Vec<_>>().join(" | ")
+        ))
+    }
+}
+
+/// Lista ficheros y directorios de un árbol (ruta relativa con `/`, tamaño).
+/// Los directorios acaban en `/` y tienen tamaño 0.
+fn listar(raiz: &Path) -> io::Result<Vec<(String, u64)>> {
+    let mut out = Vec::new();
+    let mut pila = vec![raiz.to_path_buf()];
+    while let Some(d) = pila.pop() {
+        for e in fs::read_dir(&d)? {
+            let e = e?;
+            let tipo = e.file_type()?;
+            let rel = e
+                .path()
+                .strip_prefix(raiz)
+                .map_err(io::Error::other)?
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            if tipo.is_dir() {
+                // Los directorios también cuentan: una copia sin los vacíos está incompleta.
+                out.push((format!("{rel}/"), 0));
+                pila.push(e.path());
+            } else {
+                out.push((rel, e.metadata()?.len()));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+fn hash(p: &Path) -> io::Result<blake3::Hash> {
+    let mut h = blake3::Hasher::new();
+    h.update_reader(fs::File::open(p)?)?;
+    Ok(h.finalize())
+}
+
+/// Comprueba que la copia tenga los mismos ficheros y tamaños (y, si se pide, el mismo contenido).
+fn comprobar(origen: &Path, destino: &Path, contenido: bool) -> Result<(), String> {
+    let a = listar(origen).map_err(|e| format!("listando el origen: {e}"))?;
+    let b = listar(destino).map_err(|e| format!("listando el destino: {e}"))?;
+    if a != b {
+        // Las dos listas están ordenadas: la primera posición distinta dice qué falta o sobra.
+        let distinto = a.iter().zip(&b).find(|(x, y)| x != y);
+        let detalle = match distinto {
+            Some((x, y)) => format!("origen {:?} frente a destino {:?}", x, y),
+            None if b.len() < a.len() => "al destino le faltan entradas al final".to_string(),
+            None => "al destino le sobran entradas al final".to_string(),
+        };
+        return Err(format!(
+            "copia incompleta: {} entradas en el origen y {} en el destino; {detalle}",
+            a.len(),
+            b.len()
+        ));
+    }
+    if !contenido {
+        return Ok(());
+    }
+    let error = Mutex::new(None);
+    let siguiente = std::sync::atomic::AtomicUsize::new(0);
+    let hilos = std::thread::available_parallelism().map_or(4, |n| n.get());
+    std::thread::scope(|s| {
+        for _ in 0..hilos {
+            s.spawn(|| {
+                while let Some((rel, _)) =
+                    a.get(siguiente.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    if rel.ends_with('/') {
+                        continue;
+                    }
+                    let iguales = match (hash(&origen.join(rel)), hash(&destino.join(rel))) {
+                        (Ok(x), Ok(y)) => x == y,
+                        _ => false,
+                    };
+                    if !iguales {
+                        error
+                            .lock()
+                            .expect("mutex")
+                            .get_or_insert_with(|| format!("contenido distinto: {rel}"));
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    match error.into_inner().expect("mutex") {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+fn borrar(p: &Path) {
+    if p.exists() {
+        let _ = fs::remove_dir_all(p);
+    }
+}
+
+fn mediana(v: &mut [f64]) -> f64 {
+    v.sort_by(f64::total_cmp);
+    let n = v.len();
+    if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        (v[n / 2 - 1] + v[n / 2]) / 2.0
+    }
+}
+
+pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
+    fs::create_dir_all(o.destino)?;
+    fs::create_dir_all(o.salida)?;
+    let mut manifiestos = Vec::new();
+    for &c in &o.conjuntos {
+        match Manifiesto::leer(o.corpus, c) {
+            Some(m) => manifiestos.push(m),
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!(
+                        "falta el conjunto «{}»: genera el corpus primero con `copyza-bench corpus`",
+                        c.nombre()
+                    ),
+                ));
+            }
+        }
+    }
+
+    let mut cache_vaciada = o.vaciar_cache;
+    if o.vaciar_cache && !vaciar_cache() {
+        eprintln!(
+            "aviso: no se pudo vaciar la caché (hace falta sudo sin contraseña); se mide con caché caliente"
+        );
+        cache_vaciada = false;
+    }
+
+    let mut medidas = Vec::new();
+    for m in &manifiestos {
+        let origen = fs::canonicalize(o.corpus.join(m.conjunto.nombre()))?;
+        eprintln!(
+            "\n== {} ({} ficheros, {}) ==",
+            m.conjunto.nombre(),
+            m.ficheros,
+            bytes_humanos(m.bytes)
+        );
+        for h in &o.herramientas {
+            for rep in 1..=o.repeticiones {
+                let destino = fs::canonicalize(o.destino)?.join(format!(
+                    "{}-{}",
+                    m.conjunto.nombre(),
+                    h.nombre
+                ));
+                borrar(&destino);
+                sincronizar();
+                if cache_vaciada {
+                    vaciar_cache();
+                }
+                let r = medir(h, &origen, &destino, o.sync)
+                    .and_then(|s| comprobar(&origen, &destino, o.verificar).map(|()| s));
+                let (segundos, ok, error) = match r {
+                    Ok(s) => (s, true, None),
+                    Err(e) => (0.0, false, Some(e)),
+                };
+                match &error {
+                    None => eprintln!(
+                        "  {:<16} #{rep}  {:>8.2} s  {:>9.1} MB/s  {:>9.0} ficheros/s",
+                        h.nombre,
+                        segundos,
+                        m.bytes as f64 / 1e6 / segundos,
+                        m.ficheros as f64 / segundos
+                    ),
+                    Some(e) => eprintln!("  {:<16} #{rep}  FALLO: {e}", h.nombre),
+                }
+                medidas.push(Medida {
+                    herramienta: h.nombre.clone(),
+                    conjunto: m.conjunto,
+                    repeticion: rep,
+                    segundos,
+                    ok,
+                    error,
+                });
+                borrar(&destino);
+            }
+        }
+    }
+
+    let fecha = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let nucleo = Command::new("uname")
+        .arg("-r")
+        .output()
+        .ok()
+        .map(|s| String::from_utf8_lossy(&s.stdout).trim().to_string())
+        .filter(|s| !s.is_empty());
+    let informe = Informe {
+        fecha_unix: fecha,
+        sistema: sistema_actual(),
+        arquitectura: std::env::consts::ARCH,
+        nucleo,
+        maquina: o.maquina,
+        cache_vaciada,
+        incluye_sync: o.sync,
+        corpus: manifiestos.clone(),
+        medidas: &medidas,
+    };
+    let fichero = o
+        .salida
+        .join(format!("resultado-{}-{fecha}.json", sistema_actual()));
+    fs::write(&fichero, serde_json::to_string_pretty(&informe)?)?;
+
+    // Resumen en Markdown, listo para pegar en docs/benchmarks.md.
+    println!("\n| Conjunto | Herramienta | Mediana (s) | MB/s | Ficheros/s |");
+    println!("|---|---|---:|---:|---:|");
+    for m in &manifiestos {
+        for h in &o.herramientas {
+            let mut t: Vec<f64> = medidas
+                .iter()
+                .filter(|x| x.conjunto == m.conjunto && x.herramienta == h.nombre && x.ok)
+                .map(|x| x.segundos)
+                .collect();
+            if t.is_empty() {
+                println!("| {} | {} | fallo | | |", m.conjunto.nombre(), h.nombre);
+                continue;
+            }
+            let s = mediana(&mut t);
+            println!(
+                "| {} | {} | {:.2} | {:.0} | {:.0} |",
+                m.conjunto.nombre(),
+                h.nombre,
+                s,
+                m.bytes as f64 / 1e6 / s,
+                m.ficheros as f64 / s
+            );
+        }
+    }
+    eprintln!("\nResultados completos en {}", fichero.display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn el_catalogo_incluido_es_valido() {
+        let c: Catalogo = toml::from_str(CATALOGO).unwrap();
+        assert!(c.herramienta.len() >= 10);
+        for h in &c.herramienta {
+            assert!(!h.comando.is_empty(), "{} sin comando", h.nombre);
+            assert!(
+                h.manual || h.comando.iter().any(|a| a.contains("{origen}")),
+                "{} sin {{origen}}",
+                h.nombre
+            );
+        }
+    }
+
+    #[test]
+    fn mediana_par_e_impar() {
+        assert_eq!(mediana(&mut [3.0, 1.0, 2.0]), 2.0);
+        assert_eq!(mediana(&mut [4.0, 1.0, 2.0, 3.0]), 2.5);
+    }
+
+    #[test]
+    fn detecta_copia_incompleta() {
+        let base = std::env::temp_dir().join(format!("copyza-comprobar-{}", std::process::id()));
+        let (a, b) = (base.join("a"), base.join("b"));
+        fs::create_dir_all(a.join("x")).unwrap();
+        fs::create_dir_all(b.join("x")).unwrap();
+        fs::write(a.join("x/1.txt"), b"hola").unwrap();
+        fs::write(b.join("x/1.txt"), b"hola").unwrap();
+        assert!(comprobar(&a, &b, true).is_ok());
+        fs::write(b.join("x/1.txt"), b"HOLA").unwrap();
+        assert!(comprobar(&a, &b, false).is_ok());
+        assert!(comprobar(&a, &b, true).is_err());
+        fs::write(a.join("2.txt"), b"").unwrap();
+        assert!(comprobar(&a, &b, false).is_err());
+        fs::write(b.join("2.txt"), b"").unwrap();
+        fs::create_dir(a.join("vacio")).unwrap();
+        assert!(
+            comprobar(&a, &b, false).is_err(),
+            "falta un directorio vacío"
+        );
+        fs::remove_dir_all(&base).unwrap();
+    }
+}

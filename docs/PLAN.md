@@ -1,0 +1,145 @@
+# Copyza: plan de construcción
+
+## 1. Contexto
+
+Copiador de ficheros gratuito y multiplataforma (Windows, macOS, cualquier Linux) en Rust, con un diseño que transmita eficiencia, mucha comodidad e información a la carta. Ver [README](../README.md), [PRODUCTO](PRODUCTO.md), [ARQUITECTURA](ARQUITECTURA.md) y la carpeta [investigacion](investigacion/).
+
+Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase acaba en algo usable y medido.
+
+## 2. Objetivos medibles
+
+- Fichero grande SSD→SSD: ≥ 95 % del límite del disco (igual que el mejor).
+- 100 000 ficheros pequeños en NVMe: ≥ 1,5 veces más rápido que Robocopy `/MT` y FastCopy.
+- Muchos ficheros en HDD: ≥ 2 veces más rápido que TeraCopy.
+- Copia + verificación: una sola lectura del origen y verificación real del destino, sin caché.
+- Ficheros pequeños por red de casa con agente: ≥ 10 veces más rápido que copiar a una carpeta SMB.
+- Arranque de la ventana < 200 ms; memoria en reposo < 60 MB.
+- Cero pérdidas de datos: cada copia es reanudable y queda verificada o informada.
+
+## 3. Fases
+
+### Fase 0: cimientos (2 semanas)
+- [x] Confirmar el nombre del proyecto y comprobar que está libre (crates.io, GitHub, dominio).
+- [x] Elegir la licencia (ver Decisiones).
+- [x] Crear el workspace de Cargo con los crates de ARQUITECTURA.md vacíos.
+- [ ] Configurar la CI en GitHub Actions: build y tests en Linux, macOS y Windows (x86_64 y arm64).
+- [x] Configurar clippy, rustfmt, cargo-deny y un MSRV fijado.
+- [x] Montar copyza-bench: corpus reproducible (grandes, 100 000 pequeños, mezcla real, vídeo, código) y script de comparativa.
+- [ ] Medir la línea base en las máquinas propias: cp, rsync, xcp, fcp, Robocopy, FastCopy, TeraCopy, Explorador y Finder.
+- [ ] Hacer el spike de E/S: compio frente a backends propios. Medir y decidir.
+- [ ] Hacer el spike de GUI: la misma ventana de progreso en Tauri 2 y en Slint. Medir arranque, memoria y fluidez, y decidir.
+
+### Fase 1: motor local correcto (4 semanas)
+- [ ] Escáner en flujo que emite trabajo antes de terminar de listar.
+- [ ] Planificador con estrategia por fichero: renombrar, clonar, copia en el kernel o flujo propio.
+- [ ] Clonado en los tres sistemas: FICLONE, clonefile y FSCTL_DUPLICATE_EXTENTS_TO_FILE.
+- [ ] Flujo propio con lectura única: hash BLAKE3 mientras se escribe.
+- [ ] Verificación del destino releyendo sin caché (O_DIRECT, F_NOCACHE, NO_BUFFERING).
+- [ ] Diario persistente que reanude tras matar el proceso o cortar la corriente.
+- [ ] Metadatos: fechas, permisos, atributos, xattrs, ACL, ADS, enlaces simbólicos y ficheros sparse.
+- [ ] Errores sin detener la copia: reintento, saltar e informe final con causa.
+- [ ] Conflictos: saltar idénticos por hash y reglas reemplazar, conservar ambos o más nuevo.
+- [ ] Comprobaciones previas: espacio libre, límite de 4 GB en FAT32 y nombres o rutas inválidos en el destino.
+- [ ] CLI copyza cp, mv y verify con salida humana y JSON.
+- [ ] Tests de integridad con fuzzing de rutas raras, cortes simulados y discos llenos.
+
+### Fase 2: rendimiento local (4 semanas)
+- [ ] Detectar el disco físico de cada volumen (LVM, LUKS, RAID, particiones) y si es HDD, SSD, NVMe o USB.
+- [ ] Cola automática por disco físico: encadenar en el mismo disco y paralelizar entre discos distintos.
+- [ ] Ficheros pequeños en lote con io_uring, IOCP o IoRing y paralelismo ajustado al dispositivo.
+- [ ] Orden físico de lectura en HDD (FIEMAP y FSCTL_GET_RETRIEVAL_POINTERS).
+- [ ] Reserva previa del tamaño y fsync agrupados con el diario como garantía.
+- [ ] Tamaño de bloque y buffers adaptativos, con detección de la caída de velocidad de los USB (caché SLC).
+- [ ] Modo discreto con prioridad de E/S y CPU baja.
+- [ ] Comparativas contra la línea base de la Fase 0 publicadas en docs/benchmarks.md.
+
+### Fase 3: interfaz y comodidad (5 semanas)
+- [ ] Sistema de diseño: tipografía, números tabulares, color de acento, claro y oscuro, y movimiento informativo.
+- [ ] Ventana de copia con los niveles de información 0 a 3 desplegables.
+- [ ] Indicador de qué limita la copia y de la estrategia elegida, explicada en una frase.
+- [ ] Tiempo restante estabilizado y honesto.
+- [ ] Panel de conflictos y errores no modal, con decisiones recordadas.
+- [ ] Vista previa antes de copiar (qué se copia, qué se salta y si cabe).
+- [ ] Bandeja del sistema, arrastrar y soltar, y atajos de teclado.
+- [ ] Al terminar: notificación, expulsar el USB, suspender o apagar, e impedir la suspensión durante la copia.
+- [ ] Historial con búsqueda e informe exportable.
+- [ ] Destinos favoritos y perfiles de copia.
+- [ ] Idiomas español e inglés y revisión de accesibilidad (teclado, lector de pantalla y contraste).
+
+### Fase 4: integración con el sistema (3 semanas)
+- [ ] Windows: menú contextual y sustitución opcional de la copia del Explorador (Ctrl+C / Ctrl+V).
+- [ ] macOS: Finder Sync Extension o Servicios con «Copiar con Copyza».
+- [ ] Linux: acciones para Nautilus, Dolphin, Thunar y Nemo, y apertura desde el portal de ficheros.
+- [ ] Registrar Copyza como manejador de arrastrar y soltar a su icono en cada sistema.
+- [ ] Probar desinstalación limpia, sin dejar el Explorador roto si se quita.
+
+### Fase 5: red entre equipos de casa (6 semanas)
+- [ ] Agente copyza agent por stdio y destinos SSH (como rsync).
+- [ ] Protocolo: saludo, manifiesto, lo que ya tiene el destino, paquetes y confirmaciones.
+- [ ] Empaquetado de ficheros pequeños en flujo continuo y troceado de los grandes.
+- [ ] Compresión zstd con salto por tipo de fichero y muestra de compresibilidad.
+- [ ] Deduplicación: no enviar lo que el destino ya tiene por hash.
+- [ ] Delta por chunking según el contenido para ficheros modificados.
+- [ ] Reanudación por trozo tras cortes de wifi.
+- [ ] Transporte QUIC nativo con varios flujos.
+- [ ] Descubrimiento mDNS y emparejamiento con código y clave fijada.
+- [ ] Interfaz: los equipos emparejados aparecen como destinos.
+
+### Fase 6: optimizador adaptativo (4 semanas)
+- [ ] Métricas por etapa cada 250 ms con ocupación de los buffers entre etapas.
+- [ ] Detección del cuello de botella y su exposición a la interfaz.
+- [ ] Perfiles iniciales por tipo de hardware para copias cortas.
+- [ ] Bucle de control con histéresis para hilos, bloque, nivel de zstd, tamaño de paquete y flujos.
+- [ ] Diccionarios zstd entrenados por lote para ficheros pequeños parecidos.
+- [ ] Ajuste por batería y energía.
+- [ ] Registro de decisiones con su motivo (nivel 3) y exportación JSON.
+- [ ] Validar con la comparativa que cada palanca mejora o se desactiva sola.
+
+### Fase 7: distribución y lanzamiento (3 semanas)
+- [ ] Windows: instalador MSI o MSIX, versión portable, winget y Scoop, y firma de código.
+- [ ] macOS: DMG universal firmado y notarizado, y Homebrew cask.
+- [ ] Linux: AppImage, Flatpak (Flathub), .deb, .rpm y AUR.
+- [ ] Actualizaciones automáticas opcionales y firmadas.
+- [ ] Web del proyecto con comparativas reales y documentación de la CLI.
+- [ ] Beta pública con un canal para informar de fallos.
+- [ ] Versión 1.0.
+
+### Fase 8: integridad avanzada y extras (continuo)
+- [ ] Manifiestos .blake3 y .sha256 y «verificar carpeta contra manifiesto».
+- [ ] Registros de recuperación opcionales (estilo PAR2).
+- [ ] Modo disco dañado para rescatar lo legible con bloques decrecientes.
+- [ ] Modo espejo o sincronización con vista previa obligatoria de borrados.
+- [ ] Copias programadas.
+- [ ] Server-side copy en NAS cuando el sistema no lo use.
+- [ ] NVMe copy offload cuando esté en el kernel.
+- [ ] Destinos en la nube (S3, R2…).
+
+## 4. Riesgos
+
+- **Pérdida de datos por un bug**: es el riesgo que mata el proyecto. Mitigación: diario, escribir en un fichero temporal y renombrar al final, tests de cortes y fuzzing, y beta larga.
+- **Sustituir la copia del Explorador** es delicado y puede romper el Explorador. Mitigación: opcional, desactivable y reversible al desinstalar.
+- **Firma de código**: Apple exige una cuenta de desarrollador (99 USD al año) para notarizar. En Windows, sin firma, SmartScreen asusta al usuario. Opciones: SignPath Foundation (gratis para código abierto) o Azure Trusted Signing.
+- **WebKitGTK en Linux** si se elige Tauri: rendimiento y diferencias visuales. Mitigación: el spike de la Fase 0.
+- **Antivirus en Windows**: limita los ficheros pequeños y no se puede evitar. Mitigación: detectarlo, decirlo al usuario en el nivel 2 y documentar exclusiones.
+- **Alcance**: hay muchas funciones. Mitigación: cada fase entrega algo usable, y la red y el optimizador van después de un copiador local excelente.
+
+## 5. Decisiones
+
+**Tomadas (2026-12-19):**
+- Lenguaje Rust: rendimiento nativo, binario único y multiplataforma.
+- Gratuito y multiplataforma: Windows, macOS y cualquier distro Linux.
+- Hash BLAKE3 por defecto: rápido y paralelizable; SHA-256 para manifiestos compatibles.
+- Compresión zstd: adaptativa y con diccionarios.
+- Primero local, después red: el copiador local tiene que ser excelente antes de la red.
+- Nombre «Copyza» (2026-12-19): libre en crates.io, GitHub, npm, AUR y los dominios .app, .dev, .io, .org y .net. «Calco» estaba ocupado en crates.io, en GitHub y en .app, .dev e .io. copyza.com está aparcado en Sedo.
+- Licencia GPL-3.0-or-later (2026-12-19): que nadie pueda cerrarlo.
+- Repositorio público desde el día 1 (2026-12-19): CI gratis en las tres plataformas.
+
+**Pendientes:**
+- Interfaz: Tauri 2 (diseño web, fácil de pulir, React conocido) frente a Slint (nativo, más ligero). Se decide tras el spike de la Fase 0.
+- Motor de E/S: compio frente a backends propios. Se decide tras el spike de la Fase 0.
+- Diario: redb frente a SQLite.
+- Telemetría: ninguna u opcional y anónima.
+
+**Abiertas:**
+1. ¿Aceptar donaciones (GitHub Sponsors) para cubrir la firma de código?

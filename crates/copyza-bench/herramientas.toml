@@ -1,0 +1,90 @@
+# Copiadores con los que se compara Copyza.
+#
+# - `comando`: argumentos; `{origen}` y `{destino}` se sustituyen por rutas absolutas.
+#   Convención: `{destino}` no existe y la herramienta lo crea con el contenido de `{origen}`.
+# - `sistemas`: linux, macos, windows.
+# - `codigos_ok`: códigos de salida que cuentan como éxito (Robocopy devuelve 1 si copió algo).
+# - `manual = true`: no se puede cronometrar bien desde fuera; se mide a mano (ver docs/benchmarks.md).
+#
+# Se puede pasar otro fichero con `copyza-bench run --herramientas mio.toml`.
+
+# --- Linux y macOS -----------------------------------------------------------
+
+[[herramienta]]
+nombre = "cp"
+descripcion = "coreutils/BSD cp con sus valores por defecto (en Btrfs/XFS con coreutils ≥ 9 clona)"
+sistemas = ["linux", "macos"]
+comando = ["cp", "-R", "-p", "{origen}", "{destino}"]
+
+[[herramienta]]
+nombre = "cp-sin-clonar"
+descripcion = "GNU cp obligado a copiar los datos"
+sistemas = ["linux"]
+comando = ["cp", "-R", "-p", "--reflink=never", "{origen}", "{destino}"]
+
+[[herramienta]]
+nombre = "rsync"
+descripcion = "rsync -a en local"
+sistemas = ["linux", "macos"]
+comando = ["rsync", "-a", "{origen}/", "{destino}/"]
+
+[[herramienta]]
+nombre = "xcp"
+descripcion = "xcp (Rust, copy_file_range y paralelo)"
+sistemas = ["linux", "macos"]
+comando = ["xcp", "-r", "{origen}", "{destino}"]
+
+[[herramienta]]
+nombre = "fcp"
+descripcion = "fcp (Rust, paralelo)"
+sistemas = ["linux", "macos"]
+comando = ["fcp", "{origen}", "{destino}"]
+
+[[herramienta]]
+nombre = "ditto"
+descripcion = "ditto de macOS"
+sistemas = ["macos"]
+comando = ["ditto", "{origen}", "{destino}"]
+
+[[herramienta]]
+nombre = "finder"
+descripcion = "Finder vía AppleScript (motor de copia del Finder)"
+sistemas = ["macos"]
+comando = ["osascript", "-e", "tell application \"Finder\" to duplicate (POSIX file \"{origen}\" as alias) to (POSIX file \"{padre_destino}\" as alias)"]
+manual = true
+
+# --- Windows -----------------------------------------------------------------
+
+[[herramienta]]
+nombre = "robocopy"
+descripcion = "Robocopy con un hilo"
+sistemas = ["windows"]
+comando = ["robocopy", "{origen}", "{destino}", "/E", "/COPY:DAT", "/R:0", "/W:0", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"]
+codigos_ok = [0, 1, 2, 3]
+
+[[herramienta]]
+nombre = "robocopy-mt"
+descripcion = "Robocopy con /MT:16"
+sistemas = ["windows"]
+comando = ["robocopy", "{origen}", "{destino}", "/E", "/MT:16", "/COPY:DAT", "/R:0", "/W:0", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"]
+codigos_ok = [0, 1, 2, 3]
+
+[[herramienta]]
+nombre = "fastcopy"
+descripcion = "FastCopy en modo diff, sin interfaz (la barra final copia el contenido, no la carpeta)"
+sistemas = ["windows"]
+comando = ["FastCopy.exe", "/cmd=diff", "/no_ui", "/auto_close", "{origen}\\", "/to={destino}\\"]
+
+[[herramienta]]
+nombre = "teracopy"
+descripcion = "TeraCopy desde la línea de órdenes"
+sistemas = ["windows"]
+comando = ["TeraCopy.exe", "Copy", "{origen}", "{destino}", "/Close"]
+manual = true
+
+[[herramienta]]
+nombre = "explorador"
+descripcion = "Explorador de Windows (Ctrl+C / Ctrl+V)"
+sistemas = ["windows"]
+comando = ["explorer.exe"]
+manual = true
