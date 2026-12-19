@@ -1,0 +1,172 @@
+{
+ "tauri": {
+  "reposo": {
+   "cpu_pct": 0.19864512692639835,
+   "cpu_compositor_pct": 4.372299028439862,
+   "rss_mib": 374.35546875,
+   "pss_mib": 195.5595703125,
+   "procesos": [
+    [
+     "spike-gui-tauri",
+     147.2,
+     72.7
+    ],
+    [
+     "WebKitWebProces",
+     177.8,
+     102.9
+    ],
+    [
+     "WebKitNetworkPr",
+     49.2,
+     20.0
+    ]
+   ],
+   "fluidez": [
+    "fotogramas=0 fps=NaN intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN",
+    "fotogramas=0 fps=NaN intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN",
+    "fotogramas=0 fps=NaN intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN"
+   ]
+  },
+  "animacion": {
+   "cpu_pct": 18.538311593637303,
+   "cpu_compositor_pct": 6.478442223582928,
+   "rss_mib": 398.68359375,
+   "pss_mib": 218.4716796875,
+   "procesos": [
+    [
+     "spike-gui-tauri",
+     148.1,
+     73.1
+    ],
+    [
+     "WebKitWebProces",
+     201.3,
+     125.6
+    ],
+    [
+     "WebKitNetworkPr",
+     49.3,
+     19.9
+    ]
+   ],
+   "fluidez": [
+    "fotogramas=279 fps=20.0 intervalo_p50=34.0 intervalo_p99=67.0 intervalo_max=67.0 latencia_p50=11.1 latencia_p99=27.1",
+    "fotogramas=279 fps=20.0 intervalo_p50=34.0 intervalo_p99=67.0 intervalo_max=68.0 latencia_p50=7.6 latencia_p99=24.6",
+    "fotogramas=279 fps=20.0 intervalo_p50=62.0 intervalo_p99=67.0 intervalo_max=67.0 latencia_p50=16.3 latencia_p99=18.3"
+   ]
+  },
+  "arranque_caliente": {
+   "mediana_ms": 650.615344,
+   "min_ms": 616.463016,
+   "max_ms": 782.778609,
+   "hasta_main_mediana_ms": 65.388156,
+   "muestras_ms": [
+    660.7,
+    782.8,
+    699.9,
+    716.4,
+    649.2,
+    648.5,
+    650.7,
+    649.8,
+    650.5,
+    616.5
+   ]
+  },
+  "arranque_frio": {
+   "mediana_ms": 948.1075825,
+   "min_ms": 896.748253,
+   "max_ms": 963.9241,
+   "hasta_main_mediana_ms": 222.5578585,
+   "muestras_ms": [
+    930.1,
+    899.1,
+    896.7,
+    901.3,
+    946.7,
+    952.6,
+    949.5,
+    963.9,
+    950.6,
+    956.1
+   ]
+  },
+  "ficheros_expulsados_en_frio": 198
+ },
+ "slint": {
+  "reposo": {
+   "cpu_pct": 0.0,
+   "cpu_compositor_pct": 4.168111032912257,
+   "rss_mib": 94.11328125,
+   "pss_mib": 55.4599609375,
+   "procesos": [
+    [
+     "spike-gui-slint",
+     94.2,
+     55.5
+    ]
+   ],
+   "fluidez": [
+    "fotogramas=0 fps=0.0 intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN",
+    "fotogramas=0 fps=0.0 intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN",
+    "fotogramas=0 fps=0.0 intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN"
+   ]
+  },
+  "animacion": {
+   "cpu_pct": 3.686779779165803,
+   "cpu_compositor_pct": 5.980655625002026,
+   "rss_mib": 92.8828125,
+   "pss_mib": 54.1630859375,
+   "procesos": [
+    [
+     "spike-gui-slint",
+     93.1,
+     54.5
+    ]
+   ],
+   "fluidez": [
+    "fotogramas=277 fps=20.1 intervalo_p50=50.0 intervalo_p99=51.3 intervalo_max=52.2 latencia_p50=1.3 latencia_p99=3.1",
+    "fotogramas=278 fps=20.1 intervalo_p50=50.0 intervalo_p99=51.0 intervalo_max=51.1 latencia_p50=1.2 latencia_p99=2.6",
+    "fotogramas=278 fps=20.1 intervalo_p50=50.0 intervalo_p99=50.8 intervalo_max=51.1 latencia_p50=1.2 latencia_p99=2.5"
+   ]
+  },
+  "arranque_caliente": {
+   "mediana_ms": 199.76427999999999,
+   "min_ms": 175.699313,
+   "max_ms": 226.196609,
+   "hasta_main_mediana_ms": 5.2112195,
+   "muestras_ms": [
+    175.7,
+    213.0,
+    188.4,
+    226.2,
+    210.4,
+    202.0,
+    204.1,
+    197.5,
+    186.6,
+    190.2
+   ]
+  },
+  "arranque_frio": {
+   "mediana_ms": 285.7353425,
+   "min_ms": 279.81159,
+   "max_ms": 317.327022,
+   "hasta_main_mediana_ms": 23.722239000000002,
+   "muestras_ms": [
+    315.4,
+    306.2,
+    317.3,
+    292.0,
+    280.3,
+    286.5,
+    284.9,
+    280.1,
+    279.8,
+    281.7
+   ]
+  },
+  "ficheros_expulsados_en_frio": 91
+ }
+}

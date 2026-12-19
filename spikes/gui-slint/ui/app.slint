@@ -1,0 +1,209 @@
+// Ventana de copia (niveles 1 y 2) del spike de interfaz de Copyza.
+// El diseño es el mismo que spikes/gui-tauri/ui/index.html.
+
+import { Palette } from "std-widgets.slint";
+import "CopyzaSpikeSans.ttf";
+
+global Tema {
+    in-out property <bool> oscuro: Palette.color-scheme == ColorScheme.dark;
+    out property <color> fondo: oscuro ? #18181b : #ffffff;
+    out property <color> texto: oscuro ? #ececf1 : #18181b;
+    out property <color> tenue: oscuro ? #9b9ba7 : #6b6b76;
+    out property <color> pista: oscuro ? #2c2c33 : #ececf0;
+    out property <color> acento: oscuro ? #6b9bff : #2563eb;
+    out property <color> acento-suave: oscuro ? #6b9bff33 : #2563eb22;
+    out property <color> boton: oscuro ? #2c2c33 : #f0f0f3;
+    out property <color> boton-encima: oscuro ? #38383f : #e4e4e9;
+    out property <color> borde: oscuro ? #34343c : #e2e2e7;
+}
+
+component Boton {
+    in property <string> texto;
+    in property <bool> principal: false;
+    callback pulsado();
+    min-width: 96px;
+    height: 34px;
+    accessible-role: button;
+    accessible-label: texto;
+    accessible-action-default => { pulsado(); }
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.pulsado();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: 8px;
+            background: area.has-hover ? Tema.boton-encima : Tema.boton;
+            border-width: foco.has-focus ? 2px : 0px;
+            border-color: Tema.acento;
+            Text {
+                text: root.texto;
+                color: Tema.texto;
+                font-size: 13px;
+                font-weight: 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.pulsado(); }
+        }
+    }
+}
+
+component Dato {
+    in property <string> etiqueta;
+    in property <string> valor;
+    VerticalLayout {
+        spacing: 2px;
+        Text { text: etiqueta; color: Tema.tenue; font-size: 11px; }
+        Text { text: valor; color: Tema.texto; font-size: 15px; font-weight: 500; }
+    }
+}
+
+export component Ventana inherits Window {
+    title: "Copyza · copiando";
+    default-font-family: "Copyza Spike Sans";
+    background: Tema.fondo;
+    width: 480px;
+    height: detalle ? 404px : 236px;
+
+    in property <float> fraccion;
+    in property <string> porcentaje: "0,0 %";
+    in property <string> velocidad: "—";
+    in property <string> bytes: "—";
+    in property <string> ficheros: "—";
+    in property <string> fichero-actual: "calculando…";
+    in property <string> restante: "calculando…";
+    in property <string> ruta-grafico;
+    in property <string> area-grafico;
+    in property <string> pico: "";
+    in-out property <bool> pausado;
+    in-out property <bool> detalle;
+    callback pausar();
+    callback cancelar();
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+        alignment: start;
+
+        HorizontalLayout {
+            Text {
+                text: "Copiando a «Disco USB»";
+                color: Tema.texto;
+                font-size: 15px;
+                font-weight: 600;
+                vertical-alignment: bottom;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.porcentaje;
+                color: Tema.texto;
+                font-size: 22px;
+                font-weight: 600;
+                vertical-alignment: bottom;
+            }
+        }
+
+        // Barra de progreso
+        Rectangle {
+            height: 8px;
+            border-radius: 4px;
+            background: Tema.pista;
+            accessible-role: progress-indicator;
+            accessible-label: "Progreso de la copia";
+            accessible-value: root.porcentaje;
+            accessible-value-minimum: 0;
+            accessible-value-maximum: 100;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(root.fraccion, 0, 1);
+                border-radius: 4px;
+                background: root.pausado ? Tema.tenue : Tema.acento;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            Dato { etiqueta: "Velocidad"; valor: root.pausado ? "en pausa" : root.velocidad; horizontal-stretch: 1; }
+            Dato { etiqueta: "Ficheros"; valor: root.ficheros; horizontal-stretch: 1; }
+            Dato { etiqueta: "Tiempo restante"; valor: root.restante; horizontal-stretch: 1; }
+        }
+
+        Text {
+            text: root.fichero-actual;
+            color: Tema.tenue;
+            font-size: 12px;
+            overflow: elide;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            detalle-boton := Rectangle {
+                horizontal-stretch: 1;
+                accessible-role: button;
+                accessible-label: root.detalle ? "Ocultar detalles" : "Mostrar detalles";
+                accessible-action-default => { root.detalle = !root.detalle; }
+                HorizontalLayout {
+                    alignment: start;
+                    Text {
+                        text: (root.detalle ? "▾ " : "▸ ") + "Detalles";
+                        color: Tema.acento;
+                        font-size: 13px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.detalle = !root.detalle; }
+                }
+            }
+            Boton {
+                texto: root.pausado ? "Reanudar" : "Pausar";
+                pulsado => { root.pausar(); }
+            }
+            Boton {
+                texto: "Cancelar";
+                pulsado => { root.cancelar(); }
+            }
+        }
+
+        if root.detalle: VerticalLayout {
+            spacing: 8px;
+            Rectangle { height: 1px; background: Tema.borde; }
+            HorizontalLayout {
+                Text { text: "Velocidad (últimos 10 s)"; color: Tema.tenue; font-size: 11px; horizontal-stretch: 1; }
+                Text { text: root.pico; color: Tema.tenue; font-size: 11px; }
+            }
+            Rectangle {
+                height: 110px;
+                accessible-role: image;
+                accessible-label: "Gráfico de velocidad: " + root.velocidad;
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: 440;
+                    viewbox-height: 110;
+                    commands: root.area-grafico;
+                    fill: Tema.acento-suave;
+                }
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: 440;
+                    viewbox-height: 110;
+                    commands: root.ruta-grafico;
+                    stroke: Tema.acento;
+                    stroke-width: 1.5px;
+                }
+            }
+            Text { text: root.bytes; color: Tema.tenue; font-size: 12px; }
+        }
+    }
+}

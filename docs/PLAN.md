@@ -27,7 +27,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Montar copyza-bench: corpus reproducible (grandes, 100 000 pequeños, mezcla real, vídeo, código) y script de comparativa.
 - [ ] Medir la línea base en las máquinas propias: cp, rsync, xcp, fcp, Robocopy, FastCopy, TeraCopy, Explorador y Finder.
 - [ ] Hacer el spike de E/S: compio frente a backends propios. Medir y decidir.
-- [ ] Hacer el spike de GUI: la misma ventana de progreso en Tauri 2 y en Slint. Medir arranque, memoria y fluidez, y decidir.
+- [x] Hacer el spike de GUI: la misma ventana de progreso en Tauri 2 y en Slint. Medir arranque, memoria y fluidez, y decidir.
 
 ### Fase 1: motor local correcto (4 semanas)
 - [ ] Escáner en flujo que emite trabajo antes de terminar de listar.
@@ -119,7 +119,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - **Pérdida de datos por un bug**: es el riesgo que mata el proyecto. Mitigación: diario, escribir en un fichero temporal y renombrar al final, tests de cortes y fuzzing, y beta larga.
 - **Sustituir la copia del Explorador** es delicado y puede romper el Explorador. Mitigación: opcional, desactivable y reversible al desinstalar.
 - **Firma de código**: Apple exige una cuenta de desarrollador (99 USD al año) para notarizar. En Windows, sin firma, SmartScreen asusta al usuario. Opciones: SignPath Foundation (gratis para código abierto) o Azure Trusted Signing.
-- **WebKitGTK en Linux** si se elige Tauri: rendimiento y diferencias visuales. Mitigación: el spike de la Fase 0.
+- **Slint** (elegido): la bandeja del sistema, las notificaciones y el arrastrar y soltar a la ventana necesitan crates aparte (`tray-icon`, `notify-rust`…) y hay que probarlos en los tres sistemas en la Fase 3. El arranque está justo en el límite de 200 ms.
 - **Antivirus en Windows**: limita los ficheros pequeños y no se puede evitar. Mitigación: detectarlo, decirlo al usuario en el nivel 2 y documentar exclusiones.
 - **Alcance**: hay muchas funciones. Mitigación: cada fase entrega algo usable, y la red y el optimizador van después de un copiador local excelente.
 
@@ -134,9 +134,9 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - Nombre «Copyza» (2026-12-19): libre en crates.io, GitHub, npm, AUR y los dominios .app, .dev, .io, .org y .net. «Calco» estaba ocupado en crates.io, en GitHub y en .app, .dev e .io. copyza.com está aparcado en Sedo.
 - Licencia GPL-3.0-or-later (2026-12-19): que nadie pueda cerrarlo.
 - Repositorio público desde el día 1 (2026-12-19): CI gratis en las tres plataformas.
+- Interfaz con Slint (2026-12-19, spike en [05-spike-interfaz](investigacion/05-spike-interfaz.md)): arranque de ~180-200 ms frente a ~650 ms con Tauri, 55 MiB de PSS en reposo frente a 195, y cinco veces menos CPU al actualizar. Es la única que cumple los objetivos del §2 y evita el riesgo de WebKitGTK. A cambio se pierde la rapidez de CSS y las cifras tabulares exigen una fuente propia.
 
 **Pendientes:**
-- Interfaz: Tauri 2 (diseño web, fácil de pulir, React conocido) frente a Slint (nativo, más ligero). Se decide tras el spike de la Fase 0.
 - Motor de E/S: compio frente a backends propios. Se decide tras el spike de la Fase 0.
 - Diario: redb frente a SQLite.
 - Telemetría: ninguna u opcional y anónima.

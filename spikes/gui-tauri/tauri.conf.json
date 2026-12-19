@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "spike-gui-tauri",
+  "version": "0.0.0",
+  "identifier": "dev.copyza.spike-tauri",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Copyza · copiando",
+        "width": 480,
+        "height": 236,
+        "minWidth": 480,
+        "minHeight": 236,
+        "maxWidth": 480,
+        "maxHeight": 236,
+        "resizable": false
+      }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png"] }
+}

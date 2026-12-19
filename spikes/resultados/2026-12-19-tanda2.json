@@ -1,0 +1,172 @@
+{
+ "tauri": {
+  "reposo": {
+   "cpu_pct": 0.19857483366101736,
+   "cpu_compositor_pct": 4.170241840644675,
+   "rss_mib": 373.8359375,
+   "pss_mib": 194.9619140625,
+   "procesos": [
+    [
+     "spike-gui-tauri",
+     146.8,
+     72.3
+    ],
+    [
+     "WebKitWebProces",
+     177.7,
+     102.7
+    ],
+    [
+     "WebKitNetworkPr",
+     49.2,
+     19.9
+    ]
+   ],
+   "fluidez": [
+    "fotogramas=0 fps=NaN intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN",
+    "fotogramas=0 fps=NaN intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN",
+    "fotogramas=0 fps=NaN intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN"
+   ]
+  },
+  "animacion": {
+   "cpu_pct": 18.334587771874556,
+   "cpu_compositor_pct": 6.677102326496621,
+   "rss_mib": 398.42578125,
+   "pss_mib": 218.2333984375,
+   "procesos": [
+    [
+     "spike-gui-tauri",
+     148.1,
+     73.2
+    ],
+    [
+     "WebKitWebProces",
+     200.5,
+     125.0
+    ],
+    [
+     "WebKitNetworkPr",
+     49.7,
+     20.0
+    ]
+   ],
+   "fluidez": [
+    "fotogramas=279 fps=20.0 intervalo_p50=60.0 intervalo_p99=67.0 intervalo_max=67.0 latencia_p50=22.7 latencia_p99=24.7",
+    "fotogramas=280 fps=20.0 intervalo_p50=59.0 intervalo_p99=67.0 intervalo_max=68.0 latencia_p50=22.3 latencia_p99=23.3",
+    "fotogramas=279 fps=20.0 intervalo_p50=36.0 intervalo_p99=67.0 intervalo_max=67.0 latencia_p50=16.5 latencia_p99=33.5"
+   ]
+  },
+  "arranque_caliente": {
+   "mediana_ms": 667.7601445,
+   "min_ms": 632.272208,
+   "max_ms": 699.564824,
+   "hasta_main_mediana_ms": 70.1357895,
+   "muestras_ms": [
+    669.5,
+    682.9,
+    697.4,
+    682.4,
+    666.0,
+    665.8,
+    665.6,
+    699.6,
+    648.4,
+    632.3
+   ]
+  },
+  "arranque_frio": {
+   "mediana_ms": 947.2128525,
+   "min_ms": 913.577774,
+   "max_ms": 1027.447102,
+   "hasta_main_mediana_ms": 215.9835595,
+   "muestras_ms": [
+    928.3,
+    913.6,
+    948.6,
+    932.3,
+    961.6,
+    946.3,
+    948.1,
+    1027.4,
+    981.6,
+    945.1
+   ]
+  },
+  "ficheros_expulsados_en_frio": 198
+ },
+ "slint": {
+  "reposo": {
+   "cpu_pct": 0.0,
+   "cpu_compositor_pct": 4.371190203135128,
+   "rss_mib": 93.25390625,
+   "pss_mib": 54.5732421875,
+   "procesos": [
+    [
+     "spike-gui-slint",
+     93.3,
+     54.6
+    ]
+   ],
+   "fluidez": [
+    "fotogramas=0 fps=0.0 intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN",
+    "fotogramas=0 fps=0.0 intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN",
+    "fotogramas=0 fps=0.0 intervalo_p50=NaN intervalo_p99=NaN intervalo_max=NaN latencia_p50=NaN latencia_p99=NaN"
+   ]
+  },
+  "animacion": {
+   "cpu_pct": 3.6845411135139563,
+   "cpu_compositor_pct": 6.4770178721096245,
+   "rss_mib": 92.18359375,
+   "pss_mib": 53.62890625,
+   "procesos": [
+    [
+     "spike-gui-slint",
+     92.3,
+     53.6
+    ]
+   ],
+   "fluidez": [
+    "fotogramas=278 fps=20.1 intervalo_p50=50.0 intervalo_p99=50.9 intervalo_max=51.2 latencia_p50=1.3 latencia_p99=2.5",
+    "fotogramas=278 fps=20.1 intervalo_p50=50.0 intervalo_p99=51.1 intervalo_max=51.2 latencia_p50=1.2 latencia_p99=2.4",
+    "fotogramas=278 fps=20.1 intervalo_p50=50.0 intervalo_p99=50.9 intervalo_max=51.3 latencia_p50=1.3 latencia_p99=2.4"
+   ]
+  },
+  "arranque_caliente": {
+   "mediana_ms": 178.117323,
+   "min_ms": 173.411779,
+   "max_ms": 241.245157,
+   "hasta_main_mediana_ms": 5.37363,
+   "muestras_ms": [
+    178.9,
+    175.7,
+    241.2,
+    176.0,
+    173.4,
+    188.9,
+    196.6,
+    176.0,
+    177.3,
+    179.7
+   ]
+  },
+  "arranque_frio": {
+   "mediana_ms": 372.077996,
+   "min_ms": 279.71607,
+   "max_ms": 454.288248,
+   "hasta_main_mediana_ms": 29.340873000000002,
+   "muestras_ms": [
+    373.8,
+    289.5,
+    383.9,
+    295.3,
+    373.5,
+    281.0,
+    405.7,
+    370.6,
+    454.3,
+    279.7
+   ]
+  },
+  "ficheros_expulsados_en_frio": 91
+ }
+}

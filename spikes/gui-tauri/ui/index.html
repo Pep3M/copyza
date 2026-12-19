@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Copyza · copiando</title>
+<style>
+  /* Mismo diseño que spikes/gui-slint/ui/app.slint */
+  @font-face {
+    font-family: "Copyza Spike Sans";
+    src: url("CopyzaSpikeSans.ttf") format("truetype");
+    font-weight: 100 900;
+  }
+  :root {
+    --fondo: #ffffff; --texto: #18181b; --tenue: #6b6b76; --pista: #ececf0;
+    --acento: #2563eb; --acento-suave: #2563eb22; --boton: #f0f0f3;
+    --boton-encima: #e4e4e9; --borde: #e2e2e7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fondo: #18181b; --texto: #ececf1; --tenue: #9b9ba7; --pista: #2c2c33;
+      --acento: #6b9bff; --acento-suave: #6b9bff33; --boton: #2c2c33;
+      --boton-encima: #38383f; --borde: #34343c;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: var(--fondo); color: var(--texto); height: 100%; overflow: hidden; }
+  body {
+    font: 13px/1.25 "Copyza Spike Sans", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    padding: 20px; display: flex; flex-direction: column; gap: 14px;
+    -webkit-user-select: none; user-select: none; cursor: default;
+  }
+  .cabecera { display: flex; align-items: baseline; }
+  .cabecera h1 { font-size: 15px; font-weight: 600; flex: 1; }
+  .cabecera output { font-size: 22px; font-weight: 600; }
+  .barra { height: 8px; border-radius: 4px; background: var(--pista); overflow: hidden; }
+  .barra div { height: 100%; width: 0; border-radius: 4px; background: var(--acento); }
+  .pausado .barra div { background: var(--tenue); }
+  .datos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .datos dt { font-size: 11px; color: var(--tenue); margin-bottom: 2px; }
+  .datos dd { font-size: 15px; font-weight: 500; white-space: nowrap; }
+  .actual { font-size: 12px; color: var(--tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .acciones { display: flex; gap: 8px; align-items: center; }
+  .desplegar { flex: 1; background: none; border: 0; padding: 0; text-align: left;
+    color: var(--acento); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+  .acciones button.b { min-width: 96px; height: 34px; border-radius: 8px; border: 0;
+    background: var(--boton); color: var(--texto); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+  .acciones button.b:hover { background: var(--boton-encima); }
+  button:focus-visible { outline: 2px solid var(--acento); outline-offset: -2px; }
+  #detalle { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--borde); padding-top: 8px; }
+  #detalle[hidden] { display: none; }
+  .fila { display: flex; font-size: 11px; color: var(--tenue); }
+  .fila span:first-child { flex: 1; }
+  canvas { width: 100%; height: 110px; display: block; }
+  .bytes { font-size: 12px; color: var(--tenue); }
+</style>
+</head>
+<body>
+  <div class="cabecera">
+    <h1>Copiando a «Disco USB»</h1>
+    <output id="porcentaje" aria-live="off">0,0 %</output>
+  </div>
+  <div class="barra" role="progressbar" aria-label="Progreso de la copia"
+       aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="barra"><div id="relleno"></div></div>
+  <dl class="datos">
+    <div><dt>Velocidad</dt><dd id="velocidad">—</dd></div>
+    <div><dt>Ficheros</dt><dd id="ficheros">—</dd></div>
+    <div><dt>Tiempo restante</dt><dd id="restante">calculando…</dd></div>
+  </dl>
+  <div class="actual" id="actual">calculando…</div>
+  <div class="acciones">
+    <button class="desplegar" id="desplegar" aria-expanded="false" aria-controls="detalle">▸ Detalles</button>
+    <button class="b" id="pausar">Pausar</button>
+    <button class="b" id="cancelar">Cancelar</button>
+  </div>
+  <section id="detalle" hidden>
+    <div class="fila"><span>Velocidad (últimos 10 s)</span><span id="pico"></span></div>
+    <canvas id="grafico" role="img" aria-label="Gráfico de velocidad"></canvas>
+    <div class="bytes" id="bytes">—</div>
+  </section>
+<script>
+  "use strict";
+  const { invoke } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
+  const $ = (id) => document.getElementById(id);
+  const PUNTOS = 200; // 10 s a 20 Hz
+  const historia = [];
+  let pausado = false, detalle = false, ultimo = null;
+  const intervalos = [], latencias = [];
+
+  function bytes(b) {
+    const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+    while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; }
+    return (b >= 100 || i === 0 ? b.toFixed(0) : b.toFixed(1)).replace(".", ",") + " " + u[i];
+  }
+
+  function dibujar() {
+    const c = $("grafico"), r = window.devicePixelRatio || 1;
+    const an = c.clientWidth, al = c.clientHeight;
+    if (c.width !== an * r) { c.width = an * r; c.height = al * r; }
+    const g = c.getContext("2d");
+    g.setTransform(r, 0, 0, r, 0, 0);
+    g.clearRect(0, 0, an, al);
+    if (!historia.length) return;
+    const max = Math.max(1, ...historia) * 1.15, paso = an / (PUNTOS - 1);
+    const x0 = (PUNTOS - historia.length) * paso;
+    const estilo = getComputedStyle(document.documentElement);
+    g.beginPath();
+    historia.forEach((v, i) => {
+      const x = x0 + i * paso, y = al - (v / max) * al;
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    });
+    g.strokeStyle = estilo.getPropertyValue("--acento"); g.lineWidth = 1.5; g.stroke();
+    g.lineTo(an, al); g.lineTo(x0, al); g.closePath();
+    g.fillStyle = estilo.getPropertyValue("--acento-suave"); g.fill();
+    $("pico").textContent = "máx. " + bytes(max / 1.15) + "/s";
+  }
+
+  function aplicar(p) {
+    $("porcentaje").textContent = p.porcentaje;
+    $("relleno").style.width = (p.fraccion * 100).toFixed(2) + "%";
+    $("barra").setAttribute("aria-valuenow", (p.fraccion * 100).toFixed(1));
+    $("velocidad").textContent = pausado ? "en pausa" : p.velocidad;
+    $("ficheros").textContent = p.ficheros;
+    $("restante").textContent = p.restante;
+    $("actual").textContent = p.fichero_actual;
+    $("bytes").textContent = p.bytes;
+    if (historia.length === PUNTOS) historia.shift();
+    historia.push(p.velocidad_bps);
+    if (detalle) dibujar();
+    // Fluidez: un rAF por evento marca el fotograma que lo pinta.
+    requestAnimationFrame(() => {
+      const ahora = performance.timeOrigin + performance.now();
+      if (ultimo !== null) { intervalos.push(ahora - ultimo); latencias.push(ahora - p.t_emision_ms); }
+      ultimo = ahora;
+    });
+  }
+
+  function alternarDetalle(abrir) {
+    detalle = abrir;
+    $("detalle").hidden = !abrir;
+    $("desplegar").textContent = (abrir ? "▾ " : "▸ ") + "Detalles";
+    $("desplegar").setAttribute("aria-expanded", String(abrir));
+    invoke("detalle", { abrir });
+    if (abrir) dibujar();
+  }
+
+  function marcarPausa(p) {
+    pausado = p;
+    document.body.classList.toggle("pausado", p);
+    $("pausar").textContent = p ? "Reanudar" : "Pausar";
+    if (p) $("velocidad").textContent = "en pausa";
+  }
+
+  $("desplegar").onclick = () => alternarDetalle(!detalle);
+  $("pausar").onclick = async () => marcarPausa(await invoke("pausar"));
+  $("cancelar").onclick = () => invoke("cancelar");
+
+  (async () => {
+    const cfg = await invoke("configuracion");
+    marcarPausa(cfg.pausado);
+    if (cfg.detalle) alternarDetalle(true);
+    await listen("progreso", (e) => aplicar(e.payload));
+    // Primer fotograma con contenido: dos rAF tras montar la página.
+    await document.fonts.ready;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      invoke("primer_fotograma", { msEpoca: performance.timeOrigin + performance.now() });
+    }));
+    if (cfg.salir_tras_ms) {
+      setTimeout(() => {
+        const pct = (v, p) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.round((s.length - 1) * p)] : NaN; };
+        const dur = intervalos.reduce((a, b) => a + b, 0);
+        const f = (x) => x.toFixed(1);
+        invoke("fluidez", { informe:
+          `FLUIDEZ fotogramas=${intervalos.length} fps=${f(intervalos.length / (dur / 1000))}` +
+          ` intervalo_p50=${f(pct(intervalos, .5))} intervalo_p99=${f(pct(intervalos, .99))} intervalo_max=${f(pct(intervalos, 1))}` +
+          ` latencia_p50=${f(pct(latencias, .5))} latencia_p99=${f(pct(latencias, .99))}` });
+      }, cfg.salir_tras_ms);
+    }
+  })();
+</script>
+</body>
+</html>
