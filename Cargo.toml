@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Experimentos desechables de la Fase 0: cada uno es su propio proyecto de Cargo.
+exclude = ["spikes"]
 
 [workspace.package]
 version = "0.0.0"

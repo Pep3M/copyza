@@ -22,7 +22,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Confirmar el nombre del proyecto y comprobar que está libre (crates.io, GitHub, dominio).
 - [x] Elegir la licencia (ver Decisiones).
 - [x] Crear el workspace de Cargo con los crates de ARQUITECTURA.md vacíos.
-- [ ] Configurar la CI en GitHub Actions: build y tests en Linux, macOS y Windows (x86_64 y arm64).
+- [x] Configurar la CI en GitHub Actions: build y tests en Linux, macOS y Windows (x86_64 y arm64).
 - [x] Configurar clippy, rustfmt, cargo-deny y un MSRV fijado.
 - [x] Montar copyza-bench: corpus reproducible (grandes, 100 000 pequeños, mezcla real, vídeo, código) y script de comparativa.
 - [ ] Medir la línea base en las máquinas propias: cp, rsync, xcp, fcp, Robocopy, FastCopy, TeraCopy, Explorador y Finder.
