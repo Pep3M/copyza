@@ -16,5 +16,9 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"
 
+# Expulsar el origen de la caché sin root (posix_fadvise) en `run --vaciar-cache`.
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1.6", features = ["fs"] }
+
 [lints]
 workspace = true

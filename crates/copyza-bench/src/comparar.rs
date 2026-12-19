@@ -97,6 +97,7 @@ struct Informe<'a> {
     nucleo: Option<String>,
     maquina: Option<&'a str>,
     cache_vaciada: bool,
+    metodo_cache: MetodoCache,
     incluye_sync: bool,
     corpus: Vec<Manifiesto>,
     medidas: &'a [Medida],
@@ -130,9 +131,24 @@ fn sincronizar() {
     }
 }
 
-/// Vacía la caché de páginas para que la lectura del origen salga del disco.
-/// Necesita sudo sin contraseña; si no lo hay, devuelve false.
-fn vaciar_cache() -> bool {
+/// Cómo se vació la caché de páginas antes de cada copia (queda en el JSON).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetodoCache {
+    /// `echo 3 > /proc/sys/vm/drop_caches` con sudo (Linux): datos y metadatos.
+    DropCaches,
+    /// `purge` con sudo (macOS).
+    Purge,
+    /// `posix_fadvise(POSIX_FADV_DONTNEED)` en cada fichero del origen (Linux, sin root).
+    /// Solo expulsa las páginas de datos; los metadatos (dentries, inodos, árboles de
+    /// Btrfs) siguen en memoria.
+    Fadvise,
+    /// Caché caliente.
+    Ninguno,
+}
+
+/// Vacía la caché de toda la máquina con sudo sin contraseña; si no se puede, devuelve false.
+fn vaciar_cache_sistema() -> bool {
     match sistema_actual() {
         "linux" => ejecutar_silencioso(
             "sudo",
@@ -146,6 +162,75 @@ fn vaciar_cache() -> bool {
         "macos" => ejecutar_silencioso("sudo", &["-n", "purge"]),
         _ => false,
     }
+}
+
+/// Saca de la caché de páginas los datos de todos los ficheros de `raiz` con
+/// `posix_fadvise(DONTNEED)`. Las páginas limpias se liberan al momento; por eso
+/// conviene hacer `sync` antes. Devuelve cuántos ficheros ha tratado.
+#[cfg(target_os = "linux")]
+fn expulsar_de_cache(raiz: &Path) -> io::Result<u64> {
+    use rustix::fs::{Advice, fadvise};
+    let mut n = 0;
+    let mut pila = vec![raiz.to_path_buf()];
+    while let Some(d) = pila.pop() {
+        for e in fs::read_dir(&d)? {
+            let e = e?;
+            let tipo = e.file_type()?;
+            if tipo.is_dir() {
+                pila.push(e.path());
+            } else if tipo.is_file() {
+                let f = fs::File::open(e.path())?;
+                // Longitud `None` = hasta el final del fichero.
+                fadvise(&f, 0, None, Advice::DontNeed)?;
+                n += 1;
+            }
+        }
+    }
+    Ok(n)
+}
+
+/// Decide cómo vaciar la caché: con sudo si se puede y, si no, con fadvise en Linux.
+fn elegir_metodo_cache(origenes: &[PathBuf]) -> MetodoCache {
+    if vaciar_cache_sistema() {
+        return match sistema_actual() {
+            "macos" => MetodoCache::Purge,
+            _ => MetodoCache::DropCaches,
+        };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        sincronizar();
+        if origenes.iter().all(|o| expulsar_de_cache(o).is_ok()) {
+            eprintln!(
+                "aviso: sin sudo sin contraseña; se expulsa el origen de la caché con posix_fadvise \
+                 (solo datos: los metadatos del sistema de ficheros siguen en memoria)"
+            );
+            return MetodoCache::Fadvise;
+        }
+    }
+    let _ = origenes;
+    eprintln!(
+        "aviso: no se pudo vaciar la caché (hace falta sudo sin contraseña); se mide con caché caliente"
+    );
+    MetodoCache::Ninguno
+}
+
+/// Vacía la caché antes de una copia con el método elegido.
+fn vaciar_cache(metodo: MetodoCache, origen: &Path) {
+    match metodo {
+        MetodoCache::DropCaches | MetodoCache::Purge => {
+            vaciar_cache_sistema();
+        }
+        MetodoCache::Fadvise =>
+        {
+            #[cfg(target_os = "linux")]
+            if let Err(e) = expulsar_de_cache(origen) {
+                eprintln!("aviso: fadvise falló en {}: {e}", origen.display());
+            }
+        }
+        MetodoCache::Ninguno => {}
+    }
+    let _ = origen;
 }
 
 fn texto_ruta(p: &Path) -> String {
@@ -317,17 +402,20 @@ pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
         }
     }
 
-    let mut cache_vaciada = o.vaciar_cache;
-    if o.vaciar_cache && !vaciar_cache() {
-        eprintln!(
-            "aviso: no se pudo vaciar la caché (hace falta sudo sin contraseña); se mide con caché caliente"
-        );
-        cache_vaciada = false;
-    }
+    let origenes = manifiestos
+        .iter()
+        .map(|m| fs::canonicalize(o.corpus.join(m.conjunto.nombre())))
+        .collect::<io::Result<Vec<_>>>()?;
+    let metodo_cache = if o.vaciar_cache {
+        elegir_metodo_cache(&origenes)
+    } else {
+        MetodoCache::Ninguno
+    };
+    let cache_vaciada = metodo_cache != MetodoCache::Ninguno;
 
     let mut medidas = Vec::new();
-    for m in &manifiestos {
-        let origen = fs::canonicalize(o.corpus.join(m.conjunto.nombre()))?;
+    for (m, origen) in manifiestos.iter().zip(&origenes) {
+        let origen = origen.as_path();
         eprintln!(
             "\n== {} ({} ficheros, {}) ==",
             m.conjunto.nombre(),
@@ -343,11 +431,9 @@ pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
                 ));
                 borrar(&destino);
                 sincronizar();
-                if cache_vaciada {
-                    vaciar_cache();
-                }
-                let r = medir(h, &origen, &destino, o.sync)
-                    .and_then(|s| comprobar(&origen, &destino, o.verificar).map(|()| s));
+                vaciar_cache(metodo_cache, origen);
+                let r = medir(h, origen, &destino, o.sync)
+                    .and_then(|s| comprobar(origen, &destino, o.verificar).map(|()| s));
                 let (segundos, ok, error) = match r {
                     Ok(s) => (s, true, None),
                     Err(e) => (0.0, false, Some(e)),
@@ -391,6 +477,7 @@ pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
         nucleo,
         maquina: o.maquina,
         cache_vaciada,
+        metodo_cache,
         incluye_sync: o.sync,
         corpus: manifiestos.clone(),
         medidas: &medidas,
@@ -473,6 +560,19 @@ mod tests {
             comprobar(&a, &b, false).is_err(),
             "falta un directorio vacío"
         );
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fadvise_recorre_todo_el_origen() {
+        let base = std::env::temp_dir().join(format!("copyza-fadvise-{}", std::process::id()));
+        fs::create_dir_all(base.join("a/b")).unwrap();
+        fs::create_dir(base.join("vacia")).unwrap();
+        fs::write(base.join("1.bin"), vec![7u8; 64 * 1024]).unwrap();
+        fs::write(base.join("a/b/2.txt"), b"hola").unwrap();
+        fs::write(base.join("a/0.txt"), b"").unwrap();
+        assert_eq!(expulsar_de_cache(&base).unwrap(), 3);
         fs::remove_dir_all(&base).unwrap();
     }
 }

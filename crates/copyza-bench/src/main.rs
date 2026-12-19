@@ -71,7 +71,8 @@ enum Orden {
         herramientas: Option<PathBuf>,
         #[arg(long, default_value_t = 3)]
         repeticiones: u32,
-        /// Vacía la caché antes de cada copia (Linux y macOS; necesita sudo sin contraseña).
+        /// Vacía la caché antes de cada copia: con sudo sin contraseña (Linux y macOS) o,
+        /// si no lo hay, expulsando el origen con posix_fadvise (solo Linux).
         #[arg(long)]
         vaciar_cache: bool,
         /// Además de nombres y tamaños, compara el contenido con BLAKE3.
