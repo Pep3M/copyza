@@ -1,0 +1,9 @@
+# Btrfs (caché fría) → tmpfs: aísla la lectura del origen; la escritura no cuesta.
+pequenos | --backend sync --hash
+pequenos | --backend pool --threads 8 --hash
+pequenos | --backend pool --threads 32 --hash
+pequenos | --backend compio --threads 4 --qd 16 --hash
+pequenos | --backend compio --threads 8 --qd 32 --hash
+pequenos | --backend uring --threads 1 --qd 64 --hash
+pequenos | --backend uring --threads 4 --qd 64 --hash
+pequenos | --backend uring --threads 8 --qd 64 --hash

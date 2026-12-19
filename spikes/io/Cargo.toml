@@ -1,0 +1,20 @@
+[package]
+name = "spike-io"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Spike de E/S de la Fase 0: compio frente a backends propios"
+
+[dependencies]
+blake3 = "=1.8.9"
+compio = { version = "=0.19.2", default-features = false, features = ["runtime", "io-uring", "macros", "fs", "io"] }
+io-uring = "=0.7.17"
+libc = "0.2"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = 1

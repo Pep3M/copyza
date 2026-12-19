@@ -1,0 +1,23 @@
+# tmpfs → tmpfs: sin disco ni Btrfs; mide el coste de la API por fichero.
+pequenos | --backend sync
+pequenos | --backend sync --hash
+pequenos | --backend pool --threads 4
+pequenos | --backend pool --threads 8
+pequenos | --backend pool --threads 8 --hash
+pequenos | --backend pool --threads 16
+pequenos | --backend compio --threads 1 --qd 64
+pequenos | --backend compio --threads 4 --qd 16
+pequenos | --backend compio --threads 4 --qd 16 --hash
+pequenos | --backend compio --threads 8 --qd 16
+pequenos | --backend uring --threads 1 --qd 64
+pequenos | --backend uring --threads 1 --qd 64 --iowq 4
+pequenos | --backend uring --threads 4 --qd 32
+pequenos | --backend uring --threads 4 --qd 32 --iowq 2
+pequenos | --backend uring --threads 4 --qd 32 --iowq 2 --hash
+pequenos | --backend uring --threads 8 --qd 16 --iowq 1
+codigo | --backend sync
+codigo | --backend pool --threads 8
+codigo | --backend pool --threads 8 --hash
+codigo | --backend compio --threads 4 --qd 16
+codigo | --backend uring --threads 4 --qd 32 --iowq 2
+codigo | --backend uring --threads 4 --qd 32 --iowq 2 --hash

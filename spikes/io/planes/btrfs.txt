@@ -1,0 +1,38 @@
+# Btrfs → Btrfs (mismo disco), caché fría del origen con fadvise, sync incluido.
+pequenos | --backend sync
+pequenos | --backend sync --hash
+pequenos | --backend pool --threads 4
+pequenos | --backend pool --threads 8
+pequenos | --backend pool --threads 8 --hash
+pequenos | --backend pool --threads 16
+pequenos | --backend pool --threads 32
+pequenos | --backend compio --threads 1 --qd 64
+pequenos | --backend compio --threads 4 --qd 16
+pequenos | --backend compio --threads 4 --qd 16 --hash
+pequenos | --backend compio --threads 8 --qd 16
+pequenos | --backend uring --threads 1 --qd 64
+pequenos | --backend uring --threads 4 --qd 32
+pequenos | --backend uring --threads 4 --qd 32 --hash
+pequenos | --backend uring --threads 4 --qd 32 --iowq 2
+pequenos | --backend uring --threads 8 --qd 32
+pequenos | --backend clone --threads 8
+codigo | --backend sync
+codigo | --backend sync --hash
+codigo | --backend pool --threads 8
+codigo | --backend pool --threads 8 --hash
+codigo | --backend pool --threads 16
+codigo | --backend compio --threads 4 --qd 16
+codigo | --backend compio --threads 4 --qd 16 --hash
+codigo | --backend uring --threads 1 --qd 64
+codigo | --backend uring --threads 4 --qd 32
+codigo | --backend uring --threads 4 --qd 32 --hash
+grandes | --backend sync
+grandes | --backend sync --hash
+grandes | --backend pool --threads 4 --hash
+grandes | --backend pool --threads 4 --hash --direct
+grandes | --backend compio --threads 1 --qd 4 --hash
+grandes | --backend uring --threads 1 --qd 4 --hash
+mezcla | --backend sync --hash
+mezcla | --backend pool --threads 8 --hash
+mezcla | --backend compio --threads 4 --qd 16 --hash
+mezcla | --backend uring --threads 4 --qd 32 --hash

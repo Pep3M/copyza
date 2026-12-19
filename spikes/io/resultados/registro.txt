@@ -1,0 +1,201 @@
+11:59:56 pequenos  --backend sync                                          rep0 ok=True t=3.12s f/s=32005 MB/s=152 cpu=98% load=1.91
+12:00:03 pequenos  --backend sync                                          rep1 ok=True t=3.06s f/s=32659 MB/s=155 cpu=98% load=2.00
+12:00:09 pequenos  --backend sync                                          rep2 ok=True t=3.07s f/s=32617 MB/s=155 cpu=98% load=2.08
+12:00:17 pequenos  --backend sync --hash                                   rep0 ok=True t=3.56s f/s=28128 MB/s=134 cpu=98% load=2.15
+12:00:25 pequenos  --backend sync --hash                                   rep1 ok=True t=3.53s f/s=28323 MB/s=135 cpu=99% load=2.30
+12:00:32 pequenos  --backend sync --hash                                   rep2 ok=True t=3.55s f/s=28156 MB/s=134 cpu=99% load=2.41
+12:00:36 pequenos  --backend pool --threads 4                              rep0 ok=True t=1.24s f/s=80810 MB/s=384 cpu=278% load=2.38
+12:00:41 pequenos  --backend pool --threads 4                              rep1 ok=True t=1.22s f/s=81709 MB/s=389 cpu=281% load=2.59
+12:00:46 pequenos  --backend pool --threads 4                              rep2 ok=True t=1.25s f/s=79907 MB/s=380 cpu=277% load=2.78
+12:00:51 pequenos  --backend pool --threads 8                              rep0 ok=True t=1.15s f/s=87169 MB/s=414 cpu=489% load=2.72
+12:00:56 pequenos  --backend pool --threads 8                              rep1 ok=True t=1.15s f/s=86798 MB/s=413 cpu=494% load=2.82
+12:01:00 pequenos  --backend pool --threads 8                              rep2 ok=True t=1.13s f/s=88164 MB/s=419 cpu=488% load=2.68
+12:01:06 pequenos  --backend pool --threads 8 --hash                       rep0 ok=True t=1.18s f/s=84908 MB/s=404 cpu=507% load=2.70
+12:01:11 pequenos  --backend pool --threads 8 --hash                       rep1 ok=True t=1.12s f/s=88897 MB/s=423 cpu=498% load=2.73
+12:01:16 pequenos  --backend pool --threads 8 --hash                       rep2 ok=True t=1.21s f/s=82567 MB/s=393 cpu=475% load=3.31
+12:01:21 pequenos  --backend pool --threads 16                             rep0 ok=True t=1.21s f/s=82492 MB/s=392 cpu=723% load=3.20
+12:01:26 pequenos  --backend pool --threads 16                             rep1 ok=True t=1.22s f/s=82098 MB/s=390 cpu=750% load=3.03
+12:01:31 pequenos  --backend pool --threads 16                             rep2 ok=True t=1.22s f/s=81889 MB/s=389 cpu=713% load=2.95
+12:01:36 pequenos  --backend compio --threads 1 --qd 64                    rep0 ok=True t=1.71s f/s=58564 MB/s=278 cpu=336% load=2.79
+12:01:41 pequenos  --backend compio --threads 1 --qd 64                    rep1 ok=True t=1.72s f/s=58142 MB/s=276 cpu=342% load=2.65
+12:01:47 pequenos  --backend compio --threads 1 --qd 64                    rep2 ok=True t=1.71s f/s=58328 MB/s=277 cpu=340% load=2.75
+12:01:52 pequenos  --backend compio --threads 4 --qd 16                    rep0 ok=True t=1.46s f/s=68699 MB/s=327 cpu=777% load=3.02
+12:01:57 pequenos  --backend compio --threads 4 --qd 16                    rep1 ok=True t=1.45s f/s=68970 MB/s=328 cpu=774% load=7.42
+12:02:02 pequenos  --backend compio --threads 4 --qd 16                    rep2 ok=True t=1.51s f/s=66105 MB/s=314 cpu=735% load=11.15
+12:02:08 pequenos  --backend compio --threads 4 --qd 16 --hash             rep0 ok=True t=1.52s f/s=65926 MB/s=313 cpu=722% load=12.50
+12:02:13 pequenos  --backend compio --threads 4 --qd 16 --hash             rep1 ok=True t=1.47s f/s=68230 MB/s=324 cpu=769% load=12.13
+12:02:19 pequenos  --backend compio --threads 4 --qd 16 --hash             rep2 ok=True t=1.46s f/s=68644 MB/s=326 cpu=763% load=11.48
+12:02:24 pequenos  --backend compio --threads 8 --qd 16                    rep0 ok=True t=1.61s f/s=61961 MB/s=295 cpu=848% load=10.64
+12:02:29 pequenos  --backend compio --threads 8 --qd 16                    rep1 ok=True t=1.63s f/s=61494 MB/s=292 cpu=838% load=9.95
+12:02:35 pequenos  --backend compio --threads 8 --qd 16                    rep2 ok=True t=1.64s f/s=60840 MB/s=289 cpu=846% load=9.31
+12:02:40 pequenos  --backend uring --threads 1 --qd 64                     rep0 ok=True t=1.57s f/s=63827 MB/s=303 cpu=546% load=8.64
+12:02:45 pequenos  --backend uring --threads 1 --qd 64                     rep1 ok=True t=1.55s f/s=64455 MB/s=306 cpu=546% load=8.19
+12:02:50 pequenos  --backend uring --threads 1 --qd 64                     rep2 ok=True t=1.55s f/s=64559 MB/s=307 cpu=554% load=7.62
+12:02:55 pequenos  --backend uring --threads 1 --qd 64 --iowq 4            rep0 ok=True t=1.47s f/s=68143 MB/s=324 cpu=345% load=7.09
+12:03:01 pequenos  --backend uring --threads 1 --qd 64 --iowq 4            rep1 ok=True t=1.48s f/s=67732 MB/s=322 cpu=343% load=6.84
+12:03:06 pequenos  --backend uring --threads 1 --qd 64 --iowq 4            rep2 ok=True t=1.43s f/s=69825 MB/s=332 cpu=353% load=6.61
+12:03:11 pequenos  --backend uring --threads 4 --qd 32                     rep0 ok=True t=1.47s f/s=68182 MB/s=324 cpu=783% load=6.32
+12:03:16 pequenos  --backend uring --threads 4 --qd 32                     rep1 ok=True t=1.44s f/s=69454 MB/s=330 cpu=813% load=5.98
+12:03:21 pequenos  --backend uring --threads 4 --qd 32                     rep2 ok=True t=1.46s f/s=68297 MB/s=325 cpu=810% load=5.74
+12:03:26 pequenos  --backend uring --threads 4 --qd 32 --iowq 2            rep0 ok=True t=1.29s f/s=77689 MB/s=369 cpu=619% load=5.52
+12:03:31 pequenos  --backend uring --threads 4 --qd 32 --iowq 2            rep1 ok=True t=1.29s f/s=77343 MB/s=368 cpu=619% load=6.04
+12:03:36 pequenos  --backend uring --threads 4 --qd 32 --iowq 2            rep2 ok=True t=1.37s f/s=73183 MB/s=348 cpu=591% load=6.43
+12:03:43 pequenos  --backend uring --threads 4 --qd 32 --iowq 2 --hash     rep0 ok=True t=1.27s f/s=78724 MB/s=374 cpu=659% load=6.72
+12:03:47 pequenos  --backend uring --threads 4 --qd 32 --iowq 2 --hash     rep1 ok=True t=1.26s f/s=79524 MB/s=378 cpu=662% load=6.65
+12:03:52 pequenos  --backend uring --threads 4 --qd 32 --iowq 2 --hash     rep2 ok=True t=1.27s f/s=78499 MB/s=373 cpu=664% load=6.65
+12:03:57 pequenos  --backend uring --threads 8 --qd 16 --iowq 1            rep0 ok=True t=1.23s f/s=81381 MB/s=387 cpu=670% load=6.20
+12:04:02 pequenos  --backend uring --threads 8 --qd 16 --iowq 1            rep1 ok=True t=1.31s f/s=76449 MB/s=364 cpu=635% load=5.78
+12:04:07 pequenos  --backend uring --threads 8 --qd 16 --iowq 1            rep2 ok=True t=1.26s f/s=79069 MB/s=376 cpu=656% load=5.48
+12:04:11 codigo    --backend sync                                          rep0 ok=True t=1.33s f/s=26396 MB/s=259 cpu=98% load=5.28
+12:04:14 codigo    --backend sync                                          rep1 ok=True t=1.33s f/s=26359 MB/s=259 cpu=98% load=5.02
+12:04:17 codigo    --backend sync                                          rep2 ok=True t=1.37s f/s=25625 MB/s=252 cpu=98% load=5.02
+12:04:19 codigo    --backend pool --threads 8                              rep0 ok=True t=0.42s f/s=84269 MB/s=828 cpu=353% load=4.86
+12:04:21 codigo    --backend pool --threads 8                              rep1 ok=True t=0.41s f/s=84690 MB/s=832 cpu=361% load=4.86
+12:04:23 codigo    --backend pool --threads 8                              rep2 ok=True t=0.43s f/s=81582 MB/s=801 cpu=348% load=4.87
+12:04:25 codigo    --backend pool --threads 8 --hash                       rep0 ok=True t=0.44s f/s=78767 MB/s=774 cpu=380% load=4.87
+12:04:27 codigo    --backend pool --threads 8 --hash                       rep1 ok=True t=0.45s f/s=77735 MB/s=764 cpu=387% load=5.12
+12:04:29 codigo    --backend pool --threads 8 --hash                       rep2 ok=True t=0.49s f/s=72058 MB/s=708 cpu=399% load=5.12
+12:04:32 codigo    --backend compio --threads 4 --qd 16                    rep0 ok=True t=0.50s f/s=69941 MB/s=687 cpu=648% load=4.79
+12:04:34 codigo    --backend compio --threads 4 --qd 16                    rep1 ok=True t=0.51s f/s=68269 MB/s=671 cpu=617% load=4.79
+12:04:36 codigo    --backend compio --threads 4 --qd 16                    rep2 ok=True t=0.55s f/s=63677 MB/s=625 cpu=593% load=4.79
+12:04:38 codigo    --backend uring --threads 4 --qd 32 --iowq 2            rep0 ok=True t=0.43s f/s=81554 MB/s=801 cpu=517% load=4.56
+12:04:40 codigo    --backend uring --threads 4 --qd 32 --iowq 2            rep1 ok=True t=0.42s f/s=82417 MB/s=810 cpu=516% load=4.56
+12:04:42 codigo    --backend uring --threads 4 --qd 32 --iowq 2            rep2 ok=True t=0.42s f/s=82798 MB/s=813 cpu=516% load=4.36
+12:04:45 codigo    --backend uring --threads 4 --qd 32 --iowq 2 --hash     rep0 ok=True t=0.47s f/s=74991 MB/s=737 cpu=525% load=4.36
+12:04:47 codigo    --backend uring --threads 4 --qd 32 --iowq 2 --hash     rep1 ok=True t=0.46s f/s=75951 MB/s=746 cpu=516% load=4.09
+12:04:49 codigo    --backend uring --threads 4 --qd 32 --iowq 2 --hash     rep2 ok=True t=0.49s f/s=72109 MB/s=708 cpu=498% load=4.09
+12:05:07 pequenos  --backend sync --hash                                   rep0 ok=True t=13.51s f/s=7402 MB/s=35 cpu=53% load=3.84
+12:05:24 pequenos  --backend sync --hash                                   rep1 ok=True t=13.20s f/s=7577 MB/s=36 cpu=54% load=3.24
+12:05:42 pequenos  --backend sync --hash                                   rep2 ok=True t=13.10s f/s=7632 MB/s=36 cpu=54% load=3.26
+12:05:51 pequenos  --backend pool --threads 8 --hash                       rep0 ok=True t=4.12s f/s=24245 MB/s=115 cpu=186% load=2.98
+12:06:01 pequenos  --backend pool --threads 8 --hash                       rep1 ok=True t=5.28s f/s=18944 MB/s=90 cpu=141% load=2.76
+12:06:10 pequenos  --backend pool --threads 8 --hash                       rep2 ok=True t=4.66s f/s=21444 MB/s=102 cpu=165% load=3.31
+12:06:16 pequenos  --backend pool --threads 32 --hash                      rep0 ok=True t=2.15s f/s=46411 MB/s=221 cpu=482% load=5.10
+12:06:22 pequenos  --backend pool --threads 32 --hash                      rep1 ok=True t=2.01s f/s=49660 MB/s=236 cpu=515% load=4.85
+12:06:29 pequenos  --backend pool --threads 32 --hash                      rep2 ok=True t=1.89s f/s=52935 MB/s=252 cpu=554% load=6.84
+12:06:36 pequenos  --backend compio --threads 4 --qd 16 --hash             rep0 ok=True t=2.36s f/s=42392 MB/s=202 cpu=427% load=6.45
+12:06:43 pequenos  --backend compio --threads 4 --qd 16 --hash             rep1 ok=True t=2.05s f/s=48704 MB/s=232 cpu=492% load=6.10
+12:06:49 pequenos  --backend compio --threads 4 --qd 16 --hash             rep2 ok=True t=2.18s f/s=45768 MB/s=218 cpu=466% load=7.02
+12:06:55 pequenos  --backend compio --threads 8 --qd 32 --hash             rep0 ok=True t=2.09s f/s=47806 MB/s=227 cpu=744% load=6.70
+12:07:02 pequenos  --backend compio --threads 8 --qd 32 --hash             rep1 ok=True t=2.06s f/s=48576 MB/s=231 cpu=764% load=6.32
+12:07:08 pequenos  --backend compio --threads 8 --qd 32 --hash             rep2 ok=True t=2.14s f/s=46760 MB/s=222 cpu=726% load=22.07
+12:07:18 pequenos  --backend uring --threads 1 --qd 64 --hash              rep0 ok=True t=4.74s f/s=21116 MB/s=100 cpu=230% load=19.21
+12:07:27 pequenos  --backend uring --threads 1 --qd 64 --hash              rep1 ok=True t=4.62s f/s=21655 MB/s=103 cpu=234% load=16.71
+12:07:36 pequenos  --backend uring --threads 1 --qd 64 --hash              rep2 ok=True t=4.66s f/s=21442 MB/s=102 cpu=235% load=14.59
+12:07:42 pequenos  --backend uring --threads 4 --qd 64 --hash              rep0 ok=True t=2.13s f/s=46979 MB/s=223 cpu=705% load=13.58
+12:07:49 pequenos  --backend uring --threads 4 --qd 64 --hash              rep1 ok=True t=2.07s f/s=48295 MB/s=230 cpu=734% load=15.42
+12:07:55 pequenos  --backend uring --threads 4 --qd 64 --hash              rep2 ok=True t=2.18s f/s=45948 MB/s=218 cpu=696% load=14.43
+12:08:01 pequenos  --backend uring --threads 8 --qd 64 --hash              rep0 ok=True t=2.04s f/s=48965 MB/s=233 cpu=873% load=13.51
+12:08:08 pequenos  --backend uring --threads 8 --qd 64 --hash              rep1 ok=True t=2.16s f/s=46210 MB/s=220 cpu=834% load=49.10
+12:08:14 pequenos  --backend uring --threads 8 --qd 64 --hash              rep2 ok=True t=2.05s f/s=48738 MB/s=232 cpu=841% load=73.10
+12:08:44 pequenos  --backend sync                                          rep0 ok=True t=18.69s f/s=5351 MB/s=25 cpu=56% load=62.01
+12:09:12 pequenos  --backend sync                                          rep1 ok=True t=18.98s f/s=5268 MB/s=25 cpu=55% load=38.47
+12:09:40 pequenos  --backend sync                                          rep2 ok=True t=18.78s f/s=5325 MB/s=25 cpu=56% load=26.54
+12:10:09 pequenos  --backend sync --hash                                   rep0 ok=True t=19.59s f/s=5106 MB/s=24 cpu=57% load=17.14
+12:10:38 pequenos  --backend sync --hash                                   rep1 ok=True t=19.34s f/s=5172 MB/s=25 cpu=57% load=11.53
+12:11:15 pequenos  --backend sync --hash                                   rep2 ok=True t=28.14s f/s=3553 MB/s=17 cpu=40% load=7.79
+12:11:37 pequenos  --backend pool --threads 4                              rep0 ok=True t=12.82s f/s=7800 MB/s=37 cpu=101% load=5.60
+12:11:59 pequenos  --backend pool --threads 4                              rep1 ok=True t=12.92s f/s=7742 MB/s=37 cpu=102% load=5.30
+12:12:22 pequenos  --backend pool --threads 4                              rep2 ok=True t=12.77s f/s=7833 MB/s=37 cpu=102% load=5.34
+12:12:43 pequenos  --backend pool --threads 8                              rep0 ok=True t=12.65s f/s=7905 MB/s=38 cpu=121% load=5.19
+12:13:06 pequenos  --backend pool --threads 8                              rep1 ok=True t=12.59s f/s=7941 MB/s=38 cpu=124% load=5.49
+12:13:27 pequenos  --backend pool --threads 8                              rep2 ok=True t=12.47s f/s=8016 MB/s=38 cpu=123% load=6.15
+12:13:52 pequenos  --backend pool --threads 8 --hash                       rep0 ok=True t=14.47s f/s=6910 MB/s=33 cpu=109% load=6.65
+12:14:14 pequenos  --backend pool --threads 8 --hash                       rep1 ok=True t=12.70s f/s=7872 MB/s=37 cpu=131% load=6.72
+12:14:36 pequenos  --backend pool --threads 8 --hash                       rep2 ok=True t=12.57s f/s=7957 MB/s=38 cpu=133% load=6.49
+12:14:58 pequenos  --backend pool --threads 16                             rep0 ok=True t=12.91s f/s=7747 MB/s=37 cpu=138% load=6.62
+12:15:20 pequenos  --backend pool --threads 16                             rep1 ok=True t=12.63s f/s=7920 MB/s=38 cpu=132% load=8.74
+12:15:42 pequenos  --backend pool --threads 16                             rep2 ok=True t=12.40s f/s=8065 MB/s=38 cpu=134% load=9.38
+12:16:03 pequenos  --backend pool --threads 32                             rep0 ok=True t=12.19s f/s=8200 MB/s=39 cpu=146% load=9.86
+12:16:24 pequenos  --backend pool --threads 32                             rep1 ok=True t=12.05s f/s=8298 MB/s=39 cpu=146% load=13.20
+12:16:46 pequenos  --backend pool --threads 32                             rep2 ok=True t=12.20s f/s=8195 MB/s=39 cpu=146% load=14.33
+12:17:07 pequenos  --backend compio --threads 1 --qd 64                    rep0 ok=True t=12.29s f/s=8139 MB/s=39 cpu=159% load=14.93
+12:17:29 pequenos  --backend compio --threads 1 --qd 64                    rep1 ok=True t=12.32s f/s=8115 MB/s=39 cpu=156% load=22.69
+12:17:51 pequenos  --backend compio --threads 1 --qd 64                    rep2 ok=True t=12.53s f/s=7982 MB/s=38 cpu=151% load=25.15
+12:18:13 pequenos  --backend compio --threads 4 --qd 16                    rep0 ok=True t=12.72s f/s=7861 MB/s=37 cpu=209% load=26.20
+12:18:35 pequenos  --backend compio --threads 4 --qd 16                    rep1 ok=True t=12.58s f/s=7951 MB/s=38 cpu=200% load=30.07
+12:18:56 pequenos  --backend compio --threads 4 --qd 16                    rep2 ok=True t=12.43s f/s=8047 MB/s=38 cpu=216% load=31.56
+12:19:19 pequenos  --backend compio --threads 4 --qd 16 --hash             rep0 ok=True t=12.51s f/s=7994 MB/s=38 cpu=224% load=31.51
+12:19:41 pequenos  --backend compio --threads 4 --qd 16 --hash             rep1 ok=True t=12.75s f/s=7842 MB/s=37 cpu=209% load=33.66
+12:20:02 pequenos  --backend compio --threads 4 --qd 16 --hash             rep2 ok=True t=12.56s f/s=7963 MB/s=38 cpu=216% load=33.34
+12:20:24 pequenos  --backend compio --threads 8 --qd 16                    rep0 ok=True t=12.54s f/s=7976 MB/s=38 cpu=228% load=34.40
+12:20:46 pequenos  --backend compio --threads 8 --qd 16                    rep1 ok=True t=12.62s f/s=7925 MB/s=38 cpu=229% load=42.44
+12:21:08 pequenos  --backend compio --threads 8 --qd 16                    rep2 ok=True t=12.57s f/s=7953 MB/s=38 cpu=223% load=47.61
+12:21:30 pequenos  --backend uring --threads 1 --qd 64                     rep0 ok=True t=12.28s f/s=8141 MB/s=39 cpu=181% load=53.52
+12:21:51 pequenos  --backend uring --threads 1 --qd 64                     rep1 ok=True t=12.58s f/s=7949 MB/s=38 cpu=167% load=46.43
+12:22:13 pequenos  --backend uring --threads 1 --qd 64                     rep2 ok=True t=12.54s f/s=7974 MB/s=38 cpu=182% load=42.25
+12:22:35 pequenos  --backend uring --threads 4 --qd 32                     rep0 ok=True t=12.53s f/s=7982 MB/s=38 cpu=196% load=40.46
+12:22:57 pequenos  --backend uring --threads 4 --qd 32                     rep1 ok=True t=12.91s f/s=7743 MB/s=37 cpu=185% load=45.99
+12:23:19 pequenos  --backend uring --threads 4 --qd 32                     rep2 ok=True t=12.73s f/s=7856 MB/s=37 cpu=190% load=50.26
+12:23:42 pequenos  --backend uring --threads 4 --qd 32 --hash              rep0 ok=True t=12.71s f/s=7869 MB/s=37 cpu=204% load=57.73
+12:24:04 pequenos  --backend uring --threads 4 --qd 32 --hash              rep1 ok=True t=12.46s f/s=8026 MB/s=38 cpu=207% load=53.86
+12:24:26 pequenos  --backend uring --threads 4 --qd 32 --hash              rep2 ok=True t=12.65s f/s=7902 MB/s=38 cpu=192% load=55.80
+12:24:47 pequenos  --backend uring --threads 4 --qd 32 --iowq 2            rep0 ok=True t=12.58s f/s=7951 MB/s=38 cpu=148% load=57.20
+12:25:09 pequenos  --backend uring --threads 4 --qd 32 --iowq 2            rep1 ok=True t=12.75s f/s=7843 MB/s=37 cpu=154% load=40.39
+12:25:31 pequenos  --backend uring --threads 4 --qd 32 --iowq 2            rep2 ok=True t=12.65s f/s=7906 MB/s=38 cpu=143% load=31.48
+12:25:53 pequenos  --backend uring --threads 8 --qd 32                     rep0 ok=True t=12.68s f/s=7889 MB/s=38 cpu=184% load=24.25
+12:26:16 pequenos  --backend uring --threads 8 --qd 32                     rep1 ok=True t=12.64s f/s=7913 MB/s=38 cpu=190% load=65.24
+12:26:37 pequenos  --backend uring --threads 8 --qd 32                     rep2 ok=True t=12.41s f/s=8055 MB/s=38 cpu=190% load=80.99
+12:26:50 pequenos  --backend clone --threads 8                             rep0 ok=True t=4.51s f/s=22184 MB/s=105 cpu=342% load=111.57
+12:27:03 pequenos  --backend clone --threads 8                             rep1 ok=True t=4.53s f/s=22071 MB/s=105 cpu=348% load=87.30
+12:27:16 pequenos  --backend clone --threads 8                             rep2 ok=True t=4.60s f/s=21719 MB/s=103 cpu=316% load=69.32
+12:27:31 codigo    --backend sync                                          rep0 ok=True t=7.74s f/s=4523 MB/s=44 cpu=55% load=59.13
+12:27:43 codigo    --backend sync                                          rep1 ok=True t=8.58s f/s=4082 MB/s=40 cpu=50% load=50.72
+12:27:55 codigo    --backend sync                                          rep2 ok=True t=7.91s f/s=4424 MB/s=43 cpu=53% load=40.22
+12:28:08 codigo    --backend sync --hash                                   rep0 ok=True t=8.40s f/s=4166 MB/s=41 cpu=55% load=34.81
+12:28:22 codigo    --backend sync --hash                                   rep1 ok=True t=10.01s f/s=3496 MB/s=34 cpu=44% load=28.11
+12:28:41 codigo    --backend sync --hash                                   rep2 ok=True t=15.71s f/s=2228 MB/s=22 cpu=29% load=24.24
+12:28:51 codigo    --backend pool --threads 8                              rep0 ok=True t=5.13s f/s=6827 MB/s=67 cpu=117% load=18.15
+12:29:01 codigo    --backend pool --threads 8                              rep1 ok=True t=6.32s f/s=5542 MB/s=54 cpu=91% load=16.33
+12:29:10 codigo    --backend pool --threads 8                              rep2 ok=True t=5.87s f/s=5958 MB/s=59 cpu=97% load=14.86
+12:29:20 codigo    --backend pool --threads 8 --hash                       rep0 ok=True t=5.94s f/s=5889 MB/s=58 cpu=117% load=13.61
+12:29:31 codigo    --backend pool --threads 8 --hash                       rep1 ok=True t=6.49s f/s=5394 MB/s=53 cpu=97% load=13.72
+12:29:41 codigo    --backend pool --threads 8 --hash                       rep2 ok=True t=6.12s f/s=5719 MB/s=56 cpu=103% load=12.88
+12:29:51 codigo    --backend pool --threads 16                             rep0 ok=True t=6.25s f/s=5604 MB/s=55 cpu=115% load=12.18
+12:30:01 codigo    --backend pool --threads 16                             rep1 ok=True t=6.44s f/s=5433 MB/s=53 cpu=107% load=13.30
+12:30:11 codigo    --backend pool --threads 16                             rep2 ok=True t=5.96s f/s=5872 MB/s=58 cpu=113% load=14.41
+12:30:21 codigo    --backend compio --threads 4 --qd 16                    rep0 ok=True t=5.98s f/s=5855 MB/s=58 cpu=138% load=14.28
+12:30:31 codigo    --backend compio --threads 4 --qd 16                    rep1 ok=True t=6.00s f/s=5835 MB/s=57 cpu=135% load=17.05
+12:30:40 codigo    --backend compio --threads 4 --qd 16                    rep2 ok=True t=5.66s f/s=6182 MB/s=61 cpu=143% load=19.83
+12:30:51 codigo    --backend compio --threads 4 --qd 16 --hash             rep0 ok=True t=6.00s f/s=5834 MB/s=57 cpu=139% load=21.79
+12:31:01 codigo    --backend compio --threads 4 --qd 16 --hash             rep1 ok=True t=6.23s f/s=5621 MB/s=55 cpu=134% load=23.60
+12:31:11 codigo    --backend compio --threads 4 --qd 16 --hash             rep2 ok=True t=5.76s f/s=6080 MB/s=60 cpu=147% load=25.14
+12:31:20 codigo    --backend uring --threads 1 --qd 64                     rep0 ok=True t=6.17s f/s=5669 MB/s=56 cpu=147% load=26.07
+12:31:30 codigo    --backend uring --threads 1 --qd 64                     rep1 ok=True t=6.41s f/s=5460 MB/s=54 cpu=138% load=27.01
+12:31:41 codigo    --backend uring --threads 1 --qd 64                     rep2 ok=True t=6.32s f/s=5540 MB/s=54 cpu=137% load=27.87
+12:31:50 codigo    --backend uring --threads 4 --qd 32                     rep0 ok=True t=6.03s f/s=5803 MB/s=57 cpu=138% load=24.48
+12:32:00 codigo    --backend uring --threads 4 --qd 32                     rep1 ok=True t=6.08s f/s=5757 MB/s=57 cpu=140% load=31.96
+12:32:10 codigo    --backend uring --threads 4 --qd 32                     rep2 ok=True t=6.17s f/s=5675 MB/s=56 cpu=136% load=36.34
+12:32:20 codigo    --backend uring --threads 4 --qd 32 --hash              rep0 ok=True t=6.09s f/s=5749 MB/s=56 cpu=142% load=40.49
+12:32:30 codigo    --backend uring --threads 4 --qd 32 --hash              rep1 ok=True t=6.12s f/s=5721 MB/s=56 cpu=141% load=44.00
+12:32:40 codigo    --backend uring --threads 4 --qd 32 --hash              rep2 ok=True t=6.13s f/s=5714 MB/s=56 cpu=139% load=47.27
+12:33:07 grandes   --backend sync                                          rep0 ok=True t=24.28s f/s=0 MB/s=177 cpu=12% load=49.81
+12:33:34 grandes   --backend sync                                          rep1 ok=True t=25.96s f/s=0 MB/s=165 cpu=11% load=36.07
+12:34:03 grandes   --backend sync                                          rep2 ok=True t=28.37s f/s=0 MB/s=151 cpu=10% load=27.26
+12:34:20 grandes   --backend sync --hash                                   rep0 ok=True t=12.12s f/s=0 MB/s=354 cpu=37% load=19.52
+12:34:28 grandes   --backend sync --hash                                   rep1 ok=True t=7.43s f/s=0 MB/s=578 cpu=59% load=16.23
+12:34:43 grandes   --backend sync --hash                                   rep2 ok=True t=14.12s f/s=0 MB/s=304 cpu=32% load=15.25
+12:34:54 grandes   --backend pool --threads 4 --hash                       rep0 ok=True t=5.00s f/s=1 MB/s=859 cpu=89% load=13.51
+12:35:02 grandes   --backend pool --threads 4 --hash                       rep1 ok=True t=7.57s f/s=0 MB/s=567 cpu=59% load=12.67
+12:35:18 grandes   --backend pool --threads 4 --hash                       rep2 ok=True t=15.11s f/s=0 MB/s=284 cpu=30% load=13.71
+12:35:41 grandes   --backend pool --threads 4 --hash --direct              rep0 ok=True t=17.87s f/s=0 MB/s=240 cpu=24% load=12.29
+12:36:10 grandes   --backend pool --threads 4 --hash --direct              rep1 ok=True t=28.72s f/s=0 MB/s=150 cpu=16% load=8.83
+12:36:24 grandes   --backend pool --threads 4 --hash --direct              rep2 ok=True t=14.10s f/s=0 MB/s=305 cpu=30% load=6.60
+12:36:49 grandes   --backend compio --threads 1 --qd 4 --hash              rep0 ok=True t=19.20s f/s=0 MB/s=224 cpu=38% load=5.58
+12:37:21 grandes   --backend compio --threads 1 --qd 4 --hash              rep1 ok=True t=31.75s f/s=0 MB/s=135 cpu=23% load=7.35
+12:37:47 grandes   --backend compio --threads 1 --qd 4 --hash              rep2 ok=True t=24.84s f/s=0 MB/s=173 cpu=30% load=9.91
+12:38:12 grandes   --backend uring --threads 1 --qd 4 --hash               rep0 ok=True t=19.79s f/s=0 MB/s=217 cpu=37% load=9.22
+12:38:22 grandes   --backend uring --threads 1 --qd 4 --hash               rep1 ok=True t=8.62s f/s=0 MB/s=498 cpu=85% load=8.86
+12:38:33 grandes   --backend uring --threads 1 --qd 4 --hash               rep2 ok=True t=10.99s f/s=0 MB/s=391 cpu=68% load=9.49
+12:38:51 mezcla    --backend sync --hash                                   rep0 ok=True t=12.70s f/s=788 MB/s=530 cpu=65% load=8.66
+12:39:10 mezcla    --backend sync --hash                                   rep1 ok=True t=16.41s f/s=609 MB/s=410 cpu=51% load=8.53
+12:39:28 mezcla    --backend sync --hash                                   rep2 ok=True t=16.62s f/s=602 MB/s=405 cpu=50% load=7.78
+12:40:08 mezcla    --backend pool --threads 8 --hash                       rep0 ok=True t=34.17s f/s=293 MB/s=197 cpu=32% load=7.44
+12:40:29 mezcla    --backend pool --threads 8 --hash                       rep1 ok=True t=18.78s f/s=533 MB/s=358 cpu=62% load=11.97
+12:41:20 mezcla    --backend pool --threads 8 --hash                       rep2 ok=True t=49.48s f/s=202 MB/s=136 cpu=21% load=12.54
+12:41:40 mezcla    --backend compio --threads 4 --qd 16 --hash             rep0 ok=True t=13.19s f/s=758 MB/s=510 cpu=134% load=14.74
+12:42:31 mezcla    --backend compio --threads 4 --qd 16 --hash             rep1 ok=True t=49.42s f/s=202 MB/s=136 cpu=32% load=15.41
+12:42:48 mezcla    --backend compio --threads 4 --qd 16 --hash             rep2 ok=True t=15.19s f/s=658 MB/s=443 cpu=123% load=37.11
+12:43:30 mezcla    --backend uring --threads 4 --qd 32 --hash              rep0 ok=True t=35.38s f/s=283 MB/s=190 cpu=53% load=36.62
+12:44:14 mezcla    --backend uring --threads 4 --qd 32 --hash              rep1 ok=True t=42.32s f/s=236 MB/s=159 cpu=43% load=43.28
+12:44:35 mezcla    --backend uring --threads 4 --qd 32 --hash              rep2 ok=True t=19.62s f/s=510 MB/s=343 cpu=103% load=40.92
