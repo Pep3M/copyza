@@ -9,11 +9,11 @@ mod comun;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use comun::*;
 use copyza_core::pruebas::SistemaStd;
-use copyza_core::{Motor, Resultado, Sincronizacion};
+use copyza_core::{CuerpoEvento, Motor, Resultado, Sincronizacion, TipoAviso};
 use copyza_io::{
     Backend, Capacidades, EntradaCarpeta, ErrorIo, EstadoEntrada, InfoVolumen, InformeMetadatos,
     Lectura, Observador, OpcionesMetadatos, PoolDeBuffers, Reemplazo, SincronizacionVolumen,
@@ -32,14 +32,24 @@ struct Cuentas {
     trabajos: AtomicU64,
     /// Duración de la copia en milisegundos.
     ms: AtomicU64,
+    /// Ya hubo una sincronización de volumen de más de 2 s: desde entonces
+    /// el sincronizador puede ir fichero a fichero (fase2 §3.1).
+    lenta: AtomicBool,
+    /// Sincronizaciones por fichero antes de cualquier sincronización lenta.
+    fichero_sin_lenta: AtomicU64,
+    /// Avisos `SincronizacionLenta` emitidos.
+    avisos_lenta: AtomicU64,
 }
 
 impl Cuentas {
     fn ver(&self) -> String {
         format!(
-            "volumen {}, fichero {}, carpeta {}, fsync del backend {} ({} < 64 MiB) de {} trabajos",
+            "volumen {}, fichero {} ({} sin sincronización lenta antes, {} avisos de \
+             lenta), carpeta {}, fsync del backend {} ({} < 64 MiB) de {} trabajos",
             self.volumen.load(Ordering::SeqCst),
             self.fichero.load(Ordering::SeqCst),
+            self.fichero_sin_lenta.load(Ordering::SeqCst),
+            self.avisos_lenta.load(Ordering::SeqCst),
             self.carpeta.load(Ordering::SeqCst),
             self.fsync_backend.load(Ordering::SeqCst),
             self.fsync_pequenos.load(Ordering::SeqCst),
@@ -98,10 +108,18 @@ impl SistemaFicheros for SistemaQueCuenta {
     }
     fn sincronizar_volumen(&self, ruta: &Path) -> Result<(), ErrorIo> {
         self.c.volumen.fetch_add(1, Ordering::SeqCst);
-        self.interior.sincronizar_volumen(ruta)
+        let t0 = std::time::Instant::now();
+        let r = self.interior.sincronizar_volumen(ruta);
+        if t0.elapsed() > std::time::Duration::from_secs(2) {
+            self.c.lenta.store(true, Ordering::SeqCst);
+        }
+        r
     }
     fn sincronizar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo> {
         self.c.fichero.fetch_add(1, Ordering::SeqCst);
+        if !self.c.lenta.load(Ordering::SeqCst) {
+            self.c.fichero_sin_lenta.fetch_add(1, Ordering::SeqCst);
+        }
         self.interior.sincronizar_fichero(ruta)
     }
     fn adelantar_escritura(&self, ruta: &Path) -> Result<(), ErrorIo> {
@@ -171,8 +189,21 @@ fn copiar(
     let mut op = opciones(&j);
     op.sincronizacion = sincronizacion;
     let t0 = std::time::Instant::now();
-    let (_, r) = ejecutar(m.iniciar(peticion(&o, &d, op)).expect("inicia"));
+    let (eventos, r) = ejecutar(m.iniciar(peticion(&o, &d, op)).expect("inicia"));
     c.ms.store(t0.elapsed().as_millis() as u64, Ordering::SeqCst);
+    let lentas = eventos
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.cuerpo,
+                CuerpoEvento::Aviso {
+                    aviso: TipoAviso::SincronizacionLenta,
+                    ..
+                }
+            )
+        })
+        .count();
+    c.avisos_lenta.store(lentas as u64, Ordering::SeqCst);
     let inf = r.expect("informe");
     assert_eq!(inf.resultado, Resultado::Completada, "{:#?}", inf.errores);
     assert_eq!(mapa(&o, false), mapa(&d.join("o"), false));
@@ -183,7 +214,13 @@ fn copiar(
 fn comprobar_agrupada(c: &Cuentas, maximo: u64) {
     let v = c.volumen.load(Ordering::SeqCst);
     assert!((1..=maximo).contains(&v), "{}", c.ver());
-    assert_eq!(c.fichero.load(Ordering::SeqCst), 0, "{}", c.ver());
+    // Si un `syncfs` tarda más de 2 s (en la CI, otro proceso escribe en el
+    // disco), el grupo siguiente va fichero a fichero y se avisa: es lo
+    // previsto. Fuera de eso, ni una sincronización por fichero.
+    if c.fichero.load(Ordering::SeqCst) > 0 {
+        assert_eq!(c.fichero_sin_lenta.load(Ordering::SeqCst), 0, "{}", c.ver());
+        assert!(c.avisos_lenta.load(Ordering::SeqCst) >= 1, "{}", c.ver());
+    }
     assert_eq!(c.carpeta.load(Ordering::SeqCst), 0, "{}", c.ver());
     assert_eq!(c.fsync_pequenos.load(Ordering::SeqCst), 0, "{}", c.ver());
 }
