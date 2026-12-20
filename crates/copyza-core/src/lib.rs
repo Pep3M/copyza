@@ -34,6 +34,7 @@ mod opciones;
 mod plan;
 mod planificador;
 mod ruta;
+mod seguridad;
 mod util;
 mod verificar;
 

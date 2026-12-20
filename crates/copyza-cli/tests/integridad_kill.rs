@@ -175,10 +175,13 @@ fn sembrar(o: &Path) {
     }
     fs::create_dir_all(o.join("carpeta_vacia")).expect("carpeta vacía");
     std::os::unix::fs::symlink("vacio", o.join("enlace")).expect("enlace");
-    escribir(
-        &o.join(std::ffi::OsStr::from_bytes(b"sub/no_utf8_\xff.txt")),
-        b"bytes sueltos",
-    );
+    // APFS (macOS) solo admite nombres en UTF-8: allí no se puede crear.
+    if cfg!(not(target_os = "macos")) {
+        escribir(
+            &o.join(std::ffi::OsStr::from_bytes(b"sub/no_utf8_\xff.txt")),
+            b"bytes sueltos",
+        );
+    }
 }
 
 fn copyza() -> Command {
@@ -226,21 +229,7 @@ struct Escenario {
     j: PathBuf,
     /// Árbol del origen antes de empezar.
     antes: Arc<BTreeMap<PathBuf, Nodo>>,
-    /// Tolerar el fallo conocido de la tarea atascada (ver
-    /// [`ATASCO`]): se comprueba que los datos están bien y se borra el
-    /// diario a mano para poder seguir.
-    tolerar_atasco: bool,
 }
-
-/// Fallo conocido del motor: al mover, si el proceso muere después de
-/// borrar las carpetas de origen ya vacías y antes de cerrar el diario, la
-/// tarea queda pendiente para siempre y `copyza resume` sale con 4 («el
-/// origen no existe»): la comprobación previa de que los orígenes existen
-/// se hace también al reanudar, aunque §4.3 dice que «origen falta y destino
-/// existe» es `hecho`.
-const ATASCO: &str = "fallo: al mover, tras un corte entre el borrado de las carpetas de origen \
-                      y el cierre del diario, la tarea queda pendiente y `copyza resume` sale \
-                      con 4 («el origen no existe») para siempre";
 
 fn dir_en_target(prefijo: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -285,7 +274,6 @@ impl Escenario {
             d,
             j,
             antes,
-            tolerar_atasco: false,
         })
     }
 
@@ -324,23 +312,9 @@ impl Escenario {
     /// no hay forma de seguir: es un error.
     fn siguiente(&self) -> Result<Option<Command>, String> {
         if pendientes(&self.j) > 0 {
-            if self.mover() && !self.o.exists() {
-                // No hay nada que reanudar: todo está en el destino.
-                if !self.completo() {
-                    return Err(format!(
-                        "pendiente, sin origen y el destino incompleto: {}",
-                        self.diferencias()
-                    ));
-                }
-                if !self.tolerar_atasco {
-                    return Err(ATASCO.to_owned());
-                }
-                eprintln!("  (tolerado) {ATASCO}");
-                for d in fs::read_dir(&self.j).expect("diarios").flatten() {
-                    fs::remove_file(d.path()).expect("borrar diario");
-                }
-                return Ok(None);
-            }
+            // También al mover sin origen: el diario puede estar abierto tras
+            // un corte entre el borrado de las carpetas de origen y su cierre,
+            // y `resume` lo tiene que cerrar (§4.3).
             Ok(Some(self.resume()))
         } else if self.completo() {
             Ok(None)
@@ -549,18 +523,11 @@ fn calibrar(orden: Orden) -> Duration {
 
 /// Una iteración: hasta `muertes` SIGKILL (en la orden y en los `resume`) y
 /// luego terminar. Devuelve cuántas muertes hubo de verdad.
-fn iteracion(
-    orden: Orden,
-    semilla: u64,
-    muertes: u32,
-    duracion: Duration,
-    tolerar_atasco: bool,
-) -> Result<u32, String> {
-    let Some(mut e) = Escenario::nuevo(orden) else {
+fn iteracion(orden: Orden, semilla: u64, muertes: u32, duracion: Duration) -> Result<u32, String> {
+    let Some(e) = Escenario::nuevo(orden) else {
         eprintln!("{orden:?}: TMPDIR y target/ están en el mismo sistema de ficheros; se salta");
         return Ok(0);
     };
-    e.tolerar_atasco = tolerar_atasco;
     let mut azar = Azar::nuevo(semilla);
     let vigilante = Vigilante::lanzar(e.destino(), e.antes.clone());
     let mut hechas = 0;
@@ -634,17 +601,14 @@ fn iteracion(
     Ok(hechas)
 }
 
-/// `COPYZA_TOLERAR_ATASCO=1` tolera el fallo conocido [`ATASCO`] también en
-/// las baterías largas, para buscar otros fallos mientras no se arregla.
-fn bateria(orden: Orden, iteraciones: u32, muertes: u32, tolerar_atasco: bool) {
-    let tolerar_atasco = tolerar_atasco || std::env::var_os("COPYZA_TOLERAR_ATASCO").is_some();
+fn bateria(orden: Orden, iteraciones: u32, muertes: u32) {
     let duracion = calibrar(orden);
     let base = semilla_base();
     let mut total = 0;
     for i in 0..iteraciones {
         let semilla = base.wrapping_add(u64::from(i));
         eprintln!("{orden:?} iteración {i}: COPYZA_SEMILLA={semilla}");
-        match iteracion(orden, semilla, muertes, duracion, tolerar_atasco) {
+        match iteracion(orden, semilla, muertes, duracion) {
             Ok(n) => total += n,
             Err(m) => {
                 panic!("{orden:?}, semilla {semilla} (repetir con COPYZA_SEMILLA={semilla}): {m}")
@@ -660,24 +624,22 @@ fn bateria(orden: Orden, iteraciones: u32, muertes: u32, tolerar_atasco: bool) {
 
 #[test]
 fn kill_9_cp_rapido() {
-    bateria(Orden::Cp, 3, 3, false);
+    bateria(Orden::Cp, 3, 3);
 }
 
 #[test]
 fn kill_9_cp_otro_volumen_rapido() {
-    bateria(Orden::CpOtroVolumen, 3, 3, false);
+    bateria(Orden::CpOtroVolumen, 3, 3);
 }
 
-/// Los rápidos de `mv` toleran (y anuncian) el fallo conocido [`ATASCO`]
-/// para no dar falsos positivos en la CI; los datos se comprueban igual.
 #[test]
 fn kill_9_mv_mismo_volumen_rapido() {
-    bateria(Orden::MvMismoVolumen, 2, 3, true);
+    bateria(Orden::MvMismoVolumen, 2, 3);
 }
 
 #[test]
 fn kill_9_mv_otro_volumen_rapido() {
-    bateria(Orden::MvOtroVolumen, 2, 3, true);
+    bateria(Orden::MvOtroVolumen, 2, 3);
 }
 
 // ---- batería larga ----
@@ -685,33 +647,25 @@ fn kill_9_mv_otro_volumen_rapido() {
 #[test]
 #[ignore = "larga (~minutos): cargo test -p copyza-cli --test integridad_kill -- --ignored"]
 fn kill_9_cp_50_iteraciones() {
-    bateria(Orden::Cp, 50, 4, false);
+    bateria(Orden::Cp, 50, 4);
 }
 
 #[test]
 #[ignore = "larga (~minutos): cargo test -p copyza-cli --test integridad_kill -- --ignored"]
 fn kill_9_cp_otro_volumen_50_iteraciones() {
-    bateria(Orden::CpOtroVolumen, 50, 4, false);
+    bateria(Orden::CpOtroVolumen, 50, 4);
 }
 
 #[test]
-#[ignore = "fallo: al mover, un SIGKILL entre el borrado de las carpetas de origen vacías y el \
-            cierre del diario deja la tarea pendiente para siempre: `copyza resume` sale con 4 \
-            («el origen no existe») porque reanudar repite la comprobación previa de que el \
-            origen existe (§4.3 dice que origen ausente + destino presente = hecho). Ver \
-            `mover_sin_origen_raiz_se_puede_reanudar` en copyza-core. Además es larga (~minutos)"]
+#[ignore = "larga (~minutos): cargo test -p copyza-cli --test integridad_kill -- --ignored"]
 fn kill_9_mv_mismo_volumen_50_iteraciones() {
-    bateria(Orden::MvMismoVolumen, 50, 4, false);
+    bateria(Orden::MvMismoVolumen, 50, 4);
 }
 
 #[test]
-#[ignore = "fallo: al mover, un SIGKILL entre el borrado de las carpetas de origen vacías y el \
-            cierre del diario deja la tarea pendiente para siempre: `copyza resume` sale con 4 \
-            («el origen no existe») porque reanudar repite la comprobación previa de que el \
-            origen existe (§4.3 dice que origen ausente + destino presente = hecho). Ver \
-            `mover_sin_origen_raiz_se_puede_reanudar` en copyza-core. Además es larga (~minutos)"]
+#[ignore = "larga (~minutos): cargo test -p copyza-cli --test integridad_kill -- --ignored"]
 fn kill_9_mv_otro_volumen_50_iteraciones() {
-    bateria(Orden::MvOtroVolumen, 50, 4, false);
+    bateria(Orden::MvOtroVolumen, 50, 4);
 }
 
 // ---- aborto desde dentro en cada punto de fallo ----

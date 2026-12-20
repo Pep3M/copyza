@@ -3,7 +3,7 @@
 //! Coordinador de una tarea (§2.1): comprobaciones previas, diario, lanzamiento
 //! de los hilos, progreso, estado, fase final e informe.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,6 +47,9 @@ pub(crate) struct Preparada {
     /// Carpeta de destino (la de `Destino::Carpeta` o la madre de
     /// `Destino::Ruta`).
     pub base: PathBuf,
+    /// Orígenes que no existen (solo al reanudar un `mover`; si no, es un
+    /// error de la petición).
+    pub ausentes: Vec<u16>,
 }
 
 pub(crate) fn io_motor(e: ErrorIo) -> ErrorMotor {
@@ -123,9 +126,14 @@ fn crear_carpetas(sistema: &dyn SistemaFicheros, base: &Path) -> Result<(), Erro
 
 /// Comprobaciones previas de la tarea entera (§6.2). Cualquier fallo aquí
 /// impide empezar.
+///
+/// Con `admitir_ausentes` (reanudar un `mover`), un origen que no existe no es
+/// un error aquí: va en [`Preparada::ausentes`] y quien reanuda decide con el
+/// diario.
 pub(crate) fn comprobaciones_previas(
     sistema: &dyn SistemaFicheros,
     peticion: &Peticion,
+    admitir_ausentes: bool,
 ) -> Result<Preparada, ErrorMotor> {
     let simular = peticion.opciones.simular;
     if peticion.operacion == Operacion::Verificar {
@@ -158,9 +166,14 @@ pub(crate) fn comprobaciones_previas(
         }
     };
     let mut tipos = Vec::with_capacity(origenes.len());
-    for o in &origenes {
+    let mut ausentes = Vec::new();
+    for (i, o) in origenes.iter().enumerate() {
         match sistema.estado(o) {
-            Ok(e) => tipos.push(e.tipo),
+            Ok(e) => tipos.push(Some(e.tipo)),
+            Err(e) if e.clase() == ClaseError::NoExiste && admitir_ausentes => {
+                tipos.push(None);
+                ausentes.push(u16::try_from(i).unwrap_or(u16::MAX));
+            }
             Err(e) if e.clase() == ClaseError::NoExiste => {
                 return Err(ErrorMotor::OrigenNoExiste(o.clone()));
             }
@@ -194,7 +207,7 @@ pub(crate) fn comprobaciones_previas(
                 o.display()
             )));
         }
-        if *tipo == TipoEntrada::Carpeta && cr.starts_with(&co) {
+        if *tipo == Some(TipoEntrada::Carpeta) && cr.starts_with(&co) {
             return Err(ErrorMotor::DestinoDentroDeOrigen {
                 origen: o.clone(),
                 destino: r.clone(),
@@ -230,7 +243,81 @@ pub(crate) fn comprobaciones_previas(
         raices,
         info_destino,
         base,
+        ausentes,
     })
+}
+
+/// Al reanudar un `mover` cuyo origen número `indice` ya no existe: `true` si
+/// el diario lo da entero por movido y el destino lo confirma (§4.3, «origen
+/// falta y destino existe» = hecho). Pasa cuando el corte cae entre el
+/// borrado de las carpetas de origen ya vacías y el cierre del diario.
+///
+/// Hace falta que todo lo anotado de ese origen esté `hecho` (un `saltado` o
+/// un `fallido` seguiría en el origen, que no podría haberse borrado), que
+/// haya algo anotado y que cada fichero hecho esté en su destino con el tamaño
+/// anotado, igual que cada carpeta creada. Nunca se borra nada aquí.
+fn origen_ya_movido(
+    sistema: &dyn SistemaFicheros,
+    diario: &Diario,
+    indice: u16,
+    raiz: &Path,
+) -> Result<bool, ErrorMotor> {
+    let (ficheros, carpetas) = diario.anotado_de_origen(indice)?;
+    if ficheros.is_empty() && carpetas.is_empty() {
+        return Ok(false);
+    }
+    // Lo que hay en el destino, por clave (sin seguir enlaces). La clave no
+    // se puede volver a convertir en ruta sin ambigüedad (en Windows es
+    // UTF-16), así que se recorre el destino y se compara por clave.
+    let mut destino: HashMap<crate::ClaveRuta, copyza_io::EstadoEntrada> = HashMap::new();
+    let mut pila = vec![PathBuf::new()];
+    while let Some(rel) = pila.pop() {
+        let ruta = if rel.as_os_str().is_empty() {
+            raiz.to_path_buf()
+        } else {
+            raiz.join(&rel)
+        };
+        let Ok(e) = sistema.estado(&ruta) else {
+            continue;
+        };
+        if e.tipo == TipoEntrada::Carpeta
+            && let Ok(hijos) = sistema.listar(&ruta)
+        {
+            pila.extend(hijos.into_iter().map(|h| rel.join(h.nombre)));
+        }
+        destino.insert(crate::ClaveRuta::nueva(indice, &rel), e);
+    }
+    for c in &carpetas {
+        if !destino
+            .get(c)
+            .is_some_and(|e| e.tipo == TipoEntrada::Carpeta)
+        {
+            return Ok(false);
+        }
+    }
+    for (clave, estado) in &ficheros {
+        let crate::EstadoFichero::Hecho {
+            tamano,
+            nombre_final,
+            ..
+        } = estado
+        else {
+            return Ok(false);
+        };
+        let e = match nombre_final {
+            Some(r) => sistema.estado(&r.0).ok(),
+            None => destino.get(clave).cloned(),
+        };
+        let bien = match e {
+            Some(e) if e.tipo == TipoEntrada::Fichero => e.tamano == *tamano,
+            Some(e) => e.tipo == TipoEntrada::Enlace,
+            None => false,
+        };
+        if !bien {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments, reason = "constructor interno")]
@@ -262,6 +349,7 @@ pub(crate) fn nuevo_contexto(
         reintentos: Mutex::default(),
         aviso_cache: AtomicBool::new(false),
         destino_raiz,
+        origenes_movidos: HashSet::new(),
         #[cfg(feature = "pruebas")]
         fallos: piezas.fallos,
     }
@@ -277,8 +365,24 @@ pub(crate) fn lanzar(
         peticion.opciones.simular = false;
     }
     let simular = peticion.opciones.simular;
-    let prep = comprobaciones_previas(&*piezas.sistema, &peticion)?;
     let reanudada = previo.is_some();
+    let prep = comprobaciones_previas(
+        &*piezas.sistema,
+        &peticion,
+        reanudada && peticion.operacion == Operacion::Mover,
+    )?;
+    let mut origenes_movidos = HashSet::new();
+    if let Some((_, d)) = &previo {
+        for &i in &prep.ausentes {
+            let n = usize::from(i);
+            if !origen_ya_movido(&*piezas.sistema, d, i, &prep.raices[n])? {
+                return Err(ErrorMotor::OrigenNoExiste(
+                    prep.peticion.origenes[n].clone(),
+                ));
+            }
+            origenes_movidos.insert(i);
+        }
+    }
     let (id, diario) = match previo {
         Some((id, d)) => {
             d.registrar(&[Registro::Estado(EstadoTarea::EnCurso)])?;
@@ -309,7 +413,7 @@ pub(crate) fn lanzar(
     let (tx, rx) = bounded(1024);
     let emisor = Arc::new(Emisor::nuevo(tx));
     let mando = Mando::nuevo();
-    let ctx = Arc::new(nuevo_contexto(
+    let mut ctx = nuevo_contexto(
         piezas,
         id,
         prep.peticion.clone(),
@@ -318,7 +422,9 @@ pub(crate) fn lanzar(
         diario.clone(),
         reanudada,
         prep.base.clone(),
-    ));
+    );
+    ctx.origenes_movidos = origenes_movidos;
+    let ctx = Arc::new(ctx);
     let hilo = std::thread::Builder::new()
         .name("copyza-coordinador".to_owned())
         .spawn(move || coordinar(ctx, prep, emisor, diario))
@@ -421,8 +527,10 @@ fn fase_actual(ctx: &Contexto) -> Fase {
     }
 }
 
-fn estado_actual(ctx: &Contexto) -> EstadoTarea {
-    match ctx.mando.estado() {
+/// Estado de la tarea a partir del del mando: `en_curso` sin nada más que
+/// hacer que esperar decisiones es `esperando_decisiones`.
+fn efectivo(ctx: &Contexto, estado: EstadoTarea) -> EstadoTarea {
+    match estado {
         EstadoTarea::EnCurso if ctx.c.esperando_decisiones.load(Ordering::SeqCst) => {
             EstadoTarea::EsperandoDecisiones
         }
@@ -602,15 +710,23 @@ fn coordinar(
     loop {
         let terminado = planificador.iter().all(JoinHandle::is_finished)
             && otros.iter().all(JoinHandle::is_finished);
-        let estado = estado_actual(&ctx);
-        if estado != ultimo_estado {
-            ultimo_estado = estado;
-            ctx.emitir(CuerpoEvento::Estado { estado });
-            if let Some(d) = &diario
-                && !ctx.abortado()
-                && let Err(e) = d.registrar(&[Registro::Estado(estado)])
-            {
-                ctx.error_fatal(e);
+        // Primero cada transición del mando, en orden y sin muestrear (una
+        // pausa por falta de espacio que dure menos que una vuelta también
+        // tiene su `estado`); después el estado de ahora, que además cubre
+        // `esperando_decisiones` (lo decide el planificador).
+        let mut estados = ctx.mando.tomar_transiciones();
+        estados.push(ctx.mando.estado());
+        for estado in estados {
+            let estado = efectivo(&ctx, estado);
+            if estado != ultimo_estado {
+                ultimo_estado = estado;
+                ctx.emitir(CuerpoEvento::Estado { estado });
+                if let Some(d) = &diario
+                    && !ctx.abortado()
+                    && let Err(e) = d.registrar(&[Registro::Estado(estado)])
+                {
+                    ctx.error_fatal(e);
+                }
             }
         }
         if terminado {
@@ -726,8 +842,36 @@ fn fase_final(
             dirs.insert(p.to_path_buf());
         }
     }
+    // Orígenes ya movidos que no se escanearon: sus carpetas de destino no
+    // están en el plan, pero pueden tener temporales del corte. Se recorren
+    // sin seguir enlaces.
+    for &i in &ctx.origenes_movidos {
+        let mut pila = vec![prep.raices[usize::from(i)].clone()];
+        while let Some(d) = pila.pop() {
+            if !ctx
+                .sistema
+                .estado(&d)
+                .is_ok_and(|e| e.tipo == TipoEntrada::Carpeta)
+            {
+                continue;
+            }
+            if let Ok(hijos) = ctx.sistema.listar(&d) {
+                pila.extend(
+                    hijos
+                        .into_iter()
+                        .filter(|h| h.estado.tipo == TipoEntrada::Carpeta)
+                        .map(|h| d.join(h.nombre)),
+                );
+            }
+            dirs.insert(d);
+        }
+    }
     let prefijo = format!("{PREFIJO_TEMPORAL}{}-", ctx.id);
     for d in dirs {
+        // Nada se borra a través de un enlace (§6.3).
+        if ctx.destino_con_enlace(&d).is_some() {
+            continue;
+        }
         if let Ok(lista) = ctx.sistema.listar(&d) {
             for e in lista {
                 if es_temporal(&e.nombre)
@@ -744,7 +888,7 @@ fn fase_final(
     if !cancelada {
         let opciones = &ctx.peticion.opciones.metadatos;
         for c in &orden {
-            if hay_metadatos(opciones) {
+            if hay_metadatos(opciones) && ctx.destino_con_enlace(&c.destino).is_none() {
                 let fallo = match ctx
                     .sistema
                     .copiar_metadatos(&c.origen, &c.destino, opciones)
@@ -766,7 +910,9 @@ fn fase_final(
         // (lo que falló o se saltó sigue en el origen).
         if ctx.peticion.operacion == Operacion::Mover {
             for c in &orden {
-                if ctx.sistema.borrar_carpeta_vacia(&c.origen).is_ok() {
+                if ctx.origen_con_enlace(&c.clave, &c.origen).is_none()
+                    && ctx.sistema.borrar_carpeta_vacia(&c.origen).is_ok()
+                {
                     registros.push(Registro::CarpetaOrigenBorrada(c.clave.clone()));
                 }
             }

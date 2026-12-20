@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use apoyo_integridad::*;
 use copyza_core::pruebas::{BackendStd, SistemaStd};
-use copyza_core::{Motor, Operacion, Resolucion, Resultado, TipoError};
+use copyza_core::{Motor, Operacion, Resolucion, Resultado};
 use copyza_io::{InfoVolumen, ReglasNombres, TipoSistemaFicheros};
 use proptest::prelude::*;
 
@@ -80,7 +80,8 @@ fn nombres_dificiles() -> Vec<OsString> {
     v.push(OsString::from(format!("{}a", "\u{e9}".repeat(127))));
     // 254 bytes con extensión (para conservar ambos: «nombre (1).ext»).
     v.push(OsString::from(format!("{}.txt", "n".repeat(250))));
-    #[cfg(unix)]
+    // APFS (macOS) solo admite nombres en UTF-8.
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::os::unix::ffi::OsStringExt;
         v.push(OsString::from_vec(b"no_utf8_\xff\xfe".to_vec()));
@@ -90,14 +91,38 @@ fn nombres_dificiles() -> Vec<OsString> {
     v
 }
 
-fn nombre_valido_en_unix(n: &OsString) -> bool {
+/// Nombre que se puede crear en el origen. En Windows, además, sin lo que
+/// Win32 no deja crear o reescribe en silencio (punto o espacio final,
+/// `<>:"\|?*`, controles, nombres reservados): un origen de Windows nunca
+/// los tiene, y si se colaran por una ruta larga (`\\?\`) no se podrían
+/// volver a abrir por su ruta normal.
+fn nombre_valido_en_origen(n: &OsString) -> bool {
     let s = n.to_string_lossy();
-    !n.is_empty()
+    let unix = !n.is_empty()
         && n != "."
         && n != ".."
         && !s.contains('/')
         && !s.contains('\0')
-        && n.len() <= 255
+        && n.len() <= 255;
+    if !cfg!(windows) {
+        return unix;
+    }
+    let base = s
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let reservado = ["CON", "PRN", "AUX", "NUL"].contains(&base.as_str())
+        || ((base.starts_with("COM") || base.starts_with("LPT"))
+            && base.len() == 4
+            && base.as_bytes()[3].is_ascii_digit());
+    unix && !reservado
+        && !s.ends_with('.')
+        && !s.ends_with(' ')
+        && !s
+            .chars()
+            .any(|c| c.is_control() || "<>:\"\\|?*".contains(c))
 }
 
 fn nombre() -> impl Strategy<Value = OsString> {
@@ -106,7 +131,7 @@ fn nombre() -> impl Strategy<Value = OsString> {
         2 => "[a-zA-Z0-9 ._-]{1,24}".prop_map(OsString::from),
         2 => "\\PC{1,12}".prop_map(OsString::from),
     ]
-    .prop_filter("nombre imposible en Unix", nombre_valido_en_unix)
+    .prop_filter("nombre imposible en el origen", nombre_valido_en_origen)
 }
 
 #[derive(Debug, Clone)]
@@ -355,6 +380,10 @@ fn todos_los_nombres_dificiles_juntos() {
 
 /// Hacia NTFS, los nombres inválidos dan un error `nombre_invalido` y las
 /// colisiones de mayúsculas `colision_mayusculas`: no se copian a medias.
+/// Solo en Unix con un origen que distingue mayúsculas: un origen de
+/// Windows no puede tener esos nombres, y en APFS (macOS, sin distinguir
+/// mayúsculas) `Foto.JPG` y `foto.jpg` son el mismo fichero.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn ntfs_simulado_explica_cada_nombre_invalido() {
     let t = tempfile::tempdir().expect("tmp");
@@ -382,11 +411,11 @@ fn ntfs_simulado_explica_cada_nombre_invalido() {
     assert_eq!(
         tipos,
         [
-            TipoError::ColisionMayusculas,
-            TipoError::NombreInvalido,
-            TipoError::NombreInvalido,
-            TipoError::NombreInvalido,
-            TipoError::NombreInvalido,
+            copyza_core::TipoError::ColisionMayusculas,
+            copyza_core::TipoError::NombreInvalido,
+            copyza_core::TipoError::NombreInvalido,
+            copyza_core::TipoError::NombreInvalido,
+            copyza_core::TipoError::NombreInvalido,
         ],
         "{:#?}",
         inf.errores
@@ -394,7 +423,8 @@ fn ntfs_simulado_explica_cada_nombre_invalido() {
     assert!(
         inf.errores
             .iter()
-            .all(|e| e.motivo_nombre.is_some() || e.tipo == TipoError::ColisionMayusculas)
+            .all(|e| e.motivo_nombre.is_some()
+                || e.tipo == copyza_core::TipoError::ColisionMayusculas)
     );
     assert_eq!(inf.ficheros, 2);
     assert_eq!(std::fs::read(d.join("o/bien")).expect("bien"), b"bien");
@@ -406,7 +436,10 @@ fn destino_mas_largo_que_path_max() {
     let t = tempfile::tempdir().expect("tmp");
     let base = t.path();
     let mut o = base.join("o");
-    while o.as_os_str().len() < 3700 {
+    // Linux: PATH_MAX = 4096. macOS: 1024, así que el origen (que se tiene
+    // que poder crear) es más corto y el destino lo pasa igual.
+    let largo = if cfg!(target_os = "macos") { 700 } else { 3700 };
+    while o.as_os_str().len() < largo {
         o.push("c".repeat(200));
     }
     escribir(&o.join("hondo.txt"), b"muy hondo");
@@ -429,7 +462,8 @@ fn destino_mas_largo_que_path_max() {
         let inf = r.expect("informe");
         let explicados =
             destino_fiel(&antes, &raiz_o, &dd.join("o"), &inf).unwrap_or_else(|e| panic!("{e}"));
-        if matches!(destino, Destino::Nativo) {
+        // En Unix no cabe (PATH_MAX); Windows admite rutas largas (`\\?\`).
+        if matches!(destino, Destino::Nativo) && cfg!(unix) {
             assert!(explicados > 0, "la ruta larga no debería caber");
         }
     }

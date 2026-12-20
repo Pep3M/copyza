@@ -17,6 +17,11 @@
 //!
 //! Cualquier fallo antes del paso 4 borra el temporal y deja el destino como
 //! estaba.
+//!
+//! Además (§6.3, [`crate::seguridad`]): antes de escribir el temporal y antes
+//! de renombrarlo se comprueba que ninguna carpeta entre la de destino y la
+//! del fichero es un enlace; y el hilo del diario no borra un origen cuyo
+//! destino no sea otro fichero distinto (mismo volumen e identificador).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -30,9 +35,11 @@ use copyza_io::{
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
 use crate::contexto::{
-    Confirmacion, Contexto, Cuenta, Entrada, Escrito, Lote, Pieza, punto_de_fallo, restar, sumar,
+    BorrarOrigen, Confirmacion, Contexto, Cuenta, Entrada, Escrito, Lote, Pieza, punto_de_fallo,
+    restar, sumar,
 };
 use crate::lectura::{comparar, huella_de};
+use crate::seguridad::madre;
 use crate::util::{bloquear, nuevo_hash};
 use crate::{
     Accion, ClaveRuta, CuerpoEvento, ErrorCopia, EstadoFichero, Etapa, MotivoEstrategia, Operacion,
@@ -74,6 +81,7 @@ pub(crate) fn confirmacion_identico(
     ctx: &Contexto,
     entrada: &Entrada,
     clave: ClaveRuta,
+    destino: &Path,
     huella: Huella,
     nombre_final: Option<PathBuf>,
 ) -> Confirmacion {
@@ -99,7 +107,12 @@ pub(crate) fn confirmacion_identico(
             clave: clave.clone(),
             estado: hecho(false),
         });
-        conf.borrar_origen = Some((clave, entrada.origen.clone(), hecho(true)));
+        conf.borrar_origen = Some(BorrarOrigen {
+            clave,
+            origen: entrada.origen.clone(),
+            destino: destino.to_path_buf(),
+            estado: hecho(true),
+        });
     } else if nombre_final.is_some() || ctx.reanudada {
         conf.registros.push(Registro::Fichero {
             clave,
@@ -203,12 +216,10 @@ impl ObsCopia<'_> {
 
     fn control(&self) -> Control {
         // Disco lleno: se abandona lo que se está escribiendo (el backend
-        // borra el temporal y libera su espacio) y vuelve a la cola.
-        if self.ctx.mando.sin_espacio() {
-            return Control::Cancelar;
-        }
-        // Pausa: se bloquea aquí, con el fichero abierto, hasta reanudar.
-        if self.ctx.mando.esperar_si_pausa() {
+        // borra el temporal y libera su espacio) y vuelve a la cola. Pausa
+        // del usuario: se bloquea aquí, con el fichero abierto, hasta
+        // reanudar (o hasta quedarse sin espacio).
+        if self.ctx.mando.seguir_escribiendo() {
             Control::Seguir
         } else {
             Control::Cancelar
@@ -314,6 +325,25 @@ fn copiar(
 ) {
     let opciones = &ctx.peticion.opciones;
     let entregar = opciones.verificacion != Verificacion::Ninguna;
+    // Defensa en profundidad (§6.3): el temporal nunca se escribe a través
+    // de un enlace en la ruta de destino, aunque haya aparecido después de
+    // planificar.
+    let mut piezas = piezas;
+    piezas.retain_mut(|p| match ctx.destino_con_enlace(&madre(&p.temporal)) {
+        None => true,
+        Some(x) => {
+            let err = x.error(
+                Etapa::Copia,
+                p.entrada.origen.clone(),
+                Some(p.destino.clone()),
+            );
+            manejar_error(ctx, p.clone(), err, false, s);
+            false
+        }
+    });
+    if piezas.is_empty() {
+        return;
+    }
     let trabajos: Vec<Trabajo> = piezas
         .iter()
         .enumerate()
@@ -421,7 +451,14 @@ fn comparar_pieza(ctx: &Contexto, pieza: Pieza, buffers: &mut PoolDeBuffers, s: 
                     nombre_final: None,
                 });
             }
-            let conf = confirmacion_identico(ctx, &pieza.entrada, pieza.clave, huella, None);
+            let conf = confirmacion_identico(
+                ctx,
+                &pieza.entrada,
+                pieza.clave,
+                &pieza.destino,
+                huella,
+                None,
+            );
             al_diario(ctx, s.diario.as_ref(), conf);
             resolver_en_vuelo(ctx);
         }
@@ -594,8 +631,19 @@ fn verificar_uno(ctx: &Contexto, e: Escrito, buffers: &mut PoolDeBuffers, s: &Sa
         }
     }
 
-    // 3. Renombrado atómico al nombre final.
+    // 3. Renombrado atómico al nombre final, nunca a través de un enlace en
+    //    la ruta de destino (§6.3).
     punto_de_fallo!(ctx, AntesDeRenombrar);
+    if let Some(x) = ctx.destino_con_enlace(&madre(&p.destino)) {
+        borrar_temporal(ctx, &p.temporal);
+        let err = x.error(
+            Etapa::Renombrado,
+            p.entrada.origen.clone(),
+            Some(p.destino.clone()),
+        );
+        manejar_error(ctx, p, err, false, s);
+        return;
+    }
     if let Err(io) = ctx.sistema.renombrar(&p.temporal, &p.destino, p.reemplazo) {
         borrar_temporal(ctx, &p.temporal);
         if io.clase() == ClaseError::YaExiste {
@@ -659,9 +707,12 @@ fn verificar_uno(ctx: &Contexto, e: Escrito, buffers: &mut PoolDeBuffers, s: &Sa
                 .parent()
                 .map_or_else(PathBuf::new, Path::to_path_buf),
         ],
-        borrar_origen: p
-            .borrar_origen
-            .then(|| (p.clave.clone(), p.entrada.origen.clone(), hecho(true))),
+        borrar_origen: p.borrar_origen.then(|| BorrarOrigen {
+            clave: p.clave.clone(),
+            origen: p.entrada.origen.clone(),
+            destino: p.destino.clone(),
+            estado: hecho(true),
+        }),
         cuenta: Cuenta {
             accion: Some(accion),
             llevado: Some(tamano),

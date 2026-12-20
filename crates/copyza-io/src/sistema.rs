@@ -6,7 +6,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::plataforma;
-use crate::{ErrorIo, EstadoEntrada, InfoVolumen, InformeMetadatos, OpcionesMetadatos, Operacion};
+use crate::{
+    ErrorIo, EstadoEntrada, InfoVolumen, InformeMetadatos, OpcionesMetadatos, Operacion,
+    TipoEntrada,
+};
 
 /// Una entrada de una carpeta.
 #[derive(Debug, Clone)]
@@ -111,8 +114,11 @@ impl SistemaFicheros for SistemaNativo {
 
     fn crear_carpeta(&self, ruta: &Path) -> Result<(), ErrorIo> {
         match fs::create_dir(ruta) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match fs::metadata(ruta) {
-                Ok(m) if m.is_dir() => Ok(()),
+            // Ya existe: vale solo si es una carpeta de verdad. Un enlace a
+            // una carpeta (o una unión de Windows) no lo es: escribir dentro
+            // sería escribir donde apunte.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match plataforma::estado(ruta) {
+                Ok(m) if m.tipo == TipoEntrada::Carpeta => Ok(()),
                 _ => Err(ErrorIo::sistema(Operacion::CrearCarpeta, ruta, e)),
             },
             r => r.map_err(con(Operacion::CrearCarpeta, ruta)),

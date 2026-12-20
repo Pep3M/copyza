@@ -41,6 +41,35 @@ struct Interno {
     pausada: bool,
     sin_espacio: bool,
     decisiones: Vec<(IdConflicto, Decision, bool)>,
+    /// Cambios de estado aún sin emitir, en orden. El coordinador los vacía
+    /// con [`EstadoMando::tomar_transiciones`]: así ninguno se pierde aunque
+    /// dos ocurran entre dos de sus vueltas (p. ej. `reanudar` y el siguiente
+    /// ENOSPC en menos de un milisegundo).
+    transiciones: Vec<EstadoTarea>,
+}
+
+impl Interno {
+    fn estado(&self, cancelado: bool) -> EstadoTarea {
+        if cancelado {
+            EstadoTarea::Cancelando
+        } else if self.sin_espacio {
+            EstadoTarea::SinEspacio
+        } else if self.pausada {
+            EstadoTarea::Pausada
+        } else {
+            EstadoTarea::EnCurso
+        }
+    }
+
+    /// Aplica `cambio` y apunta la transición si el estado cambió.
+    fn cambiar(&mut self, cancelado: bool, cambio: impl FnOnce(&mut Self)) {
+        let antes = self.estado(cancelado);
+        cambio(self);
+        let despues = self.estado(cancelado);
+        if antes != despues {
+            self.transiciones.push(despues);
+        }
+    }
 }
 
 impl Mando {
@@ -61,7 +90,8 @@ impl Mando {
     /// Pausa la tarea. Idempotente.
     pub fn pausar(&self) -> Result<(), ErrorMotor> {
         self.comprobar_viva()?;
-        bloquear(&self.interno.estado).pausada = true;
+        let cancelado = self.interno.cancelado();
+        bloquear(&self.interno.estado).cambiar(cancelado, |e| e.pausada = true);
         Ok(())
     }
 
@@ -69,10 +99,11 @@ impl Mando {
     /// que vuelve a comprobar el espacio libre). Idempotente.
     pub fn reanudar(&self) -> Result<(), ErrorMotor> {
         self.comprobar_viva()?;
-        let mut e = bloquear(&self.interno.estado);
-        e.pausada = false;
-        e.sin_espacio = false;
-        drop(e);
+        let cancelado = self.interno.cancelado();
+        bloquear(&self.interno.estado).cambiar(cancelado, |e| {
+            e.pausada = false;
+            e.sin_espacio = false;
+        });
         self.interno.despertar.notify_all();
         Ok(())
     }
@@ -103,10 +134,14 @@ impl Mando {
 
 impl EstadoMando {
     pub(crate) fn cancelar(&self) {
-        self.cancelado.store(true, Ordering::Release);
-        // Se toma el cerrojo para que nadie se quede dormido entre comprobar
-        // la cancelación y esperar en la `Condvar`.
-        drop(bloquear(&self.estado));
+        // Con el cerrojo tomado: nadie se queda dormido entre comprobar la
+        // cancelación y esperar en la `Condvar`, y la transición queda en
+        // orden con las demás.
+        let mut e = bloquear(&self.estado);
+        if !self.cancelado.swap(true, Ordering::AcqRel) {
+            e.transiciones.push(EstadoTarea::Cancelando);
+        }
+        drop(e);
         self.despertar.notify_all();
     }
 
@@ -145,16 +180,42 @@ impl EstadoMando {
         !self.cancelado()
     }
 
-    pub(crate) fn sin_espacio(&self) -> bool {
-        bloquear(&self.estado).sin_espacio
+    /// Para quien escribe datos (el observador de la copia): `false` si hay
+    /// que abandonar lo que se escribe (cancelada o sin espacio); si está en
+    /// pausa del usuario, espera. Todo con el cerrojo tomado: si la tarea
+    /// pasa a `sin_espacio` mientras espera, deja de esperar y abandona, en
+    /// vez de quedarse dormido con el temporal abierto hasta `reanudar`.
+    pub(crate) fn seguir_escribiendo(&self) -> bool {
+        let mut e = bloquear(&self.estado);
+        loop {
+            if self.cancelado() || e.sin_espacio {
+                return false;
+            }
+            if !e.pausada {
+                return true;
+            }
+            e = match self.despertar.wait_timeout(e, Duration::from_millis(100)) {
+                Ok((g, _)) => g,
+                Err(p) => p.into_inner().0,
+            };
+        }
     }
 
     /// Pasa a `sin_espacio`. Devuelve `true` si no lo estaba ya.
     pub(crate) fn marcar_sin_espacio(&self) -> bool {
+        let cancelado = self.cancelado();
         let mut e = bloquear(&self.estado);
         let nuevo = !e.sin_espacio;
-        e.sin_espacio = true;
+        e.cambiar(cancelado, |e| e.sin_espacio = true);
+        drop(e);
+        // Quien espera en una pausa con un temporal abierto lo abandona ya.
+        self.despertar.notify_all();
         nuevo
+    }
+
+    /// Cambios de estado ocurridos desde la última llamada, en orden.
+    pub(crate) fn tomar_transiciones(&self) -> Vec<EstadoTarea> {
+        std::mem::take(&mut bloquear(&self.estado).transiciones)
     }
 
     pub(crate) fn tomar_decisiones(&self) -> Vec<(IdConflicto, Decision, bool)> {
@@ -164,16 +225,7 @@ impl EstadoMando {
     /// Estado que piden el mando y el motor ahora mismo (sin contar
     /// `esperando_decisiones`, que lo decide el planificador).
     pub(crate) fn estado(&self) -> EstadoTarea {
-        if self.cancelado() {
-            return EstadoTarea::Cancelando;
-        }
-        let e = bloquear(&self.estado);
-        if e.sin_espacio {
-            EstadoTarea::SinEspacio
-        } else if e.pausada {
-            EstadoTarea::Pausada
-        } else {
-            EstadoTarea::EnCurso
-        }
+        let cancelado = self.cancelado();
+        bloquear(&self.estado).estado(cancelado)
     }
 }

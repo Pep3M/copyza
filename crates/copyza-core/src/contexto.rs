@@ -4,7 +4,7 @@
 //! entre ellos (ver `docs/diseno/fase1.md`, §2).
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -14,6 +14,7 @@ use copyza_io::{Backend, EstadoEntrada, Estrategia, IdVolumen, Reemplazo, Sistem
 use crossbeam_channel::Sender;
 
 use crate::mando::EstadoMando;
+use crate::seguridad::{NoEsCarpeta, madre, primera_no_carpeta};
 use crate::util::bloquear;
 use crate::{
     Accion, ClaveRuta, CuerpoEvento, Diario, ErrorCopia, ErrorMotor, EstadoFichero, Evento,
@@ -209,8 +210,20 @@ pub(crate) struct Confirmacion {
     pub sincronizar: Vec<PathBuf>,
     /// Mover: tras confirmar, borrar este origen y volver a anotar el fichero
     /// con `origen_borrado`.
-    pub borrar_origen: Option<(ClaveRuta, PathBuf, EstadoFichero)>,
+    pub borrar_origen: Option<BorrarOrigen>,
     pub cuenta: Cuenta,
+}
+
+/// Origen que se borra al mover cuando el diario confirma su destino.
+#[derive(Debug)]
+pub(crate) struct BorrarOrigen {
+    pub clave: ClaveRuta,
+    pub origen: PathBuf,
+    /// Destino final confirmado: antes de borrar se comprueba que existe, que
+    /// es del mismo tipo y que **no es el mismo fichero** que el origen.
+    pub destino: PathBuf,
+    /// Estado con `origen_borrado` que se anota tras borrar.
+    pub estado: EstadoFichero,
 }
 
 /// Datos que acaban en el informe.
@@ -262,8 +275,12 @@ pub(crate) struct Contexto {
     /// Reintentos con su plazo (y trabajos devueltos por falta de espacio).
     pub reintentos: Mutex<Vec<(Instant, Lote)>>,
     pub aviso_cache: AtomicBool,
-    /// Destino raíz (para `espacio_insuficiente`).
+    /// Carpeta de destino (la base de confianza de [`crate::seguridad`] y la
+    /// de `espacio_insuficiente`).
     pub destino_raiz: PathBuf,
+    /// Orígenes que no se escanean: al reanudar un `mover`, los que ya no
+    /// existen y el diario da enteros por movidos (§4.3).
+    pub origenes_movidos: HashSet<u16>,
     #[cfg(feature = "pruebas")]
     pub fallos: Option<Arc<crate::pruebas::PuntosDeFallo>>,
 }
@@ -291,6 +308,27 @@ impl Contexto {
 
     pub(crate) fn cancelado(&self) -> bool {
         self.mando.cancelado()
+    }
+
+    /// Carpeta de `carpeta` (incluida) por debajo de la carpeta de destino
+    /// que no es una carpeta de verdad (enlace, unión, fichero). Ver
+    /// [`crate::seguridad`].
+    pub(crate) fn destino_con_enlace(&self, carpeta: &Path) -> Option<NoEsCarpeta> {
+        primera_no_carpeta(&*self.sistema, &self.destino_raiz, carpeta)
+    }
+
+    /// Lo mismo en el origen: entre la madre de la raíz del origen de `clave`
+    /// y la carpeta de `origen`.
+    pub(crate) fn origen_con_enlace(
+        &self,
+        clave: &ClaveRuta,
+        origen: &Path,
+    ) -> Option<NoEsCarpeta> {
+        let raiz = self
+            .peticion
+            .origenes
+            .get(usize::from(clave.indice_origen()))?;
+        primera_no_carpeta(&*self.sistema, &madre(raiz), &madre(origen))
     }
 
     pub(crate) fn emitir(&self, cuerpo: CuerpoEvento) {

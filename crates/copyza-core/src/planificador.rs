@@ -19,7 +19,8 @@ use copyza_io::{
 use crossbeam_channel::{Receiver, Sender, TryRecvError, never, select};
 
 use crate::contexto::{
-    Confirmacion, Contexto, Cuenta, Entrada, Lote, Pieza, punto_de_fallo, restar, sumar,
+    BorrarOrigen, Confirmacion, Contexto, Cuenta, Entrada, Lote, Pieza, punto_de_fallo, restar,
+    sumar,
 };
 use crate::ejecutor::confirmacion_identico;
 use crate::util::ms_de;
@@ -82,6 +83,18 @@ pub(crate) struct Planificador<'a> {
     tx_diario: Option<Sender<Confirmacion>>,
     buffers: PoolDeBuffers,
     simular: bool,
+    /// Carpetas del origen `(índice, relativa)` cuya carpeta de destino no se
+    /// pudo crear o no es una carpeta de verdad (un enlace, un fichero), con
+    /// esa carpeta de destino. Todo su contenido se omite (§6.3): ni se
+    /// escribe a través de ella ni, al mover, se borra su origen.
+    omitidas: HashMap<(u16, PathBuf), PathBuf>,
+    /// Carpetas de destino ya comprobadas (creadas o existentes, carpetas de
+    /// verdad hasta la carpeta de destino).
+    carpetas_ok: HashSet<PathBuf>,
+    /// Carpetas del origen vistas, por `(volumen, id)`: una carpeta de
+    /// destino que sea una de ellas (montajes enlazados, uniones) haría
+    /// escribir dentro del origen.
+    ids_origen: HashSet<(IdVolumen, u128)>,
 }
 
 /// Clave para colisiones de mayúsculas. Si copyza-io no puede plegar el
@@ -128,6 +141,9 @@ impl<'a> Planificador<'a> {
             tx_diario,
             buffers: PoolDeBuffers::default(),
             simular: ctx.peticion.opciones.simular,
+            omitidas: HashMap::new(),
+            carpetas_ok: HashSet::new(),
+            ids_origen: HashSet::new(),
         }
     }
 
@@ -341,6 +357,52 @@ impl<'a> Planificador<'a> {
         let clave = entrada.clave();
         let destino = self.destino_de(&entrada);
         let es_fichero = entrada.estado.tipo == TipoEntrada::Fichero;
+        let es_carpeta = entrada.estado.tipo == TipoEntrada::Carpeta;
+        if es_carpeta && entrada.estado.id_fichero != 0 {
+            self.ids_origen
+                .insert((entrada.estado.volumen, entrada.estado.id_fichero));
+        }
+        // Dentro de una carpeta omitida (el escáner va en preorden: la carpeta
+        // llega antes que su contenido) no se hace nada.
+        if let Some(madre) = entrada.relativa.parent()
+            && let Some(carpeta) = self.omitidas.get(&(entrada.indice, madre.to_path_buf()))
+        {
+            let carpeta = carpeta.clone();
+            if es_carpeta {
+                self.omitidas
+                    .insert((entrada.indice, entrada.relativa.clone()), carpeta);
+            } else {
+                self.fallar(
+                    ErrorCopia::nuevo(
+                        Etapa::Plan,
+                        TipoError::YaExiste,
+                        entrada.origen.clone(),
+                        Some(destino),
+                        format!(
+                            "no se copia: su carpeta de destino «{}» no se pudo crear o no es una carpeta",
+                            carpeta.display()
+                        ),
+                        1,
+                    ),
+                    es_fichero.then_some(clave),
+                );
+            }
+            return;
+        }
+        // Defensa en profundidad: nada se escribe a través de un enlace en
+        // la ruta de destino (§6.3).
+        if !self.simular && !es_carpeta {
+            let carpeta = padre(&destino);
+            if !self.carpetas_ok.contains(&carpeta)
+                && let Some(x) = self.ctx.destino_con_enlace(&carpeta)
+            {
+                self.fallar(
+                    x.error(Etapa::Plan, entrada.origen.clone(), Some(destino)),
+                    es_fichero.then_some(clave),
+                );
+                return;
+            }
+        }
         if entrada.replanificada == 0
             && !entrada.sabido_distinto
             && let Err(err) = self.comprobar_nombre(&entrada, &destino)
@@ -434,30 +496,16 @@ impl<'a> Planificador<'a> {
             });
             return;
         }
-        // Nunca se reemplaza nada por una carpeta ni se entra en un enlace.
-        if let Ok(ex) = self.ctx.sistema.estado(&destino)
-            && ex.tipo != TipoEntrada::Carpeta
-        {
-            self.fallar(
-                ErrorCopia::nuevo(
-                    Etapa::Plan,
-                    TipoError::YaExiste,
-                    e.origen.clone(),
-                    Some(destino),
-                    "en el destino hay un fichero o un enlace donde va una carpeta",
-                    1,
-                ),
-                None,
-            );
+        // Nunca se reemplaza nada por una carpeta ni se entra en un enlace. Si
+        // la carpeta no se puede crear o no es una carpeta de verdad, se omite
+        // con todo su contenido.
+        if let Err(err) = self.preparar_carpeta(e, &destino) {
+            self.omitidas
+                .insert((e.indice, e.relativa.clone()), destino.clone());
+            self.fallar(*err, None);
             return;
         }
-        if let Err(io) = self.ctx.sistema.crear_carpeta(&destino) {
-            self.fallar(
-                ErrorCopia::desde_io(Etapa::Plan, e.origen.clone(), Some(destino), &io, 1),
-                None,
-            );
-            return;
-        }
+        self.carpetas_ok.insert(destino.clone());
         self.carpetas.push(CarpetaPlan {
             origen: e.origen.clone(),
             destino: destino.clone(),
@@ -473,6 +521,70 @@ impl<'a> Planificador<'a> {
             },
             ..Confirmacion::default()
         });
+    }
+
+    /// Crea la carpeta de destino (o acepta la que haya) y comprueba que es
+    /// una carpeta de verdad: ni un enlace, ni con enlaces en su ruta, ni una
+    /// carpeta del propio origen.
+    fn preparar_carpeta(&self, e: &Entrada, destino: &Path) -> Result<(), Box<ErrorCopia>> {
+        let error = |texto: &str| {
+            Box::new(ErrorCopia::nuevo(
+                Etapa::Plan,
+                TipoError::YaExiste,
+                e.origen.clone(),
+                Some(destino.to_path_buf()),
+                format!("{texto}: se omite la carpeta con todo su contenido"),
+                1,
+            ))
+        };
+        let con_enlace = |x: crate::seguridad::NoEsCarpeta| {
+            let mut err = x.error(Etapa::Plan, e.origen.clone(), Some(destino.to_path_buf()));
+            err.causa
+                .push_str(": se omite la carpeta con todo su contenido");
+            Box::new(err)
+        };
+        if let Some(x) = self.ctx.destino_con_enlace(&padre(destino)) {
+            return Err(con_enlace(x));
+        }
+        if let Ok(ex) = self.ctx.sistema.estado(destino)
+            && ex.tipo != TipoEntrada::Carpeta
+        {
+            return Err(error(
+                "en el destino hay un fichero o un enlace donde va una carpeta",
+            ));
+        }
+        self.ctx.sistema.crear_carpeta(destino).map_err(|io| {
+            let mut err = ErrorCopia::desde_io(
+                Etapa::Plan,
+                e.origen.clone(),
+                Some(destino.to_path_buf()),
+                &io,
+                1,
+            );
+            err.causa
+                .push_str(": se omite la carpeta con todo su contenido");
+            Box::new(err)
+        })?;
+        // Otra vez, ya creada: lo que haya ahora tiene que ser una carpeta de
+        // verdad y no una del origen.
+        match self.ctx.sistema.estado(destino) {
+            Ok(x) if x.tipo != TipoEntrada::Carpeta => Err(error(
+                "en el destino hay un fichero o un enlace donde va una carpeta",
+            )),
+            Ok(x) if x.id_fichero != 0 && self.ids_origen.contains(&(x.volumen, x.id_fichero)) => {
+                Err(error(
+                    "la carpeta de destino es una carpeta del propio origen (¿un montaje enlazado?)",
+                ))
+            }
+            Ok(_) => Ok(()),
+            Err(io) => Err(Box::new(ErrorCopia::desde_io(
+                Etapa::Plan,
+                e.origen.clone(),
+                Some(destino.to_path_buf()),
+                &io,
+                1,
+            ))),
+        }
     }
 
     fn enlace(&mut self, e: Entrada, clave: ClaveRuta, destino: PathBuf) {
@@ -538,8 +650,12 @@ impl<'a> Planificador<'a> {
                             estado: estado(false),
                         }]
                     },
-                    borrar_origen: (mover && !self.simular)
-                        .then(|| (clave, e.origen.clone(), estado(true))),
+                    borrar_origen: (mover && !self.simular).then(|| BorrarOrigen {
+                        clave,
+                        origen: e.origen.clone(),
+                        destino: destino.clone(),
+                        estado: estado(true),
+                    }),
                     cuenta: Cuenta {
                         accion: Some(Accion::SaltarIdentico),
                         ..Cuenta::default()
@@ -643,8 +759,12 @@ impl<'a> Planificador<'a> {
                         estado: estado(renombrado),
                     }],
                     sincronizar,
-                    borrar_origen: (mover && !renombrado)
-                        .then(|| (clave, e.origen.clone(), estado(true))),
+                    borrar_origen: (mover && !renombrado).then(|| BorrarOrigen {
+                        clave,
+                        origen: e.origen.clone(),
+                        destino: final_.clone(),
+                        estado: estado(true),
+                    }),
                     cuenta: Cuenta {
                         accion: Some(Accion::CrearEnlace),
                         ..Cuenta::default()
@@ -739,7 +859,12 @@ impl<'a> Planificador<'a> {
                                 };
                                 sumar(&self.ctx.c.bytes_hechos, tamano);
                                 self.confirmar(Confirmacion {
-                                    borrar_origen: Some((clave, e.origen.clone(), estado)),
+                                    borrar_origen: Some(BorrarOrigen {
+                                        clave,
+                                        origen: e.origen.clone(),
+                                        destino: final_,
+                                        estado,
+                                    }),
                                     cuenta: Cuenta {
                                         fichero: true,
                                         ..Cuenta::default()
@@ -1000,7 +1125,14 @@ impl<'a> Planificador<'a> {
                             huella: Some(h),
                             nombre_final: Some(RutaEvento(cand.clone())),
                         });
-                        let conf = confirmacion_identico(self.ctx, &e, clave, h, Some(cand));
+                        let conf = confirmacion_identico(
+                            self.ctx,
+                            &e,
+                            clave,
+                            &cand,
+                            h,
+                            Some(cand.clone()),
+                        );
                         self.confirmar(conf);
                         return;
                     }

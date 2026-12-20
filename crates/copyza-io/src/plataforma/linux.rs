@@ -29,11 +29,7 @@ use crate::{
 
 /// Crea (o trunca) un fichero para escribir.
 fn crear(ruta: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(ruta)
+    super::sin_seguir_enlaces(OpenOptions::new().write(true).create(true).truncate(true)).open(ruta)
 }
 
 /// Clonado CoW con `ioctl(FICLONE)`: Btrfs, XFS con reflink, bcachefs, ZFS ≥ 2.2.

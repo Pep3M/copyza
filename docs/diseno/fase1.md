@@ -147,6 +147,7 @@ Un fichero **sin registro está pendiente**. No se anotan los pasos intermedios 
 | sin registro | existe | Pudo ser nuestro (renombrado sin confirmar) o ajeno. Se trata como un conflicto con **saltar idénticos siempre activo**: si es idéntico por hash, se anota `hecho` (aviso `reanudacion_comparada`); si no, se aplica la política original. |
 | — (mover en el mismo volumen) | origen falta y destino existe | Se anota `hecho` (el renombrado ocurrió). |
 | — (mover) | origen falta y destino no | `error` `no_existe`. **Nunca se borra nada** en este caso. |
+| — (mover) | falta la **raíz** del origen | Si todo lo anotado de ese origen está `hecho` y cada fichero y carpeta anotados están en el destino (con su tamaño), el origen ya se movió entero (corte entre el borrado de las carpetas de origen y el cierre del diario): no se escanea y la tarea termina. Si no, `ErrorMotor::OrigenNoExiste`. |
 
 Además: los temporales `.copyza-<esta tarea>-*.tmp` que queden en carpetas de destino tocadas se borran al final de la tarea reanudada; las decisiones de conflictos guardadas se reaplican sin preguntar.
 
@@ -226,6 +227,15 @@ En flujo, por fichero, en el planificador (error del fichero, la copia sigue):
 Espacio libre: el planificador lleva la suma de bytes que hay que escribir (los clonados y renombrados no cuentan). Si supera `libre` del destino, emite `aviso espacio_justo` una vez, pero **no** se para: Btrfs con compresión, deduplicación y clonados hacen que la cifra sea una cota superior. Lo que pausa es el ENOSPC real (§5.4). Con `simular`, la vista previa sí informa del déficit.
 
 `Opciones::simular` hace solo escaneo y planificación (sin diario ni escritura): emite `plan` por fichero y un `fin` con lo que pasaría. Es la base de la vista previa de la Fase 3.
+
+### 6.3 Enlaces en el destino y el origen visto desde el destino
+
+Un enlace simbólico (o una unión de Windows) donde va una carpeta haría que el motor escribiera **a través** de él: en una carpeta ajena o, si apunta al origen, en el propio origen, que al mover se compararía consigo mismo («idéntico») y se borraría. Reglas:
+
+- **Carpeta que no se puede crear o que no es una carpeta de verdad** (un enlace, un fichero, una carpeta del propio origen por `(volumen, id)`): `error` `ya_existe` (o el de E/S) de la carpeta y **todo su subárbol se omite**: cada fichero y enlace de dentro sale como `error` (`plan`, `ya_existe`) y queda `fallido` en el diario; nada se escribe dentro ni, al mover, se borra su origen. El escáner va en preorden, así que basta con mirar la carpeta madre de cada entrada.
+- **Nunca a través de un enlace intermedio**: antes de crear una carpeta, de escribir un temporal, de renombrarlo y de borrar un origen se comprueba con `lstat` (en Windows, abriendo con `FILE_FLAG_OPEN_REPARSE_POINT`) que cada componente entre la carpeta de destino (o la madre de la raíz del origen) y la carpeta donde se actúa es una carpeta de verdad. Lo de encima de esa base no se mira (`/home` → `/var/home` es legítimo). `crear_carpeta` no acepta un enlace a carpeta como «ya existe», y el temporal se crea quitando antes un enlace con su nombre y con `O_NOFOLLOW` (`FILE_FLAG_OPEN_REPARSE_POINT` en Windows).
+- **Nunca se borra un origen que sea su propio destino**: al mover, justo antes de borrar el origen se comprueba que el destino confirmado existe, que es del mismo tipo y que **no es el mismo fichero** (mismo volumen e identificador: un enlace duro o el origen visto por un enlace). Si no, `error` (`borrado_origen`) y el origen se queda.
+- Copiar una carpeta dentro de sí misma (`cp a a/b`, también si el destino llega a `a` por un enlace) se rechaza en las comprobaciones previas (§6.2, rutas canónicas).
 
 ## 7. Eventos
 
