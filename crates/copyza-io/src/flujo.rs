@@ -17,7 +17,7 @@
 use std::fs::File;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use crate::plataforma;
@@ -39,6 +39,36 @@ pub const BLOQUE_SIN_CACHE: usize = 8 << 20;
 /// Buffers en circulación con el doble buffer: uno que se lee mientras el
 /// otro se entrega y se escribe.
 const BUFFERS_DOBLE: usize = 2;
+
+/// Lectores adelantados a la vez en todo el proceso. Cuando ya hay varios
+/// ficheros grandes en vuelo, el paralelismo entre ficheros ya solapa la
+/// lectura con el hash y la escritura, y otro hilo por fichero solo añade
+/// CPU y saltos de caché entre núcleos: en `video` hacia tmpfs (8 ficheros a
+/// la vez) el doble buffer en todos era un 10 % más lento que sin él.
+const MAX_LECTORES: usize = 4;
+
+static LECTORES: AtomicUsize = AtomicUsize::new(0);
+
+/// Plaza de lector adelantado; se suelta al soltar el valor.
+struct PlazaLector;
+
+impl PlazaLector {
+    fn pedir() -> Option<Self> {
+        let previo = LECTORES.fetch_add(1, Ordering::AcqRel);
+        if previo < MAX_LECTORES {
+            Some(Self)
+        } else {
+            LECTORES.fetch_sub(1, Ordering::AcqRel);
+            None
+        }
+    }
+}
+
+impl Drop for PlazaLector {
+    fn drop(&mut self) {
+        LECTORES.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// Lee en el buffer a partir de un desplazamiento, sin pasar de `resto`
 /// bytes; devuelve cuántos leyó (nunca 0: eso es un error).
@@ -109,7 +139,10 @@ pub(crate) fn copiar_en_flujo(
         pos = desplazamiento + datos.len() as u64;
         Ok(())
     };
-    if datos >= UMBRAL_DOBLE_BUFFER {
+    let plaza = (datos >= UMBRAL_DOBLE_BUFFER)
+        .then(PlazaLector::pedir)
+        .flatten();
+    if plaza.is_some() {
         recorrer_adelantado(buffers, &tramos, &leer, &mut entregar)?;
     } else {
         let mut buffer = buffers.tomar();
@@ -332,7 +365,7 @@ pub(crate) fn leer_trozos(
     // Sin caché y desde el umbral, bloques mayores; y siempre con la
     // alineación que pide la lectura.
     let alineacion = lectura.alineacion.max(1);
-    let tamano = if l.sin_cache && l.tamano >= UMBRAL_DOBLE_BUFFER {
+    let tamano = if lectura.sin_cache && l.tamano >= UMBRAL_DOBLE_BUFFER {
         BLOQUE_SIN_CACHE.max(buffers.tamano())
     } else {
         buffers.tamano()
@@ -369,7 +402,10 @@ pub(crate) fn leer_trozos(
     let tramos = [(desde, l.tamano)];
     if desde >= l.tamano {
         Ok(())
-    } else if l.tamano >= UMBRAL_DOBLE_BUFFER {
+    } else if let Some(_plaza) = (l.tamano >= UMBRAL_DOBLE_BUFFER)
+        .then(PlazaLector::pedir)
+        .flatten()
+    {
         recorrer_adelantado(pool, &tramos, &leer, &mut entregar)
     } else {
         let mut buffer = pool.tomar();
