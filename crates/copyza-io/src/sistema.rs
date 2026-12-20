@@ -168,6 +168,20 @@ impl SistemaNativo {
     }
 }
 
+/// `true` si es el renombrado de un temporal del motor
+/// (`.copyza-<tarea>-<clave>.tmp`, siempre un fichero) a su nombre final en
+/// la misma carpeta: el único que no puede mover una carpeta y que no hace
+/// falta que vacíe la caché de descriptores de carpeta de Linux.
+#[cfg(target_os = "linux")]
+fn es_temporal_a_su_nombre(de: &Path, a: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    de.parent() == a.parent()
+        && de.file_name().is_some_and(|n| {
+            let n = n.as_bytes();
+            n.starts_with(b".copyza-") && n.ends_with(b".tmp")
+        })
+}
+
 /// Atajo para convertir un `io::Error` en [`ErrorIo::Sistema`].
 fn con(operacion: Operacion, ruta: &Path) -> impl FnOnce(io::Error) -> ErrorIo + '_ {
     move |e| ErrorIo::sistema(operacion, ruta, e)
@@ -208,6 +222,12 @@ impl SistemaFicheros for SistemaNativo {
     }
 
     fn renombrar(&self, de: &Path, a: &Path, reemplazo: Reemplazo) -> Result<(), ErrorIo> {
+        #[cfg(target_os = "linux")]
+        if !es_temporal_a_su_nombre(de, a) {
+            // Puede mover una carpeta: los descriptores de carpeta guardados
+            // dejarían de corresponder a su ruta.
+            plataforma::invalidar_carpetas();
+        }
         match reemplazo {
             Reemplazo::No => plataforma::renombrar_sin_reemplazo(de, a),
             Reemplazo::Si => plataforma::renombrar_reemplazando(de, a),
@@ -223,6 +243,8 @@ impl SistemaFicheros for SistemaNativo {
         // macOS: `rmdir` borra los «._*» que encuentre (ver `plataforma`).
         #[cfg(target_os = "macos")]
         let r = plataforma::borrar_carpeta_vacia(ruta);
+        #[cfg(target_os = "linux")]
+        plataforma::invalidar_carpetas();
         #[cfg(not(target_os = "macos"))]
         let r = fs::remove_dir(ruta);
         r.map_err(con(Operacion::Borrar, ruta))

@@ -6,16 +6,23 @@
 //!
 //! Cada sistema ofrece las mismas funciones con las mismas firmas:
 //!
-//! - Datos: `clonar`, `copiar_en_nucleo`, `preparar_origen`, `reservar`,
-//!   `regiones_datos`, `marcar_disperso`, `leer_en`, `escribir_en`,
-//!   `abrir_lectura`, `expulsar_cache`, `es_rechazo_sin_cache`,
-//!   `sincronizar_ruta`.
+//! - Datos: `preparar_origen`, `reservar`, `regiones_datos`,
+//!   `marcar_disperso`, `leer_en`, `escribir_en`, `abrir_lectura`,
+//!   `expulsar_cache`, `es_rechazo_sin_cache`. Linux trabaja sobre
+//!   descriptores (`abrir_origen`, `crear_temporal`, `clonar_en`,
+//!   `copiar_en_nucleo_en`, `planear_metadatos`/`aplicar_metadatos`,
+//!   `borrar_temporal`; ver `linux/rapido.rs`); macOS y Windows, por ruta
+//!   (`clonar`, `copiar_en_nucleo`, `sincronizar_ruta`).
 //! - Sistema de ficheros: `estado`, `listar`, `volumen`, `crear_enlace`,
 //!   `renombrar_sin_reemplazo`, `renombrar_reemplazando`, `borrar_fichero`,
 //!   `sincronizar_carpeta`, `copiar_metadatos`.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(not(target_os = "linux"))]
+use std::fs::OpenOptions;
+#[cfg(not(target_os = "linux"))]
 use std::io;
+#[cfg(not(target_os = "linux"))]
 use std::path::Path;
 
 #[cfg(target_os = "linux")]
@@ -48,6 +55,7 @@ pub(crate) struct LecturaAbierta {
 /// Si en `ruta` hay un enlace simbólico (o una unión de Windows), lo quita:
 /// un fichero que se va a crear o truncar nunca se abre a través de un
 /// enlace, que podría apuntar fuera del destino o al propio origen.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn quitar_enlace(ruta: &Path) -> io::Result<()> {
     match std::fs::symlink_metadata(ruta) {
         Ok(m) if m.file_type().is_symlink() => borrar_fichero(ruta),
@@ -59,6 +67,7 @@ pub(crate) fn quitar_enlace(ruta: &Path) -> io::Result<()> {
 /// (falla con `ELOOP`), `FILE_FLAG_OPEN_REPARSE_POINT` en Windows (abre el
 /// propio punto de análisis, nunca su objetivo). Defensa para la carrera
 /// entre [`quitar_enlace`] y la apertura.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn sin_seguir_enlaces(o: &mut OpenOptions) -> &mut OpenOptions {
     #[cfg(unix)]
     {

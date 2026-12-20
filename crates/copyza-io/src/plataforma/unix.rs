@@ -141,6 +141,7 @@ pub(crate) fn borrar_fichero(ruta: &Path) -> io::Result<()> {
 
 /// `fsync` de un fichero por su ruta (para clonados y copias en el núcleo,
 /// que no dejan el descriptor abierto). Basta con abrirlo para leer.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn sincronizar_ruta(ruta: &Path) -> io::Result<()> {
     File::open(ruta)?.sync_all()
 }

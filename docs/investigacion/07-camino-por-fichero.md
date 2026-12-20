@@ -1,0 +1,113 @@
+# Camino rápido por fichero (Fase 2, paquete E)
+
+Medidas del 2026-12-20 sobre la rama `fase2-e` (rebasada sobre `main` con la sincronización agrupada del paquete A). Diseño en [fase2.md §3.3 y §5.E](../diseno/fase2.md); flujo de la CI en [.github/workflows/camino-por-fichero.yml](../../.github/workflows/camino-por-fichero.yml).
+
+## Resumen
+
+- **El camino de copia de un fichero clonado en Linux hace 9 llamadas al sistema en el backend**: `openat` del origen y del temporal relativos a la carpeta, `statx` del origen al abrir y al terminar, `flistxattr`, `FICLONE`, `futimens` y dos `close`. El `fchmod` solo aparece si el temporal no pudo nacer con el modo del origen.
+- **En total, copyza hace 18,3 llamadas por fichero clonado en `pequenos` sobre XFS (17,2 sin `futex` ni `sched_yield`)**, frente a 37-60 antes. `cp -R -p` hace 12. El criterio de ≤ 12 no se cumple: las 8-9 que sobran son del núcleo del motor, no del backend (ver «Lo que queda»).
+- **io_uring no entra**: en ext4 y XFS gana como mucho un 4,6 % al pool de hilos en ficheros por segundo, por debajo del 10 % exigido, y en el spike 06 ya perdía en Btrfs y tmpfs.
+- **En la máquina de desarrollo (LUKS + Btrfs) no se llega a 20 000 ficheros/s en `pequenos`**: con carga 15-20 de otros agentes, `main` y `fase2-e` quedan en unos 10 000-12 000/s y dentro del ruido el uno del otro. Sin ningún `fsync` (binario de medida) el techo es de unos 13 000/s para los dos: el límite es Btrfs creando y renombrando, no las llamadas al sistema. En la CI (sin carga, imágenes de ext4 y XFS) copyza ya gana a `cp -R -p`: 11 900 frente a 10 800 ficheros/s en XFS y 5 400 frente a 4 300 en ext4.
+
+## Qué cambió
+
+| Antes | Ahora (Linux) |
+|---|---|
+| Cada llamada resolvía la ruta entera | Caché por hilo de 16 descriptores de carpeta (`O_PATH`), abiertos relativos a su madre sin seguir enlaces; `openat`/`unlinkat` con el último componente |
+| Temporal con `lstat` + `O_TRUNC` (truncaba un enlace duro ajeno) | `O_CREAT | O_EXCL | O_NOFOLLOW`; si existe, `unlinkat` y otra vez. Nunca trunca ni sigue un enlace |
+| FICLONE y `copy_file_range` abrían por ruta | Sobre el descriptor del temporal ya abierto |
+| Metadatos por ruta en el verificador: `lchown`, `lsetxattr`, `chmod`, `utimensat`, `geteuid` por fichero | En el backend sobre los descriptores (`fchown`, `fsetxattr`, `fchmod`, `futimens`) antes del `fsync`; `flistxattr` del origen y nada que escribir si no hay xattrs; `geteuid` una vez por proceso |
+| `fchmod` siempre | El temporal nace con el modo del origen si no hay xattrs ni setuid/setgid; se salta el `fchmod` si `modo & !umask` ya es el modo, en Btrfs, XFS, ext4, tmpfs, bcachefs y ZFS y si la carpeta no tiene ACL por defecto (una comprobación por carpeta y hilo) |
+| La verificación releía con `atime` | `O_NOATIME` (con reserva si da EPERM): no deshace las fechas puestas |
+| Planificador: `lstat` del destino de cada fichero | Sin `lstat` si el fichero va a una carpeta que el propio planificador acaba de crear (el `renameat2(NOREPLACE)` del final sigue protegiendo); los replanificados sí lo hacen |
+| Escáner: copiaba las rutas de cada fichero | Las mueve; solo copia las de las carpetas |
+
+La caché se invalida (contador global de generación) cuando el motor renombra algo que no es un temporal a su nombre final o borra una carpeta. Windows y macOS siguen con el camino por ruta.
+
+El escáner ya usaba `getdents64` y `statx` relativo al descriptor de la carpeta: es lo que hace `std::fs::read_dir` + `DirEntry::metadata` en Linux. No hacía falta cambiarlo.
+
+La marca «carpeta nueva» que pedía §5.E se puso en el planificador y no en una marca del escáner: el escáner no sabe si la carpeta de destino existe, quien la crea (o la encuentra) es el planificador.
+
+## Llamadas al sistema por fichero
+
+### CI (ubuntu-latest, imágenes en bucle, `strace -f -c`, escala 0,2)
+
+Por fichero copiado (20 000 en `pequenos`, 7 000 en `codigo`). «copyza-fichero» es `--sincronizacion fichero` (un `fsync` por fichero) y «flujo», `--estrategia flujo` (sin clonar).
+
+| FS | Conjunto | copyza | sin futex ni sched_yield | flujo | fichero | `cp -R -p` |
+|---|---|---:|---:|---:|---:|---:|
+| XFS | pequenos | 18,3 | 17,2 | 29,1 | 22,3 | 12,0 |
+| XFS | codigo | 33,5 | 31,3 | 44,5 | 40,9 | 13,6 |
+| ext4 | pequenos | 29,2 | 27,4 | 29,3 | 36,2 | 15,0 |
+| ext4 | codigo | 44,7 | 42,1 | 44,7 | 52,0 | 16,6 |
+
+ext4 no clona: va por el flujo, y la verificación relee cada fichero sin caché (`O_DIRECT`, `fstatfs`, `statx` de alineación, dos `pread`). En XFS, `pequenos`:
+
+```text
+statx 9,02 · openat 2,00 · close 2,02 · ioctl 1,00 · renameat2 1,00 · utimensat 1,00 · flistxattr 1,00 · sched_yield 0,90 · futex 0,18
+```
+
+### Máquina de desarrollo (contador propio con ptrace, 2 000 ficheros clonados en Btrfs)
+
+| | total | sin futex ni sched_yield | statx | sched_yield | futex |
+|---|---:|---:|---:|---:|---:|
+| `main` (con A) | 59,8 | 26,6 | 13,0 | 26,3 | 6,9 |
+| `fase2-e` | 28,5 | 17,9 | 9,0 | 6,3 | 4,3 |
+
+En `main`, además: `chmod`, `llistxattr` y `geteuid` por fichero y 2,5 `openat`.
+
+### Lo que queda (fuera de los ficheros de E)
+
+- **Unos 6 `statx` por fichero de `destino_con_enlace`** (`contexto.rs`, `seguridad.rs`): el planificador, el ejecutor y el verificador comprueban, cada uno, con `lstat` cada componente desde la raíz del destino hasta la carpeta del fichero (§6.3 de la Fase 1). Crece con la profundidad: en `codigo` son 20,8 `statx` por fichero. Recordar las carpetas ya comprobadas, o comprobarlas una vez con los descriptores `O_NOFOLLOW` de la caché, bajaría a 2-3 llamadas.
+- **`estado` del temporal en el verificador** (1 `statx`).
+- **`sched_yield` y `futex`** de los canales de crossbeam entre hilos (girar antes de dormir): de 2 a 26 por fichero según la carga.
+- **El temporal más el `rename`**: dos modificaciones de la carpeta por fichero, frente a una de `cp`. En Btrfs, con 8 ejecutores en la misma carpeta, es el coste principal (ver el rendimiento). La palanca siguiente sería `O_TMPFILE` + `linkat` (el enlace falla si el nombre existe, como `NOREPLACE`), pero cambia la reanudación tras un corte y no es de este paquete.
+
+## Rendimiento
+
+### Máquina de desarrollo
+
+LUKS + Btrfs (zstd:1), corpus de copyza-bench, destino en el mismo volumen, todo bajo `flock` del cerrojo de medidas. **Carga de 1 minuto de 15 a 20** durante toda la tanda por otros agentes compilando: las diferencias de menos del 20 % no son significativas. Ejecuciones intercaladas, tiempo total del proceso con CPU de usuario y de sistema.
+
+| Conjunto | Binario | Tiempos (s) | Mediana | Ficheros/s | usr (s) | sys (s) |
+|---|---|---|---:|---:|---:|---:|
+| pequenos | main | 11,66 · 8,03 · 9,69 | 9,69 | 10 300 | 5,2-5,6 | 39,8-42,4 |
+| pequenos | fase2-e | 9,43 · 11,92 · 8,34 | 9,43 | 10 600 | 4,3-5,1 | 37,7-41,1 |
+| pequenos | fcp | 3,33 | | 30 000 | 1,0 | 15,0 |
+| codigo | main | 3,44 · 4,02 · 3,81 | 3,81 | 9 200 | 2,3 | 14,8-15,6 |
+| codigo | fase2-e | 3,29 · 5,12 · 3,44 | 3,44 | 10 200 | 2,1-2,5 | 13,6-16,3 |
+| codigo | fcp | 1,59 | | 22 000 | 0,45 | 6,1 |
+
+Por hilos (fase2-e, `pequenos`): los 8 ejecutores gastan 14-17 s de sistema y los verificadores 13-15 s; el planificador bajó de 1,1 s a menos de 0,1 s y el escáner de 0,5-1,1 s a 0,3 s.
+
+**Techo sin `fsync`** (binarios de medida que no sincronizan nada, carga 5-9): `pequenos` en 7,6-7,9 s con los dos binarios (unos 13 000/s; sistema 34,5 s antes y 30,9 s después, un 10 % menos) y `codigo` en 3,1-3,4 s. Ni sin `fsync` ni con 4 o 16 hilos se pasa de 13 000/s: el tiempo se va en el núcleo de Btrfs (crear, clonar y renombrar en carpetas compartidas por 8 hilos). fcp llega a 30 000/s porque escribe el nombre final directamente, sin temporal, `rename`, verificación ni `fsync`.
+
+### CI (copyza-bench con la caché vaciada, imágenes de 4 GiB)
+
+| FS | Conjunto | copyza | copyza-fichero | `cp -R -p` |
+|---|---|---:|---:|---:|
+| XFS | pequenos | 11 877/s | 2 172/s | 10 823/s |
+| XFS | codigo | 9 741/s | 4 949/s | 6 025/s |
+| ext4 | pequenos | 5 427/s | 4 333/s | 4 321/s |
+| ext4 | codigo | 3 462/s | 3 636/s | 3 503/s |
+
+Con E pero todavía sin A (commit 8dd13d2, un `fsync` por fichero), la misma CI daba 1 836/s en ext4 `pequenos` y 1 454/s en `codigo`: casi todo lo ganado en la CI es de la sincronización agrupada.
+
+## io_uring: no entra
+
+Spike de [spikes/io](../../spikes/io/) con el plan [planes/ext4-xfs.txt](../../spikes/io/planes/ext4-xfs.txt) en la CI (3 repeticiones, mediana, copia de datos con BLAKE3, `sync` incluido). Mejor configuración de cada backend:
+
+| FS | Conjunto | pool (mejor) | io_uring (mejor) | Diferencia |
+|---|---|---:|---:|---:|
+| ext4 | pequenos | 15 753/s (8 hilos) | 15 490/s (4 anillos, 2 io-wq) | −1,7 % |
+| ext4 | codigo | 12 455/s (8 hilos) | 12 910/s (4 anillos, 2 io-wq) | +3,7 % |
+| XFS | pequenos | 14 458/s (8 hilos) | 14 820/s (2 anillos, 2 io-wq) | +2,5 % |
+| XFS | codigo | 9 448/s (8 hilos) | 9 880/s (4 anillos, 2 io-wq) | +4,6 % |
+
+Ninguna llega al 10 %, y el tiempo de CPU de sistema es el mismo o mayor con io_uring. Con el spike 06 (Btrfs y tmpfs, donde el pool ganaba) la decisión es **no añadir la feature `io-uring`**: el coste por fichero está en crear y renombrar entradas, que el núcleo resuelve igual (o en hilos io-wq) con cualquier API. Tampoco IoRing en Windows, por la misma razón y sin medida propia.
+
+## Integridad
+
+- Tests de la Fase 1 de rutas largas y nombres no UTF-8, en verde.
+- Batería de integridad (`cargo test -p copyza-core --features pruebas -- --ignored` y `integridad_kill --ignored` de la CLI), en verde.
+- Tests nuevos del backend: metadatos sobre el descriptor, origen sin lectura para el dueño, setuid/setgid, enlace duro con el nombre del temporal, muchas carpetas con una renombrada a mitad, y el modo final igual al del origen con o sin `fchmod`. Pasan en tmpfs y en Btrfs.

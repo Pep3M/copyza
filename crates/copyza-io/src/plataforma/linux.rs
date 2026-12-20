@@ -7,66 +7,34 @@
 //! `llistxattr`/`lgetxattr`/`lsetxattr` (las ACL POSIX viajan como
 //! `system.posix_acl_access` y `system.posix_acl_default`).
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use rustix::fs::{Advice, AtFlags, CWD, FallocateFlags, StatVfsMountFlags, StatxFlags, XattrFlags};
+use rustix::fs::{
+    Advice, AtFlags, CWD, FallocateFlags, OFlags, StatVfsMountFlags, StatxFlags, XattrFlags,
+};
 use rustix::io::Errno;
+
+mod rapido;
+
+pub(crate) use rapido::{
+    abrir_origen, aplicar_metadatos, borrar_temporal, clonar_en, copiar_en_nucleo_en,
+    crear_temporal, invalidar_carpetas, planear_metadatos,
+};
 
 use super::LecturaAbierta;
 use super::unix::{anotar, aplicar_fechas, aplicar_permisos, aplicar_propietario};
 pub(crate) use super::unix::{
     borrar_fichero, crear_enlace, es_rechazo_sin_cache, escribir_en, estado, leer_en, listar,
     marcar_disperso, regiones_datos, renombrar_reemplazando, renombrar_sin_reemplazo,
-    sincronizar_carpeta, sincronizar_ruta,
+    sincronizar_carpeta,
 };
 use crate::{
     ErrorIo, IdVolumen, InfoVolumen, InformeMetadatos, OpcionesMetadatos, Operacion,
     ParteMetadatos, ReglasNombres, TipoSistemaFicheros,
 };
-
-/// Crea (o trunca) un fichero para escribir.
-fn crear(ruta: &Path) -> io::Result<File> {
-    super::sin_seguir_enlaces(OpenOptions::new().write(true).create(true).truncate(true)).open(ruta)
-}
-
-/// Clonado CoW con `ioctl(FICLONE)`: Btrfs, XFS con reflink, bcachefs, ZFS ≥ 2.2.
-pub(crate) fn clonar(origen: &File, _ruta_origen: &Path, destino: &Path) -> io::Result<()> {
-    let destino = crear(destino)?;
-    rustix::fs::ioctl_ficlone(&destino, origen).map_err(Into::into)
-}
-
-/// `copy_file_range` en bucle. Puede clonar en Btrfs y XFS; entre sistemas de
-/// ficheros distintos da EXDEV y el backend degrada a flujo.
-pub(crate) fn copiar_en_nucleo(
-    origen: &File,
-    _ruta_origen: &Path,
-    destino: &Path,
-    tamano: u64,
-) -> io::Result<()> {
-    let destino = crear(destino)?;
-    let mut desde = 0u64;
-    let mut hasta = 0u64;
-    while desde < tamano {
-        let pedir = usize::try_from((tamano - desde).min(1 << 30)).unwrap_or(1 << 30);
-        match rustix::fs::copy_file_range(
-            origen,
-            Some(&mut desde),
-            &destino,
-            Some(&mut hasta),
-            pedir,
-        ) {
-            // El origen encogió: lo detecta la comprobación final del backend.
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(Errno::INTR) => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(())
-}
 
 /// Lectura secuencial: el núcleo lee por delante con más ganas.
 pub(crate) fn preparar_origen(origen: &File) {
@@ -92,17 +60,19 @@ pub(crate) fn reservar(destino: &File, tamano: u64) -> io::Result<()> {
     }
 }
 
-/// Abre para leer. Sin caché: O_DIRECT con la alineación de `STATX_DIOALIGN`
-/// (4096 si el núcleo no la da). Si el sistema de ficheros no admite O_DIRECT
-/// (tmpfs: EINVAL al abrir, o alineación 0), lectura normal tras
-/// [`expulsar_cache`].
+/// Abre para leer, relativo al descriptor de la carpeta y con `O_NOATIME`
+/// (la verificación relee el temporal después de ponerle las fechas; si no
+/// somos el dueño, EPERM y se abre sin ella). Sin caché: O_DIRECT con la
+/// alineación de `STATX_DIOALIGN` (4096 si el núcleo no la da). Si el sistema
+/// de ficheros no admite O_DIRECT (tmpfs: EINVAL al abrir, o alineación 0),
+/// lectura normal tras [`expulsar_cache`].
 pub(crate) fn abrir_lectura(ruta: &Path, sin_cache: bool) -> io::Result<LecturaAbierta> {
+    let abrir = |extra: OFlags| match rapido::abrir_lectura_con(ruta, extra | OFlags::NOATIME) {
+        Err(e) if e.raw_os_error() == Some(libc::EPERM) => rapido::abrir_lectura_con(ruta, extra),
+        r => r,
+    };
     if sin_cache {
-        match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECT)
-            .open(ruta)
-        {
+        match abrir(OFlags::DIRECT) {
             Ok(fichero) => {
                 // tmpfs admite O_DIRECT desde Linux 6.6, pero sus datos solo
                 // viven en la caché: no hay disco del que releer.
@@ -121,7 +91,7 @@ pub(crate) fn abrir_lectura(ruta: &Path, sin_cache: bool) -> io::Result<LecturaA
             Err(e) => return Err(e),
         }
     }
-    let fichero = File::open(ruta)?;
+    let fichero = abrir(OFlags::empty())?;
     if sin_cache {
         expulsar_cache(&fichero);
     }
@@ -249,9 +219,12 @@ fn valor_xattr(ruta: &Path, nombre: &[u8]) -> io::Result<Vec<u8>> {
     }
 }
 
+/// `true` si el proceso es root. Se pregunta una vez: el motor no cambia de
+/// usuario mientras copia.
 fn es_root() -> bool {
+    static ROOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // SAFETY: `geteuid` no tiene precondiciones y no falla.
-    unsafe { libc::geteuid() == 0 }
+    *ROOT.get_or_init(|| unsafe { libc::geteuid() == 0 })
 }
 
 /// Copia xattrs y ACL POSIX (que son xattrs `system.posix_acl_*`). Sin ser

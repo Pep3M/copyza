@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ErrorIo;
+use crate::{ErrorIo, InformeMetadatos, OpcionesMetadatos};
 
 /// Identificador de un trabajo dentro de un lote. Lo asigna el motor; el
 /// backend solo lo devuelve en las llamadas al observador.
@@ -58,6 +58,13 @@ pub struct Trabajo {
     /// Conservar los huecos de un fichero disperso (SEEK_DATA/SEEK_HOLE,
     /// FSCTL_QUERY_ALLOCATED_RANGES).
     pub conservar_huecos: bool,
+    /// Metadatos que el backend **puede** aplicar al temporal sobre los
+    /// descriptores ya abiertos (`fchmod`, `futimens`, `fsetxattr`…), sin
+    /// volver a buscar las rutas (Fase 2, §3.3). Si los aplica, lo dice con
+    /// [`Observador::metadatos`] antes de `terminado`; si no (otro sistema,
+    /// o un modo que impediría releer el temporal para verificarlo), quien
+    /// llama los aplica por ruta como en la Fase 1. `None`: no aplicar nada.
+    pub metadatos: Option<OpcionesMetadatos>,
 }
 
 /// Un fichero que solo leer: verificación del destino o comparación de
@@ -141,4 +148,13 @@ pub trait Observador {
 
     /// Fin del trabajo, bien o mal.
     fn terminado(&mut self, id: IdTrabajo, resultado: Result<Hecho, ErrorIo>);
+
+    /// El backend aplicó al temporal los metadatos pedidos en
+    /// [`Trabajo::metadatos`] (con lo que no se pudo en `informe`). Llega
+    /// antes de `terminado` y solo si el resultado es correcto. Por defecto
+    /// se ignora: quien no lo recoja los vuelve a aplicar por ruta, que da el
+    /// mismo resultado.
+    fn metadatos(&mut self, id: IdTrabajo, informe: InformeMetadatos) {
+        let _ = (id, informe);
+    }
 }

@@ -91,6 +91,13 @@ pub(crate) struct Planificador<'a> {
     /// Carpetas de destino ya comprobadas (creadas o existentes, carpetas de
     /// verdad hasta la carpeta de destino).
     carpetas_ok: HashSet<PathBuf>,
+    /// Carpetas de destino que este planificador acaba de crear (no
+    /// existían): lo que va dentro no puede chocar con nada y se ahorra el
+    /// `lstat` del destino de cada fichero (Fase 2, §3.3). Si otro proceso
+    /// mete algo entre medias, el renombrado sin reemplazo falla con
+    /// `ya_existe` y el fichero vuelve aquí con `replanificada > 0`, que sí
+    /// mira el destino.
+    carpetas_nuevas: HashSet<PathBuf>,
     /// Carpetas del origen vistas, por `(volumen, id)`: una carpeta de
     /// destino que sea una de ellas (montajes enlazados, uniones) haría
     /// escribir dentro del origen.
@@ -164,6 +171,7 @@ impl<'a> Planificador<'a> {
             simular: ctx.peticion.opciones.simular,
             omitidas: HashMap::new(),
             carpetas_ok: HashSet::new(),
+            carpetas_nuevas: HashSet::new(),
             ids_origen: HashSet::new(),
         }
     }
@@ -573,11 +581,20 @@ impl<'a> Planificador<'a> {
         // Nunca se reemplaza nada por una carpeta ni se entra en un enlace. Si
         // la carpeta no se puede crear o no es una carpeta de verdad, se omite
         // con todo su contenido.
-        if let Err(err) = self.preparar_carpeta(e, &destino) {
-            self.omitidas
-                .insert((e.indice, e.relativa.clone()), destino.clone());
-            self.fallar(*err, None);
-            return;
+        let nueva = match self.preparar_carpeta(e, &destino) {
+            Ok(nueva) => nueva,
+            Err(err) => {
+                self.omitidas
+                    .insert((e.indice, e.relativa.clone()), destino.clone());
+                self.fallar(*err, None);
+                return;
+            }
+        };
+        if nueva && !self.ctx.reanudada {
+            self.carpetas_nuevas.insert(destino.clone());
+        } else {
+            // Dos orígenes con el mismo nombre comparten carpeta de destino.
+            self.carpetas_nuevas.remove(&destino);
         }
         self.carpetas_ok.insert(destino.clone());
         self.carpetas.push(CarpetaPlan {
@@ -599,8 +616,8 @@ impl<'a> Planificador<'a> {
 
     /// Crea la carpeta de destino (o acepta la que haya) y comprueba que es
     /// una carpeta de verdad: ni un enlace, ni con enlaces en su ruta, ni una
-    /// carpeta del propio origen.
-    fn preparar_carpeta(&self, e: &Entrada, destino: &Path) -> Result<(), Box<ErrorCopia>> {
+    /// carpeta del propio origen. `true` si no existía y la creó.
+    fn preparar_carpeta(&self, e: &Entrada, destino: &Path) -> Result<bool, Box<ErrorCopia>> {
         let error = |texto: &str| {
             Box::new(ErrorCopia::nuevo(
                 Etapa::Plan,
@@ -620,13 +637,15 @@ impl<'a> Planificador<'a> {
         if let Some(x) = self.ctx.destino_con_enlace(&padre(destino)) {
             return Err(con_enlace(x));
         }
-        if let Ok(ex) = self.ctx.sistema.estado(destino)
+        let antes = self.ctx.sistema.estado(destino);
+        if let Ok(ex) = &antes
             && ex.tipo != TipoEntrada::Carpeta
         {
             return Err(error(
                 "en el destino hay un fichero o un enlace donde va una carpeta",
             ));
         }
+        let nueva = antes.is_err_and(|io| io.clase() == ClaseError::NoExiste);
         self.ctx.sistema.crear_carpeta(destino).map_err(|io| {
             let mut err = ErrorCopia::desde_io(
                 Etapa::Plan,
@@ -650,7 +669,7 @@ impl<'a> Planificador<'a> {
                     "la carpeta de destino es una carpeta del propio origen (¿un montaje enlazado?)",
                 ))
             }
-            Ok(_) => Ok(()),
+            Ok(_) => Ok(nueva),
             Err(io) => Err(Box::new(ErrorCopia::desde_io(
                 Etapa::Plan,
                 e.origen.clone(),
@@ -960,6 +979,14 @@ impl<'a> Planificador<'a> {
                     Ok(_) => {}
                 }
             }
+        }
+        // En una carpeta que acabamos de crear no hay nada con que chocar.
+        let nueva = e.replanificada == 0
+            && !e.sabido_distinto
+            && self.carpetas_nuevas.contains(padre(&destino).as_path());
+        if nueva {
+            self.despachar(e, clave, destino, Reemplazo::No, None);
+            return;
         }
         let existente = match self.ctx.sistema.estado(&destino) {
             Ok(x) => Some(x),

@@ -1,0 +1,132 @@
+# Medidas del camino rápido por fichero (Fase 2, paquete E; docs/diseno/fase2.md
+# §3.3 y docs/investigacion/07-camino-por-fichero.md). Manual: imágenes loop de
+# ext4 y XFS (reflink) en el runner, que tiene sudo, y:
+#   1. llamadas al sistema por fichero de `copyza cp` con `strace -c -f`;
+#   2. el spike de E/S (pool frente a io_uring) copiando datos en ext4 y XFS;
+#   3. copyza-bench con caché vaciada de verdad (Copyza frente a cp y rsync).
+# Los runners son máquinas virtuales ruidosas: solo valen las comparaciones
+# dentro de la misma tanda.
+
+name: Camino por fichero
+
+on:
+  # Un flujo nuevo solo se puede lanzar a mano cuando ya está en main: hasta
+  # entonces corre al empujar un cambio suyo a la rama del paquete.
+  push:
+    branches: [fase2-e]
+    paths: [.github/workflows/camino-por-fichero.yml]
+  workflow_dispatch:
+    inputs:
+      escala:
+        description: "Escala del corpus (1 = 100 000 ficheros en pequenos)"
+        default: "0.2"
+      repeticiones:
+        description: "Repeticiones de cada medida"
+        default: "3"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  medir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            spikes/io -> target
+      - name: Herramientas
+        run: sudo apt-get update -q && sudo apt-get install -y -q strace xfsprogs
+      - name: Compilar
+        run: |
+          cargo build --release --locked -p copyza-cli -p copyza-bench
+          (cd spikes/io && cargo build --release --locked)
+      - name: Imágenes ext4 y XFS
+        run: |
+          for fs in ext4 xfs; do
+            truncate -s 8G "$RUNNER_TEMP/$fs.img"
+            if [ "$fs" = xfs ]; then
+              mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/$fs.img"
+            else
+              mkfs.ext4 -q "$RUNNER_TEMP/$fs.img"
+            fi
+            sudo mkdir -p "/mnt/$fs"
+            sudo mount -o loop "$RUNNER_TEMP/$fs.img" "/mnt/$fs"
+            sudo chown "$(id -u):$(id -g)" "/mnt/$fs"
+            target/release/copyza-bench corpus --dir "/mnt/$fs/corpus" \
+              --conjunto pequenos --conjunto codigo --escala "${{ inputs.escala || '0.2' }}"
+          done
+          uname -r
+          df -h /mnt/ext4 /mnt/xfs
+      - name: Llamadas al sistema por fichero (strace -c -f)
+        run: |
+          mkdir -p resultados
+          {
+            echo "## Llamadas al sistema por fichero"
+            echo
+            echo "| FS | Conjunto | Orden | Ficheros | Llamadas | Por fichero | Sin futex ni sched_yield |"
+            echo "|---|---|---|---:|---:|---:|---:|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          contar() {
+            local fs=$1 conj=$2 nombre=$3; shift 3
+            local src="/mnt/$fs/corpus/$conj" dst="/mnt/$fs/dst"
+            rm -rf "$dst"; sync
+            strace -f -c -o "resultados/strace-$fs-$conj-$nombre.txt" "$@" "$src" "$dst" > /dev/null
+            local n total ruido
+            n=$(python3 -c "import json;print(json.load(open('/mnt/$fs/corpus/$conj.json'))['ficheros'])")
+            total=$(awk '$NF=="total"{print $4}' "resultados/strace-$fs-$conj-$nombre.txt")
+            ruido=$(awk '$NF=="futex"||$NF=="sched_yield"{s+=$4} END{print s+0}' "resultados/strace-$fs-$conj-$nombre.txt")
+            echo "| $fs | $conj | $nombre | $n | $total | $(python3 -c "print(f'{$total/$n:.1f}')") | $(python3 -c "print(f'{($total-$ruido)/$n:.1f}')") |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          C=target/release/copyza
+          for fs in xfs ext4; do
+            for conj in pequenos codigo; do
+              contar $fs $conj copyza $C cp
+              contar $fs $conj copyza-fichero $C cp --sincronizacion fichero
+              contar $fs $conj copyza-flujo $C cp --estrategia flujo
+              contar $fs $conj cp cp -R -p
+            done
+          done
+          rm -rf /mnt/ext4/dst /mnt/xfs/dst
+          for f in resultados/strace-xfs-pequenos-*.txt; do
+            { echo; echo "### $(basename "$f" .txt)"; echo '```'; head -30 "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Spike de E/S, pool frente a io_uring (copia de datos)
+        run: |
+          echo "## Spike de E/S: pool frente a io_uring" >> "$GITHUB_STEP_SUMMARY"
+          for fs in ext4 xfs; do
+            python3 spikes/io/medir.py --corpus "/mnt/$fs/corpus" --destino "/mnt/$fs/dst" \
+              --salida "resultados/spike-$fs.jsonl" --plan spikes/io/planes/ext4-xfs.txt \
+              --reps "${{ inputs.repeticiones || '3' }}"
+            rm -rf "/mnt/$fs/dst"
+            { echo; echo "### $fs"; echo; python3 spikes/io/resumen.py "resultados/spike-$fs.jsonl"; } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: copyza-bench (caché vaciada con sudo)
+        run: |
+          echo "## copyza-bench" >> "$GITHUB_STEP_SUMMARY"
+          for fs in xfs ext4; do
+            PATH="$PWD/target/release:$PATH" target/release/copyza-bench run \
+              --corpus "/mnt/$fs/corpus" --destino "/mnt/$fs/dst" \
+              --conjunto pequenos --conjunto codigo \
+              --herramienta copyza --herramienta copyza-fichero --herramienta copyza-sin-clonar \
+              --herramienta cp --herramienta cp-sin-clonar --herramienta rsync \
+              --repeticiones "${{ inputs.repeticiones || '3' }}" --vaciar-cache \
+              --maquina "GitHub ubuntu-latest, $fs en loop" \
+              --salida "resultados/bench-$fs" | tee "resultados/bench-$fs.txt"
+            { echo; echo "### $fs"; echo; grep '^|' "resultados/bench-$fs.txt"; } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: camino-por-fichero
+          path: resultados/

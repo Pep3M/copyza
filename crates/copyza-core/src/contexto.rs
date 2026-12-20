@@ -195,6 +195,9 @@ pub(crate) struct Escrito {
     pub pieza: Pieza,
     pub huella: Option<Huella>,
     pub via: Via,
+    /// Metadatos que el backend ya aplicó sobre el temporal abierto (Fase 2,
+    /// §3.3), con lo que falló. `None`: los aplica el verificador por ruta.
+    pub metadatos: Option<copyza_io::InformeMetadatos>,
     /// El ejecutor ya lo sincronizó (`fsync` propio): no espera a ningún
     /// grupo del sincronizador.
     pub sincronizado: bool,
