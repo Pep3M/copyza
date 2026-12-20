@@ -372,9 +372,7 @@ impl SistemaFicheros for SistemaStd {
             if let Ok(t) = m.accessed() {
                 tiempos = tiempos.set_accessed(t);
             }
-            let r = File::open(destino)
-                .or_else(|_| OpenOptions::new().write(true).open(destino))
-                .and_then(|f| f.set_times(tiempos));
+            let r = abrir_para_fechas(destino).and_then(|f| f.set_times(tiempos));
             if let Err(e) = r {
                 informe.fallos.push((
                     ParteMetadatos::Fechas,
@@ -383,6 +381,29 @@ impl SistemaFicheros for SistemaStd {
             }
         }
         Ok(informe)
+    }
+}
+
+/// Abre un fichero o una carpeta para cambiarle las fechas.
+///
+/// En Unix basta un descriptor de lectura (`futimens` solo pide ser dueño),
+/// también para carpetas. En Windows, `SetFileInformationByHandle` exige
+/// `FILE_WRITE_ATTRIBUTES` (con un manejador de solo lectura da «Access is
+/// denied») y una carpeta solo se abre con `FILE_FLAG_BACKUP_SEMANTICS`.
+fn abrir_para_fechas(ruta: &Path) -> io::Result<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(ruta)
+    }
+    #[cfg(not(windows))]
+    {
+        File::open(ruta)
     }
 }
 

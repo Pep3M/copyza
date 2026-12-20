@@ -104,17 +104,24 @@ pub fn datos(n: usize, semilla: u64) -> Vec<u8> {
 }
 
 /// Pone una fecha de modificación fija (para comprobar que se conserva).
+///
+/// En Unix basta un descriptor de lectura (`futimens` solo pide ser dueño) y
+/// así sirve también para carpetas. En Windows, `SetFileInformationByHandle`
+/// exige `FILE_WRITE_ATTRIBUTES`: con un manejador de solo lectura da
+/// «Access is denied», así que se abre para escritura (sin truncar).
 pub fn fijar_fecha(p: &Path, segundos: u64) {
     let t = SystemTime::UNIX_EPOCH + Duration::from_secs(segundos);
     let f = fs::File::options()
-        .read(true)
+        .read(cfg!(unix))
+        .write(cfg!(windows))
         .open(p)
         .expect("abrir para fijar fecha");
     f.set_modified(t).expect("fijar fecha");
 }
 
 /// Árbol de prueba: carpetas anidadas, una vacía, 0 B, 3 MiB, un enlace
-/// simbólico y (en Unix) un nombre no UTF-8.
+/// simbólico (en Unix) y un nombre no UTF-8 (donde el sistema de ficheros lo
+/// admite: APFS, por ejemplo, exige UTF-8 y responde EILSEQ).
 pub fn arbol(raiz: &Path) {
     escribir(&raiz.join("a.txt"), b"hola");
     escribir(&raiz.join("vacio.bin"), b"");
@@ -132,7 +139,14 @@ pub fn arbol(raiz: &Path) {
         use std::os::unix::ffi::OsStrExt;
         std::os::unix::fs::symlink("a.txt", raiz.join("enlace")).expect("enlace");
         let raro = std::ffi::OsStr::from_bytes(b"no_utf8_\xff.txt");
-        escribir(&raiz.join(raro), b"bytes sueltos");
+        if let Err(e) = fs::write(raiz.join(raro), b"bytes sueltos") {
+            // EILSEQ (92 en macOS, 84 en Linux): el sistema de ficheros no
+            // admite nombres que no sean UTF-8; el árbol se queda sin él.
+            assert!(
+                matches!(e.raw_os_error(), Some(84 | 92)),
+                "nombre no UTF-8: {e}"
+            );
+        }
     }
     fijar_fecha(&raiz.join("a.txt"), 1_000_000_000);
     fijar_fecha(&raiz.join("sub/grande.bin"), 1_100_000_000);
