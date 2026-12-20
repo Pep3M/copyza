@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::io::Read;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::Path;
 
 use sha2::Digest;
@@ -99,13 +100,31 @@ pub fn hash_lector(
     algoritmo: Algoritmo,
     lector: &mut dyn Read,
 ) -> Result<(Huella, u64), ErrorHash> {
-    let _ = (algoritmo, lector);
-    Err(ErrorHash::NoImplementado("hash_lector"))
+    const TAMANO_BUFFER: usize = 1024 * 1024;
+    let mut buffer = vec![0u8; TAMANO_BUFFER];
+    let mut hash = HashEnFlujo::nuevo(algoritmo);
+    loop {
+        match lector.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => hash.actualizar(&buffer[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(fuente) => return Err(ErrorHash::Io { ruta: None, fuente }),
+        }
+    }
+    let bytes = hash.bytes();
+    Ok((hash.finalizar(), bytes))
 }
 
 /// Huella de un fichero leído **con** caché del sistema. Para herramientas y
 /// tests; la verificación de copias usa la lectura sin caché de copyza-io.
 pub fn hash_fichero(algoritmo: Algoritmo, ruta: &Path) -> Result<(Huella, u64), ErrorHash> {
-    let _ = (algoritmo, ruta);
-    Err(ErrorHash::NoImplementado("hash_fichero"))
+    let con_ruta = |fuente| ErrorHash::Io {
+        ruta: Some(ruta.to_path_buf()),
+        fuente,
+    };
+    let mut fichero = File::open(ruta).map_err(con_ruta)?;
+    hash_lector(algoritmo, &mut fichero).map_err(|e| match e {
+        ErrorHash::Io { ruta: None, fuente } => con_ruta(fuente),
+        otro => otro,
+    })
 }

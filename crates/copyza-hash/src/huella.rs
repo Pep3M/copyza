@@ -115,8 +115,34 @@ impl Huella {
 
     /// Lee una huella en hexadecimal (mayúsculas o minúsculas, sin prefijo).
     pub fn desde_hex(algoritmo: Algoritmo, hex: &str) -> Result<Self, ErrorHash> {
-        let _ = (algoritmo, hex);
-        Err(ErrorHash::NoImplementado("Huella::desde_hex"))
+        let texto = hex.as_bytes();
+        // Primero la forma (par y solo dígitos) y después la longitud, para que
+        // un texto que no es hexadecimal nunca se notifique como longitud mala.
+        if !texto.len().is_multiple_of(2) || !texto.iter().all(u8::is_ascii_hexdigit) {
+            return Err(ErrorHash::HexInvalido(hex.to_owned()));
+        }
+        let recibida = texto.len() / 2;
+        if recibida != algoritmo.longitud() {
+            return Err(ErrorHash::LongitudInvalida {
+                esperada: algoritmo.longitud(),
+                recibida,
+            });
+        }
+        let mut bytes = [0u8; 32];
+        let (pares, _) = texto.as_chunks::<2>();
+        for (destino, &[alto, bajo]) in bytes.iter_mut().zip(pares) {
+            *destino = (valor_hex(alto) << 4) | valor_hex(bajo);
+        }
+        Self::nueva(algoritmo, &bytes[..recibida])
+    }
+}
+
+/// Valor de un dígito hexadecimal ASCII ya validado (mayúscula o minúscula).
+const fn valor_hex(c: u8) -> u8 {
+    match c {
+        b'0'..=b'9' => c - b'0',
+        b'a'..=b'f' => c - b'a' + 10,
+        _ => c - b'A' + 10,
     }
 }
 
