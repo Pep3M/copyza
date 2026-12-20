@@ -75,6 +75,10 @@ pub struct PoolDeBuffers {
     libres: Vec<BufferAlineado>,
     tamano: usize,
     alineacion: usize,
+    /// Pool de otro tamaño o alineación para lecturas que lo piden (la
+    /// relectura sin caché, con bloques mayores): se guarda para no
+    /// reservar buffers nuevos en cada fichero.
+    secundario: Option<Box<PoolDeBuffers>>,
 }
 
 impl PoolDeBuffers {
@@ -85,6 +89,27 @@ impl PoolDeBuffers {
             libres: Vec::new(),
             tamano,
             alineacion,
+            secundario: None,
+        }
+    }
+
+    /// Pool de buffers de `tamano` bytes alineados a `alineacion`: este
+    /// mismo si coincide; si no, uno secundario que se conserva mientras se
+    /// siga pidiendo igual.
+    pub(crate) fn de_tamano(&mut self, tamano: usize, alineacion: usize) -> &mut PoolDeBuffers {
+        if self.tamano == tamano && self.alineacion == alineacion {
+            return self;
+        }
+        let sirve = self
+            .secundario
+            .as_ref()
+            .is_some_and(|p| p.tamano == tamano && p.alineacion == alineacion);
+        if !sirve {
+            self.secundario = Some(Box::new(Self::nuevo(tamano, alineacion)));
+        }
+        match &mut self.secundario {
+            Some(p) => p,
+            None => unreachable!("se acaba de crear"),
         }
     }
 
@@ -150,5 +175,18 @@ mod tests {
         let pool = PoolDeBuffers::para_clases(ClaseDisco::Nvme, ClaseDisco::Hdd);
         assert_eq!(pool.tamano(), 4 << 20);
         assert_eq!(pool.alineacion(), 4096);
+    }
+
+    #[test]
+    fn el_pool_secundario_se_conserva() {
+        let mut pool = PoolDeBuffers::default();
+        assert_eq!(pool.de_tamano(1 << 20, 4096).tamano(), 1 << 20);
+        assert!(pool.secundario.is_none());
+        let b = pool.de_tamano(8 << 20, 4096).tomar();
+        assert_eq!(b.len(), 8 << 20);
+        pool.de_tamano(8 << 20, 4096).devolver(b);
+        assert_eq!(pool.de_tamano(8 << 20, 4096).libres.len(), 1);
+        // Otro tamaño lo sustituye.
+        assert_eq!(pool.de_tamano(2 << 20, 512).libres.len(), 0);
     }
 }

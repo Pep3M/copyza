@@ -30,6 +30,12 @@ use crate::{
 /// hashea y escribe. Por debajo, crear el hilo cuesta más de lo que se gana.
 pub const UMBRAL_DOBLE_BUFFER: u64 = 8 << 20;
 
+/// Bloque de la lectura sin caché de ficheros desde [`UMBRAL_DOBLE_BUFFER`]:
+/// sin caché no hay lectura anticipada del núcleo, y cada petición espera
+/// al disco. En el NVMe de desarrollo, `dd iflag=direct` lee 0,3-0,6 GB/s con
+/// 1 MiB, 1 GB/s con 4 MiB y 1,7 GB/s con 8 MiB.
+pub const BLOQUE_SIN_CACHE: usize = 8 << 20;
+
 /// Buffers en circulación con el doble buffer: uno que se lee mientras el
 /// otro se entrega y se escribe.
 const BUFFERS_DOBLE: usize = 2;
@@ -323,17 +329,19 @@ pub(crate) fn leer_trozos(
     if l.tamano == 0 {
         return Ok(());
     }
-    // Si los buffers del pool no cumplen la alineación, unos propios.
+    // Sin caché y desde el umbral, bloques mayores; y siempre con la
+    // alineación que pide la lectura.
     let alineacion = lectura.alineacion.max(1);
-    let mut propio;
-    let pool = if pool_sirve(buffers, alineacion) {
+    let tamano = if l.sin_cache && l.tamano >= UMBRAL_DOBLE_BUFFER {
+        BLOQUE_SIN_CACHE.max(buffers.tamano())
+    } else {
+        buffers.tamano()
+    };
+    let pool = if tamano == buffers.tamano() && pool_sirve(buffers, alineacion) {
         buffers
     } else {
-        propio = PoolDeBuffers::nuevo(
-            crate::TAMANO_BUFFER.next_multiple_of(alineacion),
-            alineacion,
-        );
-        &mut propio
+        let alineacion = alineacion.max(buffers.alineacion());
+        buffers.de_tamano(tamano.next_multiple_of(alineacion), alineacion)
     };
     let mut buffer = pool.tomar();
     let primero = leer_primero(l, lectura, &mut buffer, obs, abrir);

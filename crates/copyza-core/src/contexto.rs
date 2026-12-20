@@ -313,6 +313,9 @@ pub(crate) struct Contexto {
     pub discos: Arc<crate::cola_discos::Discos>,
     /// Verificadores lanzados (0 hasta lanzarlos).
     pub verificadores: std::sync::atomic::AtomicU32,
+    /// Detector de caída de velocidad del destino (paquete G; provisional
+    /// hasta que D lo ponga por cola de disco).
+    pub ritmo: crate::ritmo::RitmoDestino,
     #[cfg(feature = "pruebas")]
     pub fallos: Option<Arc<crate::pruebas::PuntosDeFallo>>,
 }
