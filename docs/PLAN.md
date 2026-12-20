@@ -31,18 +31,18 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Hacer el spike de GUI: la misma ventana de progreso en Tauri 2 y en Slint. Medir arranque, memoria y fluidez, y decidir.
 
 ### Fase 1: motor local correcto (4 semanas)
-- [ ] Escáner en flujo que emite trabajo antes de terminar de listar.
-- [ ] Planificador con estrategia por fichero: renombrar, clonar, copia en el kernel o flujo propio.
-- [ ] Clonado en los tres sistemas: FICLONE, clonefile y FSCTL_DUPLICATE_EXTENTS_TO_FILE.
-- [ ] Flujo propio con lectura única: hash BLAKE3 mientras se escribe.
-- [ ] Verificación del destino releyendo sin caché (O_DIRECT, F_NOCACHE, NO_BUFFERING).
-- [ ] Diario persistente que reanude tras matar el proceso o cortar la corriente.
-- [ ] Metadatos: fechas, permisos, atributos, xattrs, ACL, ADS, enlaces simbólicos y ficheros sparse.
-- [ ] Errores sin detener la copia: reintento, saltar e informe final con causa.
-- [ ] Conflictos: saltar idénticos por hash y reglas reemplazar, conservar ambos o más nuevo.
-- [ ] Comprobaciones previas: espacio libre, límite de 4 GB en FAT32 y nombres o rutas inválidos en el destino.
-- [ ] CLI copyza cp, mv y verify con salida humana y JSON.
-- [ ] Tests de integridad con fuzzing de rutas raras, cortes simulados y discos llenos.
+- [x] Escáner en flujo que emite trabajo antes de terminar de listar.
+- [x] Planificador con estrategia por fichero: renombrar, clonar, copia en el kernel o flujo propio.
+- [x] Clonado en los tres sistemas: FICLONE, clonefile y FSCTL_DUPLICATE_EXTENTS_TO_FILE.
+- [x] Flujo propio con lectura única: hash BLAKE3 mientras se escribe.
+- [x] Verificación del destino releyendo sin caché (O_DIRECT, F_NOCACHE, NO_BUFFERING).
+- [x] Diario persistente que reanude tras matar el proceso o cortar la corriente.
+- [x] Metadatos: fechas, permisos, atributos, xattrs, ACL, ADS, enlaces simbólicos y ficheros sparse.
+- [x] Errores sin detener la copia: reintento, saltar e informe final con causa.
+- [x] Conflictos: saltar idénticos por hash y reglas reemplazar, conservar ambos o más nuevo.
+- [x] Comprobaciones previas: espacio libre, límite de 4 GB en FAT32 y nombres o rutas inválidos en el destino.
+- [x] CLI copyza cp, mv y verify con salida humana y JSON.
+- [x] Tests de integridad con fuzzing de rutas raras, cortes simulados y discos llenos.
 
 ### Fase 2: rendimiento local (4 semanas)
 - [ ] Detectar el disco físico de cada volumen (LVM, LUKS, RAID, particiones) y si es HDD, SSD, NVMe o USB.
@@ -136,6 +136,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - Licencia GPL-3.0-or-later (2026-12-19): que nadie pueda cerrarlo.
 - Repositorio público desde el día 1 (2026-12-19): CI gratis en las tres plataformas.
 - Motor de E/S sobre un pool de hilos con llamadas bloqueantes (2026-12-19, spike en [06-spike-io](investigacion/06-spike-io.md)), detrás de un trait de backend síncrono y por lotes. compio no ganó en ninguna medida, obliga a escribir el motor en async y sigue en versiones 0.x. io_uring o IoRing entran en la Fase 2 solo si ganan en ext4, XFS o NTFS.
+- Fase 1 cerrada (2026-12-20): las pruebas de integridad (unas 600 muertes con kill -9, cortes en cada punto, EIO y ENOSPC, rutas raras) encontraron una pérdida de datos con enlaces simbólicos en el destino, ya corregida con defensas en profundidad (ver §6.3 de [diseno/fase1](diseno/fase1.md)). Sin probar: clonado en ReFS (la CI no tiene volúmenes ReFS).
 - Diario con redb (2026-12-19): escrito solo en Rust, transaccional y sin dependencias de C, así que compila igual en los tres sistemas.
 - Interfaz con Slint (2026-12-19, spike en [05-spike-interfaz](investigacion/05-spike-interfaz.md)): arranque de ~180-200 ms frente a ~650 ms con Tauri, 55 MiB de PSS en reposo frente a 195, y cinco veces menos CPU al actualizar. Es la única que cumple los objetivos del §2 y evita el riesgo de WebKitGTK. A cambio se pierde la rapidez de CSS y las cifras tabulares exigen una fuente propia.
 
