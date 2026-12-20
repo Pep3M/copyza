@@ -121,6 +121,16 @@ pub struct Opciones {
     /// `--json --detalle`, manifiestos e interfaces de nivel 3). Por defecto
     /// solo hay progreso agregado.
     pub eventos_por_fichero: bool,
+    /// Calcular la huella de todo fichero que acaba en el destino aunque la
+    /// verificación no la necesite: clonados sin `Verificacion::Completa`,
+    /// copias en el núcleo y renombrados (mover en el mismo volumen). Se lee
+    /// el destino ya escrito (con caché: no es una verificación) y la huella
+    /// sale en `fichero_terminado` y en el diario. Es para manifiestos; sin
+    /// ella esas huellas faltan y el consumidor tiene que leer el destino.
+    /// Los renombrados se hashean en el planificador, así que con muchos
+    /// ficheros grandes en el mismo volumen el movimiento deja de ser
+    /// instantáneo.
+    pub calcular_huellas: bool,
     /// Cada cuánto se emite `progreso`, en milisegundos.
     pub intervalo_progreso_ms: u64,
     /// Solo escanear y planificar (vista previa): no escribe nada en el
@@ -145,6 +155,7 @@ impl Default for Opciones {
             sincronizacion: Sincronizacion::default(),
             reintentos: PoliticaReintentos::default(),
             eventos_por_fichero: false,
+            calcular_huellas: false,
             intervalo_progreso_ms: 100,
             simular: false,
             carpeta_diarios: None,

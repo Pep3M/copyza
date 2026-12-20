@@ -504,6 +504,87 @@ fn manifiesto_y_verify_con_manifiesto() {
     );
 }
 
+/// Idénticos saltados y renombrados (mover en el mismo volumen) entran en el
+/// manifiesto con la huella que da el motor.
+#[test]
+fn manifiesto_con_identicos_y_renombrados() {
+    let e = Entorno::nuevo();
+    e.arbol("origen");
+    esperar_codigo(
+        &copyza(&[
+            "cp",
+            "--diarios",
+            &e.diarios(),
+            &e.s("origen"),
+            &e.s("copia/"),
+        ]),
+        EXITO,
+    );
+    // Segunda copia sobre la primera: todo idéntico.
+    let m = e.s("identicos.blake3");
+    let out = copyza(&[
+        "cp",
+        "--json",
+        "--manifiesto",
+        &m,
+        "--diarios",
+        &e.diarios(),
+        &e.s("origen"),
+        &e.s("copia"),
+    ]);
+    esperar_codigo(&out, EXITO);
+    let identicos: Vec<_> = eventos(&out)
+        .into_iter()
+        .filter(|v| v["tipo"] == "conflicto_resuelto" && v["identicos"] == true)
+        .collect();
+    assert_eq!(identicos.len(), 4);
+    assert!(
+        identicos.iter().all(|v| v["huella"]
+            .as_str()
+            .is_some_and(|h| h.starts_with("blake3:"))),
+        "{identicos:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&m).expect("manifiesto").lines().count(),
+        4
+    );
+    esperar_codigo(
+        &copyza(&["verify", "--manifiesto", &m, &e.s("copia")]),
+        EXITO,
+    );
+
+    // Mover en el mismo volumen: renombrados, con huella en el evento.
+    let m2 = e.s("movido.blake3");
+    let out = copyza(&[
+        "mv",
+        "--json",
+        "--manifiesto",
+        &m2,
+        "--diarios",
+        &e.diarios(),
+        &e.s("copia/origen"),
+        &e.s("movido"),
+    ]);
+    esperar_codigo(&out, EXITO);
+    let renombrados: Vec<_> = eventos(&out)
+        .into_iter()
+        .filter(|v| v["tipo"] == "fichero_terminado" && v["accion"] == "renombrar")
+        .collect();
+    assert_eq!(renombrados.len(), 4);
+    assert!(
+        renombrados.iter().all(|v| v["huella"].is_string()),
+        "{renombrados:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&m2).expect("manifiesto").lines().count(),
+        4
+    );
+    esperar_codigo(
+        &copyza(&["verify", "--manifiesto", &m2, &e.s("movido")]),
+        EXITO,
+    );
+}
+
 #[test]
 fn rutas_relativas() {
     let e = Entorno::nuevo();

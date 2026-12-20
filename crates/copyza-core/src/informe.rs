@@ -11,6 +11,12 @@ pub enum Resultado {
     /// Todo copiado (y verificado si se pidió).
     Completada,
     /// Terminada, pero algún fichero falló o quedó saltado por conflicto.
+    ///
+    /// Para distinguir los dos casos basta el propio informe: con
+    /// `errores` vacío, solo hubo saltados (`acciones.saltados_existentes`).
+    /// No hay un resultado aparte para «completada con saltados» porque
+    /// separar este valor cambiaría el significado de `completada_con_errores`
+    /// en el JSON versionado (§7.1 de `docs/diseno/fase1.md`).
     CompletadaConErrores,
     /// Cancelada por el usuario. Reanudable.
     Cancelada,

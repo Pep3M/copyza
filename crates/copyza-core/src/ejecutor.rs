@@ -417,6 +417,8 @@ fn comparar_pieza(ctx: &Contexto, pieza: Pieza, buffers: &mut PoolDeBuffers, s: 
                     destino: RutaEvento(pieza.destino.clone()),
                     resolucion: Resolucion::Saltar,
                     identicos: true,
+                    huella: Some(huella),
+                    nombre_final: None,
                 });
             }
             let conf = confirmacion_identico(ctx, &pieza.entrada, pieza.clave, huella, None);
@@ -506,6 +508,13 @@ fn verificar_uno(ctx: &Contexto, e: Escrito, buffers: &mut PoolDeBuffers, s: &Sa
                     format!("el destino tiene {} bytes y el origen {tamano}", t.tamano),
                     p.intentos + 1,
                 )));
+            }
+            if e.huella.is_none() && opciones.calcular_huellas {
+                // Clonado o copia en el núcleo: la huella sale del destino ya
+                // escrito (con caché; no es una verificación).
+                let (h, _) = huella_de(ctx, &p.temporal, tamano, false, false, buffers)
+                    .map_err(|io| Box::new(error_io(Etapa::Verificacion, &io, p.intentos + 1)))?;
+                return Ok((Some(h), false));
             }
             return Ok((e.huella, false));
         }

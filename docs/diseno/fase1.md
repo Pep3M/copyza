@@ -104,6 +104,7 @@ Invariantes:
 - **Clonar**: pasos 3 (clonado al temporal; en macOS `clonefile` exige que el destino no exista y el backend lo borra antes), 5 (`fsync` de metadatos), 7, 8, 9, 10. Sin relectura con `Verificacion::Normal` (el sistema de ficheros comparte los mismos bloques); con `Completa`, se releen origen y destino sin caché y se comparan.
 - **En el núcleo**: como el flujo pero sin observador de datos ni verificación (solo con `Verificacion::Ninguna`). Se comprueba el tamaño.
 - **Renombrar** (mover en el mismo volumen): `renombrar(origen, final, Reemplazo::No)`, `fsync` de las dos carpetas, diario `hecho`. Sin temporal.
+- **Huellas sin flujo propio**: los clonados (sin `Completa`), las copias en el núcleo y los renombrados no leen datos, así que no tienen huella y `fichero_terminado` sale sin ella. Con `Opciones::calcular_huellas` (la pide la CLI con `--manifiesto`) el motor la calcula leyendo el destino ya escrito, con caché: el verificador para clonados y núcleo, el planificador para los renombrados (un movimiento en el mismo volumen deja de ser instantáneo). Va en el evento y en el diario. Si la lectura de un renombrado falla, el fichero sigue bien movido y sale sin huella.
 - **Carpetas**: se crean con el nombre final al planificarlas (anotadas como `CarpetaCreada`). Sus metadatos (fechas sobre todo) se aplican **al final**, en orden inverso de profundidad, porque crear ficheros dentro cambia la fecha de la carpeta. Al mover entre volúmenes, las carpetas de origen se borran al final si quedan vacías.
 - **Enlaces simbólicos**: se leen y se crean con el mismo objetivo (sin reescribirlo) en el temporal y se renombran; las fechas con `AT_SYMLINK_NOFOLLOW`. Con `Enlaces::Seguir` se copian como lo que apuntan, con detección de bucles por `(volumen, id_fichero)`.
 - **Especiales** (FIFO, socket, dispositivo): se saltan con un aviso.
@@ -200,12 +201,12 @@ No son errores: `metadatos_parciales` (fallo en `InformeMetadatos`), `verificaci
 
 Hay conflicto si el destino final existe (`lstat`). Política (`PoliticaConflictos`):
 
-1. Si `saltar_identicos` (por defecto sí) y el tamaño coincide: acción `Comparar`. Un ejecutor lee origen y destino a la vez por trozos (`leer_lote` de los dos, con caché: es una comparación, no una verificación) con BLAKE3 y se detiene en cuanto un trozo difiere byte a byte. Idénticos → `saltar_identico` (con la huella, que va al informe y al manifiesto). Si el tamaño ya difiere, no se lee nada.
+1. Si `saltar_identicos` (por defecto sí) y el tamaño coincide: acción `Comparar`. Un ejecutor lee origen y destino a la vez por trozos (`leer_lote` de los dos, con caché: es una comparación, no una verificación) con BLAKE3 y se detiene en cuanto un trozo difiere byte a byte. Idénticos → `saltar_identico` (con la huella, que va en `conflicto_resuelto`, en el diario y en el manifiesto). Si el tamaño ya difiere, no se lee nada.
 2. Si no son idénticos, `si_difieren`:
    - `saltar` (por defecto en el núcleo y en la CLI): no se toca → `saltar_existente`.
    - `reemplazar`: copia normal y renombrado con `Reemplazo::Si` (atómico: el destino viejo existe hasta el último instante).
    - `reemplazar_si_mas_nuevo`: como reemplazar si `modificado` del origen es posterior; si no, saltar.
-   - `conservar_ambos`: nombre libre `foto (1).jpg`, `foto (2).jpg`… (`nombre_alternativo`). Antes de elegir número se comparan los candidatos existentes con el origen: si uno es idéntico (resto de un corte), se toma como hecho y no se crea otro.
+   - `conservar_ambos`: nombre libre `foto (1).jpg`, `foto (2).jpg`… (`nombre_alternativo`). Antes de elegir número se comparan los candidatos existentes con el origen: si uno es idéntico (resto de un corte), se toma como hecho y no se crea otro: `conflicto_resuelto` con `identicos: true`, su huella y `nombre_final` (el candidato).
    - `preguntar`: se aparca, se emite `conflicto_pendiente` y la copia sigue con lo demás. Cuando no queda otra cosa, la tarea pasa a `esperando_decisiones`. Cada `Mando::decidir` emite `conflicto_decidido`; con `para_todos`, se aplica a los demás y se guarda en el diario. Cancelar con pendientes los deja sin copiar.
 3. Tipos distintos (fichero sobre carpeta o al revés): `error` `ya_existe`, nunca se reemplaza una carpeta.
 
@@ -249,6 +250,8 @@ Reglas:
 - Rutas como cadena si son Unicode; si no, `{"no_utf8":"<hex>"}` (`RutaEvento`).
 - `seq` no tiene huecos salvo los `progreso` descartados. El primero es siempre `inicio` y el último `fin`; tras `fin` el canal se cierra.
 - Huellas como `"blake3:<hex>"`.
+- Todo fichero que acaba en el destino emite su huella cuando se conoce: `fichero_terminado.huella` (copiados; clonados, núcleo y renombrados solo con `Completa` en clonados o con `calcular_huellas`, §3.2) y `conflicto_resuelto.huella` (idénticos). Los campos `huella` y `nombre_final` de `conflicto_resuelto` se añadieron como opcionales sin subir `v`.
+- `resultado` `completada_con_errores` cubre errores **y** saltados por conflicto; se distinguen con `errores` (vacío = solo saltados) y `acciones.saltados_existentes`. Separarlo en otro valor cambiaría el significado del existente y obligaría a subir `v`.
 
 ### 7.2 Catálogo
 
@@ -260,7 +263,7 @@ Reglas:
 | `plan` | Por fichero, solo con `eventos_por_fichero` o `simular` | 3 / vista previa |
 | `progreso` | Cada `intervalo_progreso_ms` (100) | 0-3 (cada nivel usa más campos) |
 | `fichero_terminado` | Por fichero, solo con `eventos_por_fichero` (manifiestos, `--json --detalle`) | 3 |
-| `conflicto_resuelto` | Conflicto resuelto por la política (también idénticos) | 1 (contador), 2 (lista) |
+| `conflicto_resuelto` | Conflicto resuelto por la política (también idénticos, con `huella` y, en `conservar_ambos`, `nombre_final`) | 1 (contador), 2 (lista) |
 | `conflicto_pendiente` | Con `preguntar` | 1 (panel no modal) |
 | `conflicto_decidido` | Al aplicar una decisión | 1 |
 | `reintento` | Antes de cada reintento | 2 |
@@ -364,7 +367,7 @@ Alcance: el binario `copyza` sobre la API pública de copyza-core.
 - `copyza cp [opciones] ORIGEN... DESTINO` y `copyza mv …` (si `DESTINO` existe y es carpeta, o hay varios orígenes, o acaba en `/`: `Destino::Carpeta`; si no, `Destino::Ruta`).
 - `copyza verify ORIGEN DESTINO` y `copyza verify --manifiesto FICHERO CARPETA`.
 - `copyza resume [ID|RUTA]` (sin argumento: la más reciente) y `copyza list` (tareas pendientes).
-- Opciones: `--json` (eventos JSON por línea en stdout), `--detalle` (`eventos_por_fichero`), `--si-existe saltar|reemplazar|mas-nuevo|ambos` (no hay `preguntar` en la CLI salvo con `--interactivo`, fuera de la Fase 1), `--no-saltar-identicos`, `--verificar ninguna|normal|completa`, `--hilos N`, `--seguir-enlaces`, `--simular`, `--manifiesto FICHERO` (escribe el manifiesto a partir de `fichero_terminado`), `--sin-metadatos`, `--diarios CARPETA`.
+- Opciones: `--json` (eventos JSON por línea en stdout), `--detalle` (`eventos_por_fichero`), `--si-existe saltar|reemplazar|mas-nuevo|ambos` (no hay `preguntar` en la CLI salvo con `--interactivo`, fuera de la Fase 1), `--no-saltar-identicos`, `--verificar ninguna|normal|completa`, `--hilos N`, `--seguir-enlaces`, `--simular`, `--manifiesto FICHERO` (escribe el manifiesto con las huellas de `fichero_terminado` y de los idénticos de `conflicto_resuelto`; activa `calcular_huellas` y solo hashea el destino de lo que llegue sin huella), `--sin-metadatos`, `--diarios CARPETA`.
 - Salida humana en stderr: una línea de progreso que se reescribe (solo si stderr es una terminal), errores según llegan y el informe al final. Con `--json`, nada más que JSON en stdout.
 - Códigos de salida: 0 completada; 1 completada con errores; 2 uso incorrecto; 3 cancelada; 4 fallida (`ErrorMotor`).
 - Ctrl+C: cancelar; el segundo, salir con 130.

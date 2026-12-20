@@ -240,7 +240,13 @@ pub enum CuerpoEvento {
         accion: Accion,
         /// Bytes.
         tamano: u64,
-        /// Huella del origen, si se calculó.
+        /// Huella del contenido que quedó en el destino (la del origen al
+        /// leerlo, que la verificación comprueba contra el destino), con el
+        /// algoritmo de las opciones. Siempre en el flujo propio; en clonados,
+        /// copias en el núcleo y renombrados solo si se calculó: con
+        /// `Verificacion::Completa` (clonados) o con `Opciones::calcular_huellas`
+        /// (todos, leyendo el destino). Si falta, quien la necesite (un
+        /// manifiesto) tiene que leer el destino.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         huella: Option<Huella>,
         /// `true` si el destino se releyó sin caché y coincide.
@@ -256,6 +262,17 @@ pub enum CuerpoEvento {
         resolucion: Resolucion,
         /// `true` si eran idénticos por hash.
         identicos: bool,
+        /// Huella del fichero que quedó en el destino cuando son idénticos
+        /// (se calculó al compararlos). Ausente en los demás casos y en
+        /// enlaces simbólicos idénticos. Campo añadido sin cambiar
+        /// [`VERSION_EVENTOS`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        huella: Option<Huella>,
+        /// Con `conservar_ambos`, el nombre alternativo (`foto (1).jpg`) que
+        /// ya existía idéntico al origen y se toma como hecho; `destino` sigue
+        /// siendo el que causó el conflicto. Ausente en los demás casos.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        nombre_final: Option<RutaEvento>,
     },
     /// Conflicto que espera una [`Decision`] por el mando.
     ConflictoPendiente {
