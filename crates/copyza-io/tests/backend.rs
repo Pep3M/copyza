@@ -31,6 +31,7 @@ fn trabajo(origen: &Path, destino: &Path, tamano: u64, estrategia: Estrategia) -
         entregar_datos: true,
         sincronizar: true,
         conservar_huecos: true,
+        metadatos: None,
     }
 }
 
@@ -530,4 +531,196 @@ fn el_temporal_nunca_se_escribe_a_traves_de_un_enlace() {
         );
         assert_eq!(fs::read(&temporal).unwrap(), contenido, "{estrategia:?}");
     }
+}
+
+// ---- Camino rápido por fichero (Fase 2, paquete E) ----
+
+#[cfg(unix)]
+fn con_metadatos(origen: &Path, destino: &Path, tamano: u64, estrategia: Estrategia) -> Trabajo {
+    let mut t = trabajo(origen, destino, tamano, estrategia);
+    t.metadatos = Some(copyza_io::OpcionesMetadatos::default());
+    t
+}
+
+#[cfg(unix)]
+fn modo(ruta: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(ruta).unwrap().permissions().mode() & 0o7777
+}
+
+/// En Linux el backend aplica permisos, fechas y xattrs sobre el temporal
+/// abierto y lo dice al observador; en el resto no aplica nada (lo hace el
+/// motor por ruta). Con todas las vías.
+#[cfg(unix)]
+#[test]
+fn metadatos_sobre_el_descriptor() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let origen = dir.path().join("origen");
+    let contenido = fichero(&origen, 70_000, 9);
+    let fecha =
+        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::new(1_500_000_000, 123_456_789);
+    File::options()
+        .write(true)
+        .open(&origen)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(fecha).set_accessed(fecha))
+        .unwrap();
+    #[cfg(target_os = "linux")]
+    let con_xattr = rustix::fs::setxattr(
+        &origen,
+        "user.copyza",
+        b"valor",
+        rustix::fs::XattrFlags::empty(),
+    )
+    .is_ok();
+    fs::set_permissions(&origen, fs::Permissions::from_mode(0o640)).unwrap();
+    for (i, estrategia) in [FLUJO, Estrategia::Clonar, Estrategia::EnNucleo]
+        .into_iter()
+        .enumerate()
+    {
+        let temporal = dir.path().join(format!("m{i}.tmp"));
+        let mut obs = Registro::default();
+        copiar(
+            con_metadatos(&origen, &temporal, 70_000, estrategia),
+            &mut obs,
+        )
+        .unwrap_or_else(|e| panic!("{estrategia:?}: {e}"));
+        assert_eq!(fs::read(&temporal).unwrap(), contenido, "{estrategia:?}");
+        let informe = obs.metadatos.remove(&IdTrabajo(1));
+        if cfg!(target_os = "linux") {
+            let informe = informe.unwrap_or_else(|| panic!("{estrategia:?}: sin metadatos"));
+            assert!(
+                informe.fallos.is_empty(),
+                "{estrategia:?}: {:?}",
+                informe.fallos
+            );
+            assert_eq!(modo(&temporal), 0o640, "{estrategia:?}");
+            assert_eq!(
+                fs::metadata(&temporal).unwrap().modified().unwrap(),
+                fecha,
+                "{estrategia:?}"
+            );
+            #[cfg(target_os = "linux")]
+            if con_xattr {
+                let mut v = [0u8; 16];
+                let n = rustix::fs::getxattr(&temporal, "user.copyza", &mut v[..]).unwrap();
+                assert_eq!(&v[..n], b"valor", "{estrategia:?}");
+            }
+        } else {
+            assert!(informe.is_none(), "{estrategia:?}");
+        }
+    }
+}
+
+/// Un origen que su dueño no puede leer: si el temporal naciera así, la
+/// verificación no podría releerlo. El backend no aplica nada y lo deja al
+/// motor (que pone los permisos después de verificar). Solo tiene sentido
+/// si el origen se puede abrir (root).
+#[cfg(unix)]
+#[test]
+fn sin_lectura_para_el_dueno_los_metadatos_van_despues() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let origen = dir.path().join("origen");
+    fichero(&origen, 5000, 2);
+    fs::set_permissions(&origen, fs::Permissions::from_mode(0o200)).unwrap();
+    if File::open(&origen).is_err() {
+        saltar("sin root, un origen sin permiso de lectura no se puede abrir");
+        return;
+    }
+    let temporal = dir.path().join("x.tmp");
+    let mut obs = Registro::default();
+    copiar(con_metadatos(&origen, &temporal, 5000, FLUJO), &mut obs).unwrap();
+    assert!(obs.metadatos.is_empty());
+}
+
+/// setuid/setgid sobreviven: el modo llega con `fchmod` después de escribir
+/// (escribir los quitaría).
+#[cfg(target_os = "linux")]
+#[test]
+fn setuid_y_setgid_se_conservan() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let origen = dir.path().join("origen");
+    fichero(&origen, 5000, 4);
+    fs::set_permissions(&origen, fs::Permissions::from_mode(0o6755)).unwrap();
+    if modo(&origen) != 0o6755 {
+        saltar("el sistema de ficheros no guarda setuid/setgid");
+        return;
+    }
+    let temporal = dir.path().join("x.tmp");
+    let mut obs = Registro::default();
+    copiar(con_metadatos(&origen, &temporal, 5000, FLUJO), &mut obs).unwrap();
+    assert_eq!(modo(&temporal), 0o6755);
+}
+
+/// Un enlace duro con el nombre del temporal (resto de otra cosa, o puesto a
+/// propósito) no se trunca ni se sobrescribe en Linux: se desengancha y se
+/// crea un fichero nuevo.
+#[cfg(target_os = "linux")]
+#[test]
+fn un_enlace_duro_en_el_temporal_no_se_pisa() {
+    let dir = tempfile::tempdir().unwrap();
+    let origen = dir.path().join("origen");
+    let contenido = fichero(&origen, 70_000, 6);
+    let ajeno = dir.path().join("ajeno");
+    for estrategia in [FLUJO, Estrategia::Clonar, Estrategia::EnNucleo] {
+        fs::write(&ajeno, b"no me toques").unwrap();
+        let temporal = dir.path().join("x.tmp");
+        let _ = fs::remove_file(&temporal);
+        fs::hard_link(&ajeno, &temporal).unwrap();
+        let mut obs = Registro::default();
+        copiar(trabajo(&origen, &temporal, 70_000, estrategia), &mut obs)
+            .unwrap_or_else(|e| panic!("{estrategia:?}: {e}"));
+        assert_eq!(fs::read(&ajeno).unwrap(), b"no me toques", "{estrategia:?}");
+        assert_eq!(fs::read(&temporal).unwrap(), contenido, "{estrategia:?}");
+    }
+}
+
+/// Muchos ficheros en muchas carpetas desde un mismo hilo: la caché de
+/// carpetas (16 por hilo) se llena y se vacía sin mezclar carpetas, y un
+/// renombrado de carpeta entre medias no deja descriptores viejos.
+#[test]
+fn muchas_carpetas_y_una_renombrada() {
+    let dir = tempfile::tempdir().unwrap();
+    let sistema = SistemaNativo::nuevo();
+    let mut lote = Vec::new();
+    let mut esperado = Vec::new();
+    for c in 0..40u64 {
+        let o = dir.path().join(format!("o{c}"));
+        let d = dir.path().join(format!("d{c}"));
+        fs::create_dir(&o).unwrap();
+        fs::create_dir(&d).unwrap();
+        for f in 0..3u64 {
+            let origen = o.join(format!("f{f}"));
+            let destino = d.join(format!("f{f}.tmp"));
+            let tamano = 100 + f as usize;
+            esperado.push((destino.clone(), fichero(&origen, tamano, c * 3 + f)));
+            let mut t = trabajo(&origen, &destino, tamano as u64, FLUJO);
+            t.id = IdTrabajo(c * 3 + f);
+            lote.push(t);
+        }
+    }
+    let mut obs = Registro::default();
+    BackendBloqueante::nuevo().copiar_lote(&lote, &mut PoolDeBuffers::default(), &mut obs);
+    for t in &lote {
+        obs.resultado(t.id).unwrap();
+    }
+    for (destino, contenido) in &esperado {
+        assert_eq!(&fs::read(destino).unwrap(), contenido);
+    }
+    // La carpeta d39 se renombra y se crea otra con su nombre: lo siguiente
+    // tiene que ir a la nueva, no a la renombrada.
+    let d39 = dir.path().join("d39");
+    sistema
+        .renombrar(&d39, &dir.path().join("vieja"), copyza_io::Reemplazo::No)
+        .unwrap();
+    fs::create_dir(&d39).unwrap();
+    let origen = dir.path().join("o39").join("f0");
+    let destino = d39.join("otra.tmp");
+    let mut obs = Registro::default();
+    copiar(trabajo(&origen, &destino, 100, FLUJO), &mut obs).unwrap();
+    assert!(destino.exists());
+    assert!(!dir.path().join("vieja").join("otra.tmp").exists());
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(not(target_os = "linux"))]
+use std::fs::OpenOptions;
 use std::io;
 use std::path::Path;
 use std::time::SystemTime;
@@ -112,12 +114,19 @@ impl Backend for BackendBloqueante {
 
     fn copiar_lote(&self, lote: &[Trabajo], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
         for t in lote {
-            let resultado = copiar_uno(t, buffers, obs);
-            if resultado.is_err() {
-                // El temporal es de la tarea: cualquier fallo lo borra.
-                let _ = plataforma::borrar_fichero(&t.destino);
+            match copiar_uno(t, buffers, obs) {
+                Ok((hecho, metadatos)) => {
+                    if let Some(informe) = metadatos {
+                        obs.metadatos(t.id, informe);
+                    }
+                    obs.terminado(t.id, Ok(hecho));
+                }
+                Err(e) => {
+                    // El temporal es de la tarea: cualquier fallo lo borra.
+                    let _ = borrar_temporal(&t.destino);
+                    obs.terminado(t.id, Err(e));
+                }
             }
-            obs.terminado(t.id, resultado);
         }
     }
 
@@ -191,10 +200,14 @@ impl Firma {
         let m = fichero
             .metadata()
             .map_err(|e| ErrorIo::sistema(Operacion::Estado, ruta, e))?;
-        Ok(Self {
+        Ok(Self::de_metadatos(&m))
+    }
+
+    fn de_metadatos(m: &std::fs::Metadata) -> Self {
+        Self {
             tamano: m.len(),
             modificado: m.modified().ok(),
-        })
+        }
     }
 }
 
@@ -206,7 +219,9 @@ fn origen_cambiado(ruta: &Path) -> ErrorIo {
 
 /// Crea (o trunca) el temporal. Si existe y no se puede abrir para escribir
 /// (resto de un corte con los permisos ya aplicados), se borra y se vuelve a
-/// crear: el temporal es de la tarea.
+/// crear: el temporal es de la tarea. En Linux va por
+/// `plataforma::crear_temporal` (`O_EXCL`, relativo a la carpeta).
+#[cfg(not(target_os = "linux"))]
 fn crear_temporal(ruta: &Path) -> io::Result<File> {
     plataforma::quitar_enlace(ruta)?;
     let abrir = || {
@@ -225,6 +240,19 @@ fn crear_temporal(ruta: &Path) -> io::Result<File> {
             abrir()
         }
         r => r,
+    }
+}
+
+/// Borra el temporal de un trabajo que falló (en Linux, `unlinkat` relativo
+/// a su carpeta).
+fn borrar_temporal(ruta: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        plataforma::borrar_temporal(ruta)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        plataforma::borrar_fichero(ruta)
     }
 }
 
@@ -248,11 +276,101 @@ fn intentar(
     }
 }
 
+/// Linux: todo sobre descriptores (Fase 2, §3.3). El origen y el temporal
+/// se abren relativos a su carpeta; el clonado, la copia en el núcleo, el
+/// flujo, los metadatos y el `fsync` van sobre el temporal abierto. Por
+/// fichero clonado: `openat`, `statx` y `flistxattr` del origen, `openat` del
+/// temporal, `FICLONE`, `statx` final del origen, `fchmod`, `futimens` y los
+/// dos `close`.
+#[cfg(target_os = "linux")]
 fn copiar_uno(
     t: &Trabajo,
     buffers: &mut PoolDeBuffers,
     obs: &mut dyn Observador,
-) -> Result<Hecho, ErrorIo> {
+) -> Result<(Hecho, Option<crate::InformeMetadatos>), ErrorIo> {
+    let origen = plataforma::abrir_origen(&t.origen)
+        .map_err(|e| ErrorIo::sistema(Operacion::Abrir, &t.origen, e))?;
+    let m = origen
+        .metadata()
+        .map_err(|e| ErrorIo::sistema(Operacion::Estado, &t.origen, e))?;
+    let inicial = Firma::de_metadatos(&m);
+    if inicial.tamano != t.tamano {
+        return Err(origen_cambiado(&t.origen));
+    }
+    let plan = plataforma::planear_metadatos(&origen, &m, t.metadatos.as_ref());
+    // El temporal nunca se escribe a través de un enlace (O_EXCL | O_NOFOLLOW).
+    let destino = plataforma::crear_temporal(&t.destino, plan.modo_creacion)
+        .map_err(|e| ErrorIo::sistema(Operacion::Crear, &t.destino, e))?;
+    let via = match t.estrategia {
+        Estrategia::Clonar => intentar(
+            Operacion::Clonar,
+            &t.destino,
+            plataforma::clonar_en(&origen, &destino),
+        )?
+        .then_some(Via::Clonado),
+        Estrategia::EnNucleo => intentar(
+            Operacion::CopiarEnNucleo,
+            &t.destino,
+            plataforma::copiar_en_nucleo_en(&origen, &destino, t.tamano),
+        )?
+        .then_some(Via::EnNucleo),
+        Estrategia::Flujo { .. } => None,
+    };
+    let via = match via {
+        Some(via) => via,
+        None => {
+            if !matches!(t.estrategia, Estrategia::Flujo { .. }) {
+                // Degradado: lo que haya dejado la vía que falló se descarta.
+                destino
+                    .set_len(0)
+                    .map_err(|e| ErrorIo::sistema(Operacion::Escribir, &t.destino, e))?;
+            }
+            copiar_en_flujo(&origen, &destino, t, buffers, obs)?;
+            Via::Flujo
+        }
+    };
+    if Firma::de(&origen, &t.origen)? != inicial {
+        return Err(origen_cambiado(&t.origen));
+    }
+    if via == Via::EnNucleo {
+        // No hemos visto los datos, pero al menos el tamaño tiene que cuadrar
+        // (`copy_file_range` para si el origen encoge). FICLONE clona el
+        // fichero entero o nada, y el motor vuelve a mirar el tamaño del
+        // temporal antes de renombrarlo.
+        let tamano = destino
+            .metadata()
+            .map_err(|e| ErrorIo::sistema(Operacion::Estado, &t.destino, e))?
+            .len();
+        if tamano != t.tamano {
+            return Err(origen_cambiado(&t.origen));
+        }
+    }
+    let metadatos = plataforma::aplicar_metadatos(plan, &origen, &m, &destino, &t.destino);
+    if t.sincronizar {
+        destino
+            .sync_all()
+            .map_err(|e| ErrorIo::sistema(Operacion::Sincronizar, &t.destino, e))?;
+    }
+    Ok((
+        Hecho {
+            bytes: t.tamano,
+            via,
+            datos_entregados: via == Via::Flujo,
+            sincronizado: t.sincronizar,
+        },
+        metadatos,
+    ))
+}
+
+/// macOS y Windows: clonar y copiar en el núcleo crean el destino por ruta
+/// (`clonefile`, `CopyFile2`…), así que el temporal se crea solo si hace
+/// falta el flujo. Los metadatos los aplica el motor después.
+#[cfg(not(target_os = "linux"))]
+fn copiar_uno(
+    t: &Trabajo,
+    buffers: &mut PoolDeBuffers,
+    obs: &mut dyn Observador,
+) -> Result<(Hecho, Option<crate::InformeMetadatos>), ErrorIo> {
     let origen =
         File::open(&t.origen).map_err(|e| ErrorIo::sistema(Operacion::Abrir, &t.origen, e))?;
     let inicial = Firma::de(&origen, &t.origen)?;
@@ -279,7 +397,12 @@ fn copiar_uno(
     };
     let (via, escrito) = match via {
         Some(via) => (via, None),
-        None => (Via::Flujo, Some(copiar_en_flujo(&origen, t, buffers, obs)?)),
+        None => {
+            let destino = crear_temporal(&t.destino)
+                .map_err(|e| ErrorIo::sistema(Operacion::Crear, &t.destino, e))?;
+            copiar_en_flujo(&origen, &destino, t, buffers, obs)?;
+            (Via::Flujo, Some(destino))
+        }
     };
     if Firma::de(&origen, &t.origen)? != inicial {
         return Err(origen_cambiado(&t.origen));
@@ -301,24 +424,26 @@ fn copiar_uno(
         }
         .map_err(|e| ErrorIo::sistema(Operacion::Sincronizar, &t.destino, e))?;
     }
-    Ok(Hecho {
-        bytes: t.tamano,
-        via,
-        datos_entregados: escrito.is_some(),
-        sincronizado: t.sincronizar,
-    })
+    Ok((
+        Hecho {
+            bytes: t.tamano,
+            via,
+            datos_entregados: escrito.is_some(),
+            sincronizado: t.sincronizar,
+        },
+        None,
+    ))
 }
 
 /// Flujo propio: lee cada trozo, se lo da al observador y lo escribe. Con
 /// huecos, solo lee y escribe las regiones con datos y avisa de los huecos.
 fn copiar_en_flujo(
     origen: &File,
+    destino: &File,
     t: &Trabajo,
     buffers: &mut PoolDeBuffers,
     obs: &mut dyn Observador,
-) -> Result<File, ErrorIo> {
-    let destino = crear_temporal(&t.destino)
-        .map_err(|e| ErrorIo::sistema(Operacion::Crear, &t.destino, e))?;
+) -> Result<(), ErrorIo> {
     plataforma::preparar_origen(origen);
     let regiones = if t.conservar_huecos {
         plataforma::regiones_datos(origen, t.tamano)
@@ -332,19 +457,19 @@ fn copiar_en_flujo(
         Some(_) => {
             // Si no se puede marcar como disperso, los huecos quedan como
             // ceros reservados: el contenido es el mismo.
-            let _ = plataforma::marcar_disperso(&destino);
+            let _ = plataforma::marcar_disperso(destino);
             reservar(destino.set_len(t.tamano))?;
         }
-        None => reservar(plataforma::reservar(&destino, t.tamano))?,
+        None => reservar(plataforma::reservar(destino, t.tamano))?,
     }
     let regiones = regiones.unwrap_or_else(|| vec![(0, t.tamano)]);
     let mut buffer = buffers.tomar();
     if buffer.is_empty() {
         buffer = BufferAlineado::nuevo(TAMANO_BUFFER, buffers.alineacion());
     }
-    let r = copiar_regiones(origen, &destino, t, &regiones, &mut buffer, obs);
+    let r = copiar_regiones(origen, destino, t, &regiones, &mut buffer, obs);
     buffers.devolver(buffer);
-    r.map(|()| destino)
+    r
 }
 
 fn copiar_regiones(

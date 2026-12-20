@@ -32,8 +32,8 @@ use std::time::{Duration, Instant};
 
 use copyza_hash::{HashEnFlujo, Huella};
 use copyza_io::{
-    ClaseError, Control, ErrorIo, Estrategia, Hecho, IdTrabajo, Observador, PoolDeBuffers, Trabajo,
-    Via,
+    ClaseError, Control, ErrorIo, Estrategia, Hecho, IdTrabajo, InformeMetadatos, Observador,
+    PoolDeBuffers, Trabajo, Via,
 };
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
@@ -228,6 +228,7 @@ struct ObsCopia<'a> {
     contados: Vec<u64>,
     primero: Vec<bool>,
     resultados: Vec<Option<Result<Hecho, ErrorIo>>>,
+    metadatos: Vec<Option<InformeMetadatos>>,
 }
 
 impl ObsCopia<'_> {
@@ -279,6 +280,15 @@ impl Observador for ObsCopia<'_> {
         self.contados[i] += longitud;
         sumar(&self.ctx.c.bytes_hechos, longitud);
         self.control()
+    }
+
+    fn metadatos(&mut self, id: IdTrabajo, informe: InformeMetadatos) {
+        if let Some(m) = usize::try_from(id.0)
+            .ok()
+            .and_then(|i| self.metadatos.get_mut(i))
+        {
+            *m = Some(informe);
+        }
     }
 
     fn terminado(&mut self, id: IdTrabajo, resultado: Result<Hecho, ErrorIo>) {
@@ -394,6 +404,7 @@ fn copiar(
             entregar_datos: entregar,
             sincronizar: !agrupada || p.entrada.estado.tamano >= UMBRAL_FSYNC_PROPIO,
             conservar_huecos: true,
+            metadatos: hay_metadatos(&opciones.metadatos).then_some(opciones.metadatos),
         })
         .collect();
     let n = piezas.len();
@@ -406,6 +417,7 @@ fn copiar(
         contados: vec![0; n],
         primero: vec![true; n],
         resultados: (0..n).map(|_| None).collect(),
+        metadatos: (0..n).map(|_| None).collect(),
     };
     ctx.backend.copiar_lote(&trabajos, buffers, &mut obs);
     for (i, pieza) in piezas.into_iter().enumerate() {
@@ -451,6 +463,7 @@ fn copiar(
                     pieza,
                     huella,
                     via: h.via,
+                    metadatos: obs.metadatos[i].take(),
                     sincronizado: h.sincronizado,
                 };
                 if let Err(e) = tx_verificar.send(escrito) {
@@ -657,22 +670,27 @@ fn verificar_uno(ctx: &Contexto, e: Escrito, buffers: &mut PoolDeBuffers, s: &Sa
 
     // 2. Metadatos sobre el temporal (las fechas, al final, las pone el
     //    sistema). Un fallo es un aviso, nunca un error.
+    //    Si el backend ya los aplicó sobre el temporal abierto, solo queda
+    //    avisar de lo que falló.
     if hay_metadatos(&opciones.metadatos) {
-        let fallo =
-            match ctx
-                .sistema
-                .copiar_metadatos(&p.entrada.origen, &p.temporal, &opciones.metadatos)
-            {
-                Ok(inf) if inf.fallos.is_empty() => None,
-                Ok(inf) => Some(
-                    inf.fallos
-                        .iter()
-                        .map(|(parte, e)| format!("{parte:?}: {e}"))
-                        .collect::<Vec<_>>()
-                        .join("; "),
-                ),
-                Err(e) => Some(e.to_string()),
-            };
+        let r = match e.metadatos {
+            Some(inf) => Ok(inf),
+            None => {
+                ctx.sistema
+                    .copiar_metadatos(&p.entrada.origen, &p.temporal, &opciones.metadatos)
+            }
+        };
+        let fallo = match r {
+            Ok(inf) if inf.fallos.is_empty() => None,
+            Ok(inf) => Some(
+                inf.fallos
+                    .iter()
+                    .map(|(parte, e)| format!("{parte:?}: {e}"))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ),
+            Err(e) => Some(e.to_string()),
+        };
         if let Some(texto) = fallo {
             ctx.aviso(
                 TipoAviso::MetadatosParciales,

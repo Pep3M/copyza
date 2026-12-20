@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use copyza_io::{Control, ErrorIo, Hecho, IdTrabajo, Observador};
+use copyza_io::{Control, ErrorIo, Hecho, IdTrabajo, InformeMetadatos, Observador};
 
 /// Bytes pseudoaleatorios deterministas (xorshift), para que un error de
 /// desplazamiento no pase desapercibido como con un patrón repetido.
@@ -50,6 +50,8 @@ pub struct Registro {
     pub contenido: HashMap<IdTrabajo, Vec<u8>>,
     /// Resultado de cada trabajo.
     pub resultados: HashMap<IdTrabajo, Result<Hecho, ErrorIo>>,
+    /// Metadatos que el backend dice haber aplicado, por trabajo.
+    pub metadatos: HashMap<IdTrabajo, InformeMetadatos>,
     /// Guardar los bytes recibidos.
     pub guardar_contenido: bool,
     /// Pedir `Cancelar` cuando se hayan recibido tantos trozos.
@@ -126,6 +128,15 @@ impl Observador for Registro {
             c.resize(c.len() + longitud as usize, 0);
         }
         Control::Seguir
+    }
+
+    fn metadatos(&mut self, id: IdTrabajo, informe: InformeMetadatos) {
+        assert!(
+            !self.resultados.contains_key(&id),
+            "los metadatos llegan antes de terminado"
+        );
+        let anterior = self.metadatos.insert(id, informe);
+        assert!(anterior.is_none(), "metadatos dos veces para {id:?}");
     }
 
     fn terminado(&mut self, id: IdTrabajo, resultado: Result<Hecho, ErrorIo>) {
