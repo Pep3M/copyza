@@ -159,12 +159,20 @@ pub(crate) fn escanear(
                 TipoEntrada::Carpeta => est.carpetas += 1,
                 _ => {}
             }
-            let listar = (p.estado.tipo == TipoEntrada::Carpeta).then(|| p.origen.clone());
+            // Lo que hace falta para listar una carpeta después de enviarla; un
+            // fichero (lo normal) se envía sin copiar sus rutas.
+            let carpeta = (p.estado.tipo == TipoEntrada::Carpeta).then(|| {
+                (
+                    p.origen.clone(),
+                    p.relativa.clone(),
+                    Arc::clone(&p.antepasados),
+                )
+            });
             let entrada = Entrada {
                 indice: p.indice,
-                relativa: p.relativa.clone(),
-                origen: p.origen.clone(),
-                estado: p.estado.clone(),
+                relativa: p.relativa,
+                origen: p.origen,
+                estado: p.estado,
                 profundidad: p.profundidad,
                 replanificada: 0,
                 sabido_distinto: false,
@@ -177,17 +185,17 @@ pub(crate) fn escanear(
                 return;
             }
             ctx.c.cola_escaneo.fetch_add(1, Ordering::Relaxed);
-            if let Some(carpeta) = listar {
+            if let Some((carpeta, relativa, antepasados)) = carpeta {
                 match ctx.sistema.listar(&carpeta) {
                     Ok(hijos) => {
-                        let antepasados =
-                            hijos_antepasados.unwrap_or_else(|| Arc::clone(&p.antepasados));
+                        let antepasados = hijos_antepasados.unwrap_or(antepasados);
+                        pila.reserve(hijos.len());
                         // Al revés para que salgan de la pila en el orden del
                         // sistema.
                         for h in hijos.into_iter().rev() {
                             pila.push(Pendiente {
                                 indice: p.indice,
-                                relativa: p.relativa.join(&h.nombre),
+                                relativa: relativa.join(&h.nombre),
                                 origen: carpeta.join(&h.nombre),
                                 estado: h.estado,
                                 profundidad: p.profundidad + 1,
