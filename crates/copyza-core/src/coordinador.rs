@@ -505,14 +505,23 @@ impl Muestreo {
                 ejecutores_activos: n(&c.ejecutores_activos),
                 ejecutores,
                 verificadores_activos: n(&c.verificadores_activos),
-                verificadores: if op.hilos_verificacion == 0 {
-                    (ejecutores / 2).max(1)
-                } else {
-                    op.hilos_verificacion
-                },
+                verificadores: verificadores(op, ctx.sinc.agrupada()),
                 cola_sincronizacion: ctx.sinc.agrupada().then(|| cola(&c.cola_sincronizacion)),
             },
         }
+    }
+}
+
+/// Verificadores: los pedidos o, en automático, la mitad de los ejecutores;
+/// con sincronización agrupada, tantos como ejecutores (sin `fsync` por
+/// fichero, verificar, aplicar metadatos y renombrar pasa a ser lo más
+/// lento de cada fichero).
+fn verificadores(op: &crate::Opciones, agrupada: bool) -> u32 {
+    let ejecutores = if op.hilos == 0 { 8 } else { op.hilos };
+    match op.hilos_verificacion {
+        0 if agrupada => ejecutores,
+        0 => (ejecutores / 2).max(1),
+        v => v,
     }
 }
 
@@ -597,11 +606,13 @@ fn coordinar(
     let op = ctx.peticion.opciones.clone();
     let simular = op.simular;
     let n = if op.hilos == 0 { 8 } else { op.hilos } as usize;
-    let m = if op.hilos_verificacion == 0 {
-        (n / 2).max(1)
-    } else {
-        op.hilos_verificacion as usize
-    };
+    // Sincronización agrupada (fase2 §3.1): hay sincronizador entre
+    // ejecutores y verificadores si se pide y el destino lo admite.
+    let agrupada = !simular
+        && op.sincronizacion == Sincronizacion::Agrupada
+        && ctx.sistema.sincronizacion_volumen(&prep.base) != SincronizacionVolumen::No;
+    ctx.sinc.activar(agrupada);
+    let m = verificadores(&op, agrupada) as usize;
     ctx.emitir(CuerpoEvento::Inicio {
         id_tarea: ctx.id.to_string(),
         operacion: ctx.peticion.operacion,
@@ -637,15 +648,16 @@ fn coordinar(
     // (pocos mensajes; acotarlo podría interbloquear).
     let (tx_ent, rx_ent) = bounded::<Entrada>(65_536);
     let (tx_lot, rx_lot) = bounded::<Lote>(4 * n);
-    let (tx_ver, rx_ver) = bounded::<Escrito>(2 * m);
+    // Con sincronización agrupada, el sincronizador suelta un grupo entero
+    // de una vez y se pone con el siguiente mientras los verificadores
+    // trabajan: la cola tiene que caber al menos un grupo.
+    let (tx_ver, rx_ver) = bounded::<Escrito>(if agrupada {
+        2 * crate::sincronizador::MAX_FICHEROS
+    } else {
+        2 * m
+    });
     let (tx_dia, rx_dia) = bounded::<Confirmacion>(8_192);
     let (tx_rei, rx_rei) = unbounded::<Entrada>();
-    // Sincronización agrupada (fase2 §3.1): hay sincronizador entre
-    // ejecutores y verificadores si se pide y el destino lo admite.
-    let agrupada = !simular
-        && op.sincronizacion == Sincronizacion::Agrupada
-        && ctx.sistema.sincronizacion_volumen(&prep.base) != SincronizacionVolumen::No;
-    ctx.sinc.activar(agrupada);
 
     let mut otros: Vec<JoinHandle<Option<()>>> = Vec::new();
     let mut error_lanzar = None;
