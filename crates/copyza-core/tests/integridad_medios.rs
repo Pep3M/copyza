@@ -556,11 +556,15 @@ fn con_disco_lleno(
     for x in tarea.eventos().iter() {
         if let CuerpoEvento::EspacioInsuficiente { .. } = x.cuerpo {
             llenos += 1;
-            let limite = Instant::now() + Duration::from_secs(5);
+            // Lo ya escrito se termina (fsync, que en macOS es F_FULLFSYNC y en
+            // los runners lentos tarda segundos, verificación y renombrado): se
+            // le da margen. Un temporal abandonado y no borrado sigue fallando.
+            let limite = Instant::now() + Duration::from_secs(30);
             while !temporales(&e.d).is_empty() && Instant::now() < limite {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            assert!(temporales(&e.d).is_empty(), "temporales en sin_espacio");
+            let t = temporales(&e.d);
+            assert!(t.is_empty(), "temporales en sin_espacio: {t:?}");
             e.destino_sin_corruptos();
             al_llenarse(llenos, &mando);
         }
