@@ -142,6 +142,7 @@ pub enum MetodoCache {
     /// `posix_fadvise(POSIX_FADV_DONTNEED)` en cada fichero del origen (Linux, sin root).
     /// Solo expulsa las páginas de datos; los metadatos (dentries, inodos, árboles de
     /// Btrfs) siguen en memoria.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Fadvise,
     /// Caché caliente.
     Ninguno,
