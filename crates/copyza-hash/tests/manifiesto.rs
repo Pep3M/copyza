@@ -237,14 +237,22 @@ fn lineas_mal_formadas() {
 /// Comprueba si la herramienta existe; si no, avisa y el test se salta.
 #[cfg(unix)]
 fn disponible(herramienta: &str) -> bool {
-    let hay = std::process::Command::new(herramienta)
+    let salida = std::process::Command::new(herramienta)
         .arg("--version")
-        .output()
-        .is_ok_and(|s| s.status.success());
-    if !hay {
+        .output();
+    let Some(salida) = salida.ok().filter(|s| s.status.success()) else {
         eprintln!("«{herramienta}» no está instalado: se salta la prueba de compatibilidad");
+        return false;
+    };
+    // El formato de referencia es el de GNU coreutils. El `sha256sum` de macOS
+    // no escapa los saltos de línea en los nombres y no es compatible.
+    if herramienta == "sha256sum" && !String::from_utf8_lossy(&salida.stdout).contains("GNU") {
+        eprintln!(
+            "«{herramienta}» no es el de GNU coreutils: se salta la prueba de compatibilidad"
+        );
+        return false;
     }
-    hay
+    true
 }
 
 #[cfg(unix)]
