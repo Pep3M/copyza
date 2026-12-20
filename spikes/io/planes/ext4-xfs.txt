@@ -1,0 +1,11 @@
+# ext4 o XFS → el mismo sistema de ficheros (imágenes loop en la CI, Fase 2
+# paquete E): ¿gana io_uring al pool donde crear ficheros es barato?
+pequenos | --backend pool --threads 4 --hash
+pequenos | --backend pool --threads 8 --hash
+pequenos | --backend uring --threads 2 --qd 32 --iowq 2 --hash
+pequenos | --backend uring --threads 4 --qd 32 --iowq 2 --hash
+pequenos | --backend uring --threads 4 --qd 32 --hash
+codigo | --backend pool --threads 4 --hash
+codigo | --backend pool --threads 8 --hash
+codigo | --backend uring --threads 4 --qd 32 --iowq 2 --hash
+codigo | --backend uring --threads 4 --qd 32 --hash
