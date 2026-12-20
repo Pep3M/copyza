@@ -515,6 +515,9 @@ fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
         },
         hilos: a.hilos.unwrap_or(0),
         eventos_por_fichero: a.detalle || a.manifiesto.is_some(),
+        // El manifiesto necesita la huella de todo lo que acaba en el destino
+        // (también clonados y renombrados); la calcula el motor.
+        calcular_huellas: a.manifiesto.is_some() && !a.simular,
         simular: a.simular,
         carpeta_diarios: a.diarios.clone(),
         ..copyza_core::Opciones::default()

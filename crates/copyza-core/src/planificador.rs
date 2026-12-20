@@ -518,6 +518,8 @@ impl<'a> Planificador<'a> {
                         destino: RutaEvento(destino.clone()),
                         resolucion: Resolucion::Saltar,
                         identicos: true,
+                        huella: None,
+                        nombre_final: None,
                     });
                 }
                 let estado = |b| EstadoFichero::Hecho {
@@ -577,6 +579,8 @@ impl<'a> Planificador<'a> {
                     destino: RutaEvento(destino.clone()),
                     resolucion: res,
                     identicos: false,
+                    huella: None,
+                    nombre_final: None,
                 });
             }
         }
@@ -881,6 +885,8 @@ impl<'a> Planificador<'a> {
                 destino: RutaEvento(destino.to_path_buf()),
                 resolucion,
                 identicos: false,
+                huella: None,
+                nombre_final: None,
             });
         }
     }
@@ -986,7 +992,14 @@ impl<'a> Planificador<'a> {
                         tamano,
                         &mut self.buffers,
                     ) {
-                        self.resuelto(&e, &destino, Resolucion::ConservarAmbos);
+                        self.ctx.emitir(CuerpoEvento::ConflictoResuelto {
+                            ruta: RutaEvento(e.origen.clone()),
+                            destino: RutaEvento(destino.clone()),
+                            resolucion: Resolucion::ConservarAmbos,
+                            identicos: true,
+                            huella: Some(h),
+                            nombre_final: Some(RutaEvento(cand.clone())),
+                        });
                         let conf = confirmacion_identico(self.ctx, &e, clave, h, Some(cand));
                         self.confirmar(conf);
                         return;
@@ -1112,13 +1125,30 @@ impl<'a> Planificador<'a> {
             Ok(()) => {
                 punto_de_fallo!(self.ctx, TrasRenombrar);
                 sumar(&self.ctx.c.bytes_hechos, tamano);
+                // Un renombrado no lee datos: la huella solo si se pide
+                // (manifiestos). Si la lectura falla, el fichero ya está bien
+                // movido: se deja sin huella y el consumidor la calculará.
+                let huella = if self.ctx.peticion.opciones.calcular_huellas {
+                    crate::lectura::huella_de(
+                        self.ctx,
+                        &destino,
+                        tamano,
+                        false,
+                        false,
+                        &mut self.buffers,
+                    )
+                    .ok()
+                    .map(|(h, _)| h)
+                } else {
+                    None
+                };
                 let evento = self.ctx.peticion.opciones.eventos_por_fichero.then(|| {
                     CuerpoEvento::FicheroTerminado {
                         ruta: RutaEvento(e.origen.clone()),
                         destino: RutaEvento(destino.clone()),
                         accion: Accion::Renombrar,
                         tamano,
-                        huella: None,
+                        huella,
                         verificado: false,
                     }
                 });
@@ -1128,7 +1158,7 @@ impl<'a> Planificador<'a> {
                         estado: EstadoFichero::Hecho {
                             accion: Accion::Renombrar,
                             tamano,
-                            huella: None,
+                            huella,
                             nombre_final: nombre_final.map(RutaEvento),
                             // El renombrado ya quitó el origen.
                             origen_borrado: true,

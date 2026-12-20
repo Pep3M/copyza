@@ -819,3 +819,146 @@ fn nativo_copia_y_mueve_un_arbol() {
     assert_eq!(mapa(&o, false), mapa(&m.join("o"), false));
     assert!(diarios(&j).is_empty());
 }
+
+// ---- huellas de lo que acaba en el destino (§6.1, §7) ----
+
+fn blake3(datos: &[u8]) -> copyza_core::Huella {
+    copyza_hash::hash_bytes(copyza_core::Algoritmo::Blake3, datos)
+}
+
+/// Huellas de los `fichero_terminado`, por nombre del destino.
+fn huellas_terminados(
+    ev: &[copyza_core::Evento],
+) -> std::collections::BTreeMap<String, (Accion, Option<copyza_core::Huella>)> {
+    ev.iter()
+        .filter_map(|e| match &e.cuerpo {
+            CuerpoEvento::FicheroTerminado {
+                destino,
+                accion,
+                huella,
+                ..
+            } => Some((
+                destino
+                    .ruta()
+                    .file_name()
+                    .expect("nombre")
+                    .to_string_lossy()
+                    .into_owned(),
+                (*accion, *huella),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn identicos_saltados_llevan_su_huella() {
+    let (_t, ev, _, _) = conflicto(Resolucion::Saltar);
+    let huellas: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.cuerpo {
+            CuerpoEvento::ConflictoResuelto {
+                identicos: true,
+                huella,
+                nombre_final,
+                ..
+            } => Some((*huella, nombre_final.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(huellas, vec![(Some(blake3(b"igual")), None)]);
+    // Los no idénticos no llevan huella.
+    assert!(!hay(&ev, |c| matches!(
+        c,
+        CuerpoEvento::ConflictoResuelto {
+            identicos: false,
+            huella: Some(_),
+            ..
+        }
+    )));
+}
+
+#[test]
+fn conservar_ambos_con_alternativo_identico_lo_nombra_con_su_huella() {
+    let t = tempfile::tempdir().expect("tmp");
+    let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+    escribir(&o.join("foto.jpg"), b"nueva");
+    escribir(&d.join("o/foto.jpg"), b"la de antes");
+    // Resto de un corte: el alternativo ya existe e idéntico al origen.
+    escribir(&d.join("o/foto (1).jpg"), b"nueva");
+    let (motor, b) = motor_std();
+    let mut op = opciones(&j);
+    op.conflictos.si_difieren = Resolucion::ConservarAmbos;
+    let (ev, r) = ejecutar(motor.iniciar(peticion(&o, &d, op)).expect("inicia"));
+    let inf = r.expect("informe");
+    assert_eq!(inf.resultado, Resultado::Completada, "{:?}", inf.errores);
+    assert_eq!(b.escrituras(), 0);
+    assert!(!d.join("o/foto (2).jpg").exists());
+    assert!(hay(&ev, |c| matches!(
+        c,
+        CuerpoEvento::ConflictoResuelto {
+            resolucion: Resolucion::ConservarAmbos,
+            identicos: true,
+            huella: Some(h),
+            nombre_final: Some(n),
+            ..
+        } if *h == blake3(b"nueva") && n.ruta() == d.join("o/foto (1).jpg")
+    )));
+}
+
+#[test]
+fn renombrados_sin_huella_salvo_que_se_pida() {
+    for calcular in [false, true] {
+        let t = tempfile::tempdir().expect("tmp");
+        let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+        escribir(&o.join("a.txt"), b"contenido de a");
+        let (motor, b) = motor_std();
+        let mut op = opciones(&j);
+        op.eventos_por_fichero = true;
+        op.calcular_huellas = calcular;
+        let mut p = peticion(&o, &d, op);
+        p.operacion = Operacion::Mover;
+        let (ev, r) = ejecutar(motor.iniciar(p).expect("inicia"));
+        let inf = r.expect("informe");
+        assert_eq!(inf.resultado, Resultado::Completada, "{:?}", inf.errores);
+        let esperada = calcular.then(|| blake3(b"contenido de a"));
+        assert_eq!(
+            huellas_terminados(&ev).get("a.txt"),
+            Some(&(Accion::Renombrar, esperada))
+        );
+        // Sin pedirla, un renombrado no lee ningún dato.
+        assert_eq!(b.bytes_leidos_bajo(t.path()) > 0, calcular);
+    }
+}
+
+#[test]
+fn clonados_con_huella_solo_si_la_verificacion_o_la_opcion_la_exigen() {
+    for (verificacion, calcular, con_huella) in [
+        (Verificacion::Normal, false, false),
+        (Verificacion::Normal, true, true),
+        (Verificacion::Completa, false, true),
+    ] {
+        let t = tempfile::tempdir().expect("tmp");
+        let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+        escribir(&o.join("a.txt"), b"clonado");
+        let motor = Motor::con(
+            Arc::new(BackendClonador {
+                interior: Arc::new(BackendStd::nuevo()),
+            }),
+            Arc::new(SistemaStd::nuevo()),
+        );
+        let mut op = opciones(&j);
+        op.eventos_por_fichero = true;
+        op.verificacion = verificacion;
+        op.calcular_huellas = calcular;
+        let (ev, r) = ejecutar(motor.iniciar(peticion(&o, &d, op)).expect("inicia"));
+        let inf = r.expect("informe");
+        assert_eq!(inf.resultado, Resultado::Completada, "{:?}", inf.errores);
+        assert_eq!(inf.acciones.clonados, 1);
+        assert_eq!(
+            huellas_terminados(&ev).get("a.txt"),
+            Some(&(Accion::Clonar, con_huella.then(|| blake3(b"clonado")))),
+            "{verificacion:?}, calcular_huellas = {calcular}"
+        );
+    }
+}

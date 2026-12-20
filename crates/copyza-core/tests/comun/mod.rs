@@ -244,3 +244,43 @@ impl Backend for BackendLento {
         self.interior.leer_lote(lote, buffers, obs);
     }
 }
+
+/// Backend que «clona»: anuncia clonado y copia sin entregar datos al
+/// observador (como un `FICLONE`), para probar lo que el motor hace con los
+/// clonados en cualquier sistema de ficheros. Las lecturas van al interior.
+pub struct BackendClonador {
+    pub interior: Arc<BackendStd>,
+}
+
+impl Backend for BackendClonador {
+    fn nombre(&self) -> &'static str {
+        "clonador"
+    }
+
+    fn capacidades(&self, o: &InfoVolumen, d: &InfoVolumen) -> Capacidades {
+        Capacidades {
+            clonar: copyza_io::Soporte::Si,
+            ..self.interior.capacidades(o, d)
+        }
+    }
+
+    fn copiar_lote(&self, lote: &[Trabajo], _: &mut PoolDeBuffers, obs: &mut dyn Observador) {
+        for t in lote {
+            let r = fs::copy(&t.origen, &t.destino)
+                .map(|bytes| copyza_io::Hecho {
+                    bytes,
+                    via: copyza_io::Via::Clonado,
+                    datos_entregados: false,
+                    sincronizado: false,
+                })
+                .map_err(|e| {
+                    copyza_io::ErrorIo::sistema(copyza_io::Operacion::Escribir, &t.destino, e)
+                });
+            obs.terminado(t.id, r);
+        }
+    }
+
+    fn leer_lote(&self, lote: &[Lectura], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
+        self.interior.leer_lote(lote, buffers, obs);
+    }
+}

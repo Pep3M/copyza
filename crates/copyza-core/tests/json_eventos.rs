@@ -146,8 +146,46 @@ fn conflicto_resuelto() {
             destino: r("/d/a"),
             resolucion: Resolucion::ReemplazarSiMasNuevo,
             identicos: false,
+            huella: None,
+            nombre_final: None,
         }),
         r#"{"v":1,"seq":1,"ms":2,"tipo":"conflicto_resuelto","ruta":"/o/a","destino":"/d/a","resolucion":"reemplazar_si_mas_nuevo","identicos":false}"#
+    );
+}
+
+/// Idénticos: la huella va en el evento (campo opcional, misma versión).
+#[test]
+fn conflicto_resuelto_identicos_con_huella() {
+    assert_eq!(
+        linea(CuerpoEvento::ConflictoResuelto {
+            ruta: r("/o/a"),
+            destino: r("/d/a"),
+            resolucion: Resolucion::Saltar,
+            identicos: true,
+            huella: Some(copyza_hash::hash_bytes(copyza_core::Algoritmo::Blake3, b"")),
+            nombre_final: None,
+        }),
+        format!(
+            r#"{{"v":1,"seq":1,"ms":2,"tipo":"conflicto_resuelto","ruta":"/o/a","destino":"/d/a","resolucion":"saltar","identicos":true,"huella":"{H}"}}"#
+        )
+    );
+}
+
+/// `conservar_ambos` con un nombre alternativo que ya era idéntico al origen.
+#[test]
+fn conflicto_resuelto_conservar_ambos_identico() {
+    assert_eq!(
+        linea(CuerpoEvento::ConflictoResuelto {
+            ruta: r("/o/a"),
+            destino: r("/d/a"),
+            resolucion: Resolucion::ConservarAmbos,
+            identicos: true,
+            huella: Some(copyza_hash::hash_bytes(copyza_core::Algoritmo::Blake3, b"")),
+            nombre_final: Some(r("/d/a (1)")),
+        }),
+        format!(
+            r#"{{"v":1,"seq":1,"ms":2,"tipo":"conflicto_resuelto","ruta":"/o/a","destino":"/d/a","resolucion":"conservar_ambos","identicos":true,"huella":"{H}","nombre_final":"/d/a (1)"}}"#
+        )
     );
 }
 
