@@ -90,14 +90,38 @@ fn nombres_dificiles() -> Vec<OsString> {
     v
 }
 
-fn nombre_valido_en_unix(n: &OsString) -> bool {
+/// Nombre que se puede crear en el origen. En Windows, además, sin lo que
+/// Win32 no deja crear o reescribe en silencio (punto o espacio final,
+/// `<>:"\|?*`, controles, nombres reservados): un origen de Windows nunca
+/// los tiene, y si se colaran por una ruta larga (`\\?\`) no se podrían
+/// volver a abrir por su ruta normal.
+fn nombre_valido_en_origen(n: &OsString) -> bool {
     let s = n.to_string_lossy();
-    !n.is_empty()
+    let unix = !n.is_empty()
         && n != "."
         && n != ".."
         && !s.contains('/')
         && !s.contains('\0')
-        && n.len() <= 255
+        && n.len() <= 255;
+    if !cfg!(windows) {
+        return unix;
+    }
+    let base = s
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let reservado = ["CON", "PRN", "AUX", "NUL"].contains(&base.as_str())
+        || ((base.starts_with("COM") || base.starts_with("LPT"))
+            && base.len() == 4
+            && base.as_bytes()[3].is_ascii_digit());
+    unix && !reservado
+        && !s.ends_with('.')
+        && !s.ends_with(' ')
+        && !s
+            .chars()
+            .any(|c| c.is_control() || "<>:\"\\|?*".contains(c))
 }
 
 fn nombre() -> impl Strategy<Value = OsString> {
@@ -106,7 +130,7 @@ fn nombre() -> impl Strategy<Value = OsString> {
         2 => "[a-zA-Z0-9 ._-]{1,24}".prop_map(OsString::from),
         2 => "\\PC{1,12}".prop_map(OsString::from),
     ]
-    .prop_filter("nombre imposible en Unix", nombre_valido_en_unix)
+    .prop_filter("nombre imposible en el origen", nombre_valido_en_origen)
 }
 
 #[derive(Debug, Clone)]
@@ -355,6 +379,8 @@ fn todos_los_nombres_dificiles_juntos() {
 
 /// Hacia NTFS, los nombres inválidos dan un error `nombre_invalido` y las
 /// colisiones de mayúsculas `colision_mayusculas`: no se copian a medias.
+/// Solo en Unix: un origen de Windows no puede tener esos nombres.
+#[cfg(unix)]
 #[test]
 fn ntfs_simulado_explica_cada_nombre_invalido() {
     let t = tempfile::tempdir().expect("tmp");
@@ -429,7 +455,8 @@ fn destino_mas_largo_que_path_max() {
         let inf = r.expect("informe");
         let explicados =
             destino_fiel(&antes, &raiz_o, &dd.join("o"), &inf).unwrap_or_else(|e| panic!("{e}"));
-        if matches!(destino, Destino::Nativo) {
+        // En Unix no cabe (PATH_MAX); Windows admite rutas largas (`\\?\`).
+        if matches!(destino, Destino::Nativo) && cfg!(unix) {
             assert!(explicados > 0, "la ruta larga no debería caber");
         }
     }

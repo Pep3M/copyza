@@ -842,6 +842,30 @@ fn fase_final(
             dirs.insert(p.to_path_buf());
         }
     }
+    // Orígenes ya movidos que no se escanearon: sus carpetas de destino no
+    // están en el plan, pero pueden tener temporales del corte. Se recorren
+    // sin seguir enlaces.
+    for &i in &ctx.origenes_movidos {
+        let mut pila = vec![prep.raices[usize::from(i)].clone()];
+        while let Some(d) = pila.pop() {
+            if !ctx
+                .sistema
+                .estado(&d)
+                .is_ok_and(|e| e.tipo == TipoEntrada::Carpeta)
+            {
+                continue;
+            }
+            if let Ok(hijos) = ctx.sistema.listar(&d) {
+                pila.extend(
+                    hijos
+                        .into_iter()
+                        .filter(|h| h.estado.tipo == TipoEntrada::Carpeta)
+                        .map(|h| d.join(h.nombre)),
+                );
+            }
+            dirs.insert(d);
+        }
+    }
     let prefijo = format!("{PREFIJO_TEMPORAL}{}-", ctx.id);
     for d in dirs {
         // Nada se borra a través de un enlace (§6.3).

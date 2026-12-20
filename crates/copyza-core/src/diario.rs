@@ -542,10 +542,7 @@ impl Diario {
 
     /// Ficheros (con su estado) y carpetas creadas anotados del origen número
     /// `indice`.
-    pub(crate) fn anotado_de_origen(
-        &self,
-        indice: u16,
-    ) -> Result<AnotadoDeOrigen, ErrorMotor> {
+    pub(crate) fn anotado_de_origen(&self, indice: u16) -> Result<AnotadoDeOrigen, ErrorMotor> {
         let prefijo = indice.to_be_bytes();
         let tx = self.bd.begin_read().map_err(bd)?;
         let mut ficheros = Vec::new();

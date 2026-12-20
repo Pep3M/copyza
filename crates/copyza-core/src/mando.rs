@@ -180,8 +180,25 @@ impl EstadoMando {
         !self.cancelado()
     }
 
-    pub(crate) fn sin_espacio(&self) -> bool {
-        bloquear(&self.estado).sin_espacio
+    /// Para quien escribe datos (el observador de la copia): `false` si hay
+    /// que abandonar lo que se escribe (cancelada o sin espacio); si está en
+    /// pausa del usuario, espera. Todo con el cerrojo tomado: si la tarea
+    /// pasa a `sin_espacio` mientras espera, deja de esperar y abandona, en
+    /// vez de quedarse dormido con el temporal abierto hasta `reanudar`.
+    pub(crate) fn seguir_escribiendo(&self) -> bool {
+        let mut e = bloquear(&self.estado);
+        loop {
+            if self.cancelado() || e.sin_espacio {
+                return false;
+            }
+            if !e.pausada {
+                return true;
+            }
+            e = match self.despertar.wait_timeout(e, Duration::from_millis(100)) {
+                Ok((g, _)) => g,
+                Err(p) => p.into_inner().0,
+            };
+        }
     }
 
     /// Pasa a `sin_espacio`. Devuelve `true` si no lo estaba ya.
@@ -190,6 +207,9 @@ impl EstadoMando {
         let mut e = bloquear(&self.estado);
         let nuevo = !e.sin_espacio;
         e.cambiar(cancelado, |e| e.sin_espacio = true);
+        drop(e);
+        // Quien espera en una pausa con un temporal abierto lo abandona ya.
+        self.despertar.notify_all();
         nuevo
     }
 

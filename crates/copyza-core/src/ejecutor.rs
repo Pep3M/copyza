@@ -216,12 +216,10 @@ impl ObsCopia<'_> {
 
     fn control(&self) -> Control {
         // Disco lleno: se abandona lo que se está escribiendo (el backend
-        // borra el temporal y libera su espacio) y vuelve a la cola.
-        if self.ctx.mando.sin_espacio() {
-            return Control::Cancelar;
-        }
-        // Pausa: se bloquea aquí, con el fichero abierto, hasta reanudar.
-        if self.ctx.mando.esperar_si_pausa() {
+        // borra el temporal y libera su espacio) y vuelve a la cola. Pausa
+        // del usuario: se bloquea aquí, con el fichero abierto, hasta
+        // reanudar (o hasta quedarse sin espacio).
+        if self.ctx.mando.seguir_escribiendo() {
             Control::Seguir
         } else {
             Control::Cancelar

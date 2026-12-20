@@ -175,10 +175,13 @@ fn sembrar(o: &Path) {
     }
     fs::create_dir_all(o.join("carpeta_vacia")).expect("carpeta vacía");
     std::os::unix::fs::symlink("vacio", o.join("enlace")).expect("enlace");
-    escribir(
-        &o.join(std::ffi::OsStr::from_bytes(b"sub/no_utf8_\xff.txt")),
-        b"bytes sueltos",
-    );
+    // APFS (macOS) solo admite nombres en UTF-8: allí no se puede crear.
+    if cfg!(not(target_os = "macos")) {
+        escribir(
+            &o.join(std::ffi::OsStr::from_bytes(b"sub/no_utf8_\xff.txt")),
+            b"bytes sueltos",
+        );
+    }
 }
 
 fn copyza() -> Command {
