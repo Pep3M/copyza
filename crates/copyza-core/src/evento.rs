@@ -166,6 +166,9 @@ pub enum TipoAviso {
     EntradaEspecialSaltada,
     /// Al reanudar se encontró un destino sin confirmar y se comparó.
     ReanudacionComparada,
+    /// Al reanudar, un fichero anotado como hecho falta en el destino o tiene
+    /// otro tamaño (alguien lo tocó): se vuelve a copiar.
+    DestinoModificado,
 }
 
 /// Contenido de un evento. En JSON, el campo `tipo` dice la variante.

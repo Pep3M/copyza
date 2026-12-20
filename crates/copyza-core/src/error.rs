@@ -64,6 +64,9 @@ pub enum TipoError {
     /// Operación que el sistema no admite (p. ej. crear enlaces en Windows sin
     /// privilegio).
     NoSoportado,
+    /// En el destino hay algo de otro tipo con el mismo nombre (un fichero
+    /// donde va una carpeta o al revés). Nunca se reemplaza una carpeta.
+    YaExiste,
     /// Cancelado por el usuario.
     Cancelado,
     /// Parte del motor sin implementar.
@@ -118,6 +121,8 @@ pub enum CodigoSugerencia {
     /// Activar el modo desarrollador o ejecutar como administrador (enlaces en
     /// Windows).
     ActivarEnlacesWindows,
+    /// Revisar lo que ya hay en el destino con ese nombre.
+    RevisarDestino,
     /// Nada que hacer.
     Ninguna,
 }
@@ -170,6 +175,14 @@ impl Sugerencia {
             TipoError::NoSoportado => (
                 CodigoSugerencia::ActivarEnlacesWindows,
                 "El destino no admite esta operación.",
+            ),
+            TipoError::YaExiste => (
+                CodigoSugerencia::RevisarDestino,
+                "En el destino ya hay algo de otro tipo con ese nombre: muévelo o bórralo.",
+            ),
+            TipoError::NoExiste => (
+                CodigoSugerencia::Ninguna,
+                "El fichero desapareció durante la copia.",
             ),
             _ => (CodigoSugerencia::Ninguna, ""),
         };
@@ -234,6 +247,7 @@ impl ErrorCopia {
             ClaseError::NoSoportado => TipoError::NoSoportado,
             ClaseError::OrigenCambiado => TipoError::OrigenCambiado,
             ClaseError::Cancelado => TipoError::Cancelado,
+            ClaseError::YaExiste => TipoError::YaExiste,
             ClaseError::NoImplementado => TipoError::NoImplementado,
             _ => TipoError::Otro,
         };
@@ -251,6 +265,32 @@ impl ErrorCopia {
             operacion,
             causa: error.to_string(),
             codigo_so: error.codigo_so(),
+            sugerencia: Sugerencia::para(tipo),
+            reintentable: tipo.reintentable(),
+            intentos,
+        }
+    }
+}
+
+impl ErrorCopia {
+    /// Error de un fichero que no viene de copyza-io (verificación, plan…).
+    pub fn nuevo(
+        etapa: Etapa,
+        tipo: TipoError,
+        ruta: PathBuf,
+        destino: Option<PathBuf>,
+        causa: impl Into<String>,
+        intentos: u32,
+    ) -> Self {
+        Self {
+            ruta: RutaEvento(ruta),
+            destino: destino.map(RutaEvento),
+            etapa,
+            tipo,
+            motivo_nombre: None,
+            operacion: None,
+            causa: causa.into(),
+            codigo_so: None,
             sugerencia: Sugerencia::para(tipo),
             reintentable: tipo.reintentable(),
             intentos,

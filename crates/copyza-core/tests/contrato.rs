@@ -80,13 +80,18 @@ fn nombres_alternativos() {
 }
 
 #[test]
-fn lo_no_implementado_lo_dice() {
+fn sin_origen_no_empieza() {
     let p = Peticion {
         operacion: Operacion::Copiar,
         origenes: vec![PathBuf::from("a")],
         destino: Destino::Carpeta(PathBuf::from("b")),
         opciones: Opciones::default(),
     };
+    // Con el sistema nativo del esqueleto (`NoImplementado`) o con el de
+    // verdad (el origen «a» no existe), no puede empezar.
     let r = Motor::nuevo().iniciar(p);
-    assert!(matches!(r, Err(copyza_core::ErrorMotor::NoImplementado(_))));
+    assert!(matches!(
+        r,
+        Err(copyza_core::ErrorMotor::NoImplementado(_) | copyza_core::ErrorMotor::OrigenNoExiste(_))
+    ));
 }

@@ -25,6 +25,9 @@ thiserror.workspace = true
 xxhash-rust.workspace = true
 
 [dev-dependencies]
+# Los tests de integración usan los dobles de `pruebas`: el propio crate como
+# dependencia de desarrollo con la feature activada.
+copyza-core = { path = ".", features = ["pruebas"] }
 proptest.workspace = true
 tempfile.workspace = true
 

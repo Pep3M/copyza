@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::{Decision, ErrorMotor, IdConflicto};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use crate::util::bloquear;
+use crate::{Decision, ErrorMotor, EstadoTarea, IdConflicto};
 
 /// Mando de una tarea: pausa, reanudación, cancelación y respuestas a
 /// conflictos. Se puede clonar y usar desde cualquier hilo (el de la interfaz,
@@ -17,24 +22,66 @@ use crate::{Decision, ErrorMotor, IdConflicto};
 ///   el diario como `cancelada`. Lo ya terminado se queda.
 #[derive(Debug, Clone)]
 pub struct Mando {
-    _privado: (),
+    pub(crate) interno: Arc<EstadoMando>,
+}
+
+/// Estado compartido entre el mando y los hilos del motor: un `Mutex` con la
+/// pausa y las decisiones, una `Condvar` para despertar a los que esperan y un
+/// `AtomicBool` de cancelación que se lee sin cerrojo en cada trozo.
+#[derive(Debug, Default)]
+pub(crate) struct EstadoMando {
+    estado: Mutex<Interno>,
+    despertar: Condvar,
+    cancelado: AtomicBool,
+    terminada: AtomicBool,
+}
+
+#[derive(Debug, Default)]
+struct Interno {
+    pausada: bool,
+    sin_espacio: bool,
+    decisiones: Vec<(IdConflicto, Decision, bool)>,
 }
 
 impl Mando {
+    pub(crate) fn nuevo() -> Self {
+        Self {
+            interno: Arc::new(EstadoMando::default()),
+        }
+    }
+
+    fn comprobar_viva(&self) -> Result<(), ErrorMotor> {
+        if self.interno.terminada.load(Ordering::Acquire) {
+            Err(ErrorMotor::TareaTerminada)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Pausa la tarea. Idempotente.
     pub fn pausar(&self) -> Result<(), ErrorMotor> {
-        Err(ErrorMotor::NoImplementado("Mando::pausar"))
+        self.comprobar_viva()?;
+        bloquear(&self.interno.estado).pausada = true;
+        Ok(())
     }
 
     /// Reanuda una tarea pausada (también la pausada por falta de espacio,
     /// que vuelve a comprobar el espacio libre). Idempotente.
     pub fn reanudar(&self) -> Result<(), ErrorMotor> {
-        Err(ErrorMotor::NoImplementado("Mando::reanudar"))
+        self.comprobar_viva()?;
+        let mut e = bloquear(&self.interno.estado);
+        e.pausada = false;
+        e.sin_espacio = false;
+        drop(e);
+        self.interno.despertar.notify_all();
+        Ok(())
     }
 
     /// Cancela la tarea. Idempotente.
     pub fn cancelar(&self) -> Result<(), ErrorMotor> {
-        Err(ErrorMotor::NoImplementado("Mando::cancelar"))
+        self.comprobar_viva()?;
+        self.interno.cancelar();
+        Ok(())
     }
 
     /// Responde a un conflicto pendiente. Con `para_todos`, la decisión se
@@ -45,7 +92,88 @@ impl Mando {
         decision: Decision,
         para_todos: bool,
     ) -> Result<(), ErrorMotor> {
-        let _ = (id, decision, para_todos);
-        Err(ErrorMotor::NoImplementado("Mando::decidir"))
+        self.comprobar_viva()?;
+        bloquear(&self.interno.estado)
+            .decisiones
+            .push((id, decision, para_todos));
+        self.interno.despertar.notify_all();
+        Ok(())
+    }
+}
+
+impl EstadoMando {
+    pub(crate) fn cancelar(&self) {
+        self.cancelado.store(true, Ordering::Release);
+        // Se toma el cerrojo para que nadie se quede dormido entre comprobar
+        // la cancelación y esperar en la `Condvar`.
+        drop(bloquear(&self.estado));
+        self.despertar.notify_all();
+    }
+
+    pub(crate) fn cancelado(&self) -> bool {
+        self.cancelado.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn marcar_terminada(&self) {
+        self.terminada.store(true, Ordering::Release);
+    }
+
+    /// Bloquea mientras la tarea esté pausada (por el usuario o por falta de
+    /// espacio). Devuelve `false` si la tarea está cancelada.
+    pub(crate) fn esperar_si_pausa(&self) -> bool {
+        let mut e = bloquear(&self.estado);
+        while (e.pausada || e.sin_espacio) && !self.cancelado() {
+            e = match self.despertar.wait_timeout(e, Duration::from_millis(100)) {
+                Ok((g, _)) => g,
+                Err(p) => p.into_inner().0,
+            };
+        }
+        !self.cancelado()
+    }
+
+    /// Como [`Self::esperar_si_pausa`], pero solo para la pausa del usuario:
+    /// verificar y renombrar no ocupan espacio, así que los verificadores
+    /// siguen con el disco lleno (y sus temporales desaparecen antes).
+    pub(crate) fn esperar_si_pausa_usuario(&self) -> bool {
+        let mut e = bloquear(&self.estado);
+        while e.pausada && !self.cancelado() {
+            e = match self.despertar.wait_timeout(e, Duration::from_millis(100)) {
+                Ok((g, _)) => g,
+                Err(p) => p.into_inner().0,
+            };
+        }
+        !self.cancelado()
+    }
+
+    pub(crate) fn sin_espacio(&self) -> bool {
+        bloquear(&self.estado).sin_espacio
+    }
+
+    /// Pasa a `sin_espacio`. Devuelve `true` si no lo estaba ya.
+    pub(crate) fn marcar_sin_espacio(&self) -> bool {
+        let mut e = bloquear(&self.estado);
+        let nuevo = !e.sin_espacio;
+        e.sin_espacio = true;
+        nuevo
+    }
+
+    pub(crate) fn tomar_decisiones(&self) -> Vec<(IdConflicto, Decision, bool)> {
+        std::mem::take(&mut bloquear(&self.estado).decisiones)
+    }
+
+    /// Estado que piden el mando y el motor ahora mismo (sin contar
+    /// `esperando_decisiones`, que lo decide el planificador).
+    pub(crate) fn estado(&self) -> EstadoTarea {
+        if self.cancelado() {
+            return EstadoTarea::Cancelando;
+        }
+        let e = bloquear(&self.estado);
+        if e.sin_espacio {
+            EstadoTarea::SinEspacio
+        } else if e.pausada {
+            EstadoTarea::Pausada
+        } else {
+            EstadoTarea::EnCurso
+        }
     }
 }
