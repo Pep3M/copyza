@@ -407,6 +407,12 @@ fn colision_de_mayusculas() {
     let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
     escribir(&o.join("Foto.JPG"), b"1");
     escribir(&o.join("foto.jpg"), b"2");
+    // En un origen que no distingue mayúsculas (NTFS, APFS por defecto) el
+    // segundo nombre sobrescribe el primero: el caso no se puede montar.
+    if fs::read_dir(&o).expect("listar").count() < 2 {
+        eprintln!("el origen no distingue mayúsculas: prueba omitida");
+        return;
+    }
     fs::create_dir_all(&d).expect("d");
     let mut vol = SistemaStd::volumen_generico(77);
     vol.reglas.distingue_mayusculas = Some(false);
@@ -491,12 +497,15 @@ fn pausa_congela_y_reanudar_termina() {
             CuerpoEvento::Progreso(p) if !reanudado => {
                 if let Some(t0) = pausada_en {
                     let tras = t0.elapsed();
-                    // Tras 100 ms (lo que tarda en frenar), los bytes no se
-                    // mueven durante 300 ms.
-                    if tras >= Duration::from_millis(100) {
+                    // Cada ejecutor frena en su siguiente trozo (1 MiB), pero
+                    // antes puede estar en la espera de 30 ms del backend
+                    // lento, y en los ejecutores de macOS de la CI esas
+                    // esperas se alargan mucho más. Tras 500 ms, los bytes no
+                    // se mueven durante otros 500 ms.
+                    if tras >= Duration::from_millis(500) {
                         let b0 = *bytes_al_pausar.get_or_insert(p.bytes_hechos);
                         assert_eq!(p.bytes_hechos, b0, "avanza en pausa");
-                        if tras >= Duration::from_millis(400) {
+                        if tras >= Duration::from_millis(1000) {
                             reanudado = true;
                             mando.reanudar().expect("reanudar");
                         }
