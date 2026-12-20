@@ -380,8 +380,10 @@ fn todos_los_nombres_dificiles_juntos() {
 
 /// Hacia NTFS, los nombres inválidos dan un error `nombre_invalido` y las
 /// colisiones de mayúsculas `colision_mayusculas`: no se copian a medias.
-/// Solo en Unix: un origen de Windows no puede tener esos nombres.
-#[cfg(unix)]
+/// Solo en Unix con un origen que distingue mayúsculas: un origen de
+/// Windows no puede tener esos nombres, y en APFS (macOS, sin distinguir
+/// mayúsculas) `Foto.JPG` y `foto.jpg` son el mismo fichero.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn ntfs_simulado_explica_cada_nombre_invalido() {
     let t = tempfile::tempdir().expect("tmp");
@@ -434,7 +436,10 @@ fn destino_mas_largo_que_path_max() {
     let t = tempfile::tempdir().expect("tmp");
     let base = t.path();
     let mut o = base.join("o");
-    while o.as_os_str().len() < 3700 {
+    // Linux: PATH_MAX = 4096. macOS: 1024, así que el origen (que se tiene
+    // que poder crear) es más corto y el destino lo pasa igual.
+    let largo = if cfg!(target_os = "macos") { 700 } else { 3700 };
+    while o.as_os_str().len() < largo {
         o.push("c".repeat(200));
     }
     escribir(&o.join("hondo.txt"), b"muy hondo");
