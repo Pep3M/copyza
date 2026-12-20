@@ -11,6 +11,26 @@
 # --- Linux y macOS -----------------------------------------------------------
 
 [[herramienta]]
+nombre = "copyza"
+descripcion = "Copyza con sus valores por defecto: clona si puede y relee sin caché lo copiado por flujo (--verificar=normal)"
+sistemas = ["linux", "macos", "windows"]
+comando = ["copyza", "cp", "{origen}", "{destino}"]
+
+[[herramienta]]
+nombre = "copyza-sin-verificar"
+descripcion = "Copyza sin relectura del destino (--verificar=ninguna; puede usar copy_file_range)"
+sistemas = ["linux", "macos", "windows"]
+comando = ["copyza", "cp", "--verificar=ninguna", "{origen}", "{destino}"]
+
+[[herramienta]]
+nombre = "copyza-verificar-completa"
+descripcion = "Copyza con --verificar (completa): relee sin caché también origen y destino de los clonados"
+sistemas = ["linux", "macos", "windows"]
+comando = ["copyza", "cp", "--verificar", "{origen}", "{destino}"]
+
+# Falta «copyza-sin-clonar»: la CLI no tiene una opción para no clonar (Fase 2).
+
+[[herramienta]]
 nombre = "cp"
 descripcion = "coreutils/BSD cp con sus valores por defecto (en Btrfs/XFS con coreutils ≥ 9 clona)"
 sistemas = ["linux", "macos"]

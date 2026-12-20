@@ -1,0 +1,1019 @@
+{
+  "fecha_unix": 1797785643,
+  "sistema": "linux",
+  "arquitectura": "x86_64",
+  "nucleo": "7.3.6-11-omarchy",
+  "maquina": "Portátil de desarrollo: NVMe Crucial P3 1 TB (QLC), LUKS + Btrfs zstd:1, 16 hilos, 27 GB",
+  "cache_vaciada": true,
+  "metodo_cache": "fadvise",
+  "incluye_sync": true,
+  "corpus": [
+    {
+      "conjunto": "grandes",
+      "version": 1,
+      "semilla": 1,
+      "escala": 1.0,
+      "ficheros": 3,
+      "directorios": 0,
+      "bytes": 4294967296
+    },
+    {
+      "conjunto": "pequenos",
+      "version": 1,
+      "semilla": 1,
+      "escala": 1.0,
+      "ficheros": 100000,
+      "directorios": 100,
+      "bytes": 475480963
+    },
+    {
+      "conjunto": "mezcla",
+      "version": 1,
+      "semilla": 1,
+      "escala": 1.0,
+      "ficheros": 10002,
+      "directorios": 152,
+      "bytes": 6725844145
+    },
+    {
+      "conjunto": "video",
+      "version": 1,
+      "semilla": 1,
+      "escala": 1.0,
+      "ficheros": 30,
+      "directorios": 1,
+      "bytes": 5286084108
+    },
+    {
+      "conjunto": "codigo",
+      "version": 1,
+      "semilla": 1,
+      "escala": 1.0,
+      "ficheros": 35000,
+      "directorios": 984,
+      "bytes": 343776403
+    }
+  ],
+  "medidas": [
+    {
+      "herramienta": "copyza",
+      "conjunto": "grandes",
+      "repeticion": 1,
+      "segundos": 0.416790178,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "grandes",
+      "repeticion": 2,
+      "segundos": 0.326887783,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "grandes",
+      "repeticion": 3,
+      "segundos": 0.351377693,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "grandes",
+      "repeticion": 1,
+      "segundos": 0.337348914,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "grandes",
+      "repeticion": 2,
+      "segundos": 0.347362444,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "grandes",
+      "repeticion": 3,
+      "segundos": 0.34966627,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "grandes",
+      "repeticion": 1,
+      "segundos": 6.122342284,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "grandes",
+      "repeticion": 2,
+      "segundos": 6.126207806,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "grandes",
+      "repeticion": 3,
+      "segundos": 6.150545129,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "grandes",
+      "repeticion": 1,
+      "segundos": 0.247450313,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "grandes",
+      "repeticion": 2,
+      "segundos": 0.218149107,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "grandes",
+      "repeticion": 3,
+      "segundos": 0.294367401,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "grandes",
+      "repeticion": 1,
+      "segundos": 8.912528824,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "grandes",
+      "repeticion": 2,
+      "segundos": 20.548432827,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "grandes",
+      "repeticion": 3,
+      "segundos": 36.167420042,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "grandes",
+      "repeticion": 1,
+      "segundos": 13.541408333,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "grandes",
+      "repeticion": 2,
+      "segundos": 8.071601288,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "grandes",
+      "repeticion": 3,
+      "segundos": 17.563000516,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "grandes",
+      "repeticion": 1,
+      "segundos": 0.297664721,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "grandes",
+      "repeticion": 2,
+      "segundos": 0.273976665,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "grandes",
+      "repeticion": 3,
+      "segundos": 0.322832294,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "grandes",
+      "repeticion": 1,
+      "segundos": 0.386531173,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "grandes",
+      "repeticion": 2,
+      "segundos": 0.348958756,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "grandes",
+      "repeticion": 3,
+      "segundos": 0.273221619,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "pequenos",
+      "repeticion": 1,
+      "segundos": 126.711180091,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "pequenos",
+      "repeticion": 2,
+      "segundos": 132.931522883,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "pequenos",
+      "repeticion": 3,
+      "segundos": 130.882398453,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "pequenos",
+      "repeticion": 1,
+      "segundos": 122.508271477,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "pequenos",
+      "repeticion": 2,
+      "segundos": 130.028749882,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "pequenos",
+      "repeticion": 3,
+      "segundos": 127.257284021,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "pequenos",
+      "repeticion": 1,
+      "segundos": 130.687085202,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "pequenos",
+      "repeticion": 2,
+      "segundos": 128.012066917,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "pequenos",
+      "repeticion": 3,
+      "segundos": 128.934511207,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "pequenos",
+      "repeticion": 1,
+      "segundos": 8.789281669,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "pequenos",
+      "repeticion": 2,
+      "segundos": 8.759724373,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "pequenos",
+      "repeticion": 3,
+      "segundos": 9.093360437,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "pequenos",
+      "repeticion": 1,
+      "segundos": 24.668896037,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "pequenos",
+      "repeticion": 2,
+      "segundos": 27.496876213,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "pequenos",
+      "repeticion": 3,
+      "segundos": 24.526041372999998,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "pequenos",
+      "repeticion": 1,
+      "segundos": 17.523311714,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "pequenos",
+      "repeticion": 2,
+      "segundos": 17.50538427,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "pequenos",
+      "repeticion": 3,
+      "segundos": 17.415697849,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "pequenos",
+      "repeticion": 1,
+      "segundos": 4.496369577,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "pequenos",
+      "repeticion": 2,
+      "segundos": 4.427592392,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "pequenos",
+      "repeticion": 3,
+      "segundos": 4.290561394,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "pequenos",
+      "repeticion": 1,
+      "segundos": 3.788224384,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "pequenos",
+      "repeticion": 2,
+      "segundos": 3.701306098,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "pequenos",
+      "repeticion": 3,
+      "segundos": 3.9420536889999997,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "mezcla",
+      "repeticion": 1,
+      "segundos": 10.625969224,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "mezcla",
+      "repeticion": 2,
+      "segundos": 10.476323493,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "mezcla",
+      "repeticion": 3,
+      "segundos": 17.109963481,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "mezcla",
+      "repeticion": 1,
+      "segundos": 10.444546014,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "mezcla",
+      "repeticion": 2,
+      "segundos": 10.55149989,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "mezcla",
+      "repeticion": 3,
+      "segundos": 11.444391909,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "mezcla",
+      "repeticion": 1,
+      "segundos": 19.466833225,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "mezcla",
+      "repeticion": 2,
+      "segundos": 14.364333571,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "mezcla",
+      "repeticion": 3,
+      "segundos": 14.571931215,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "mezcla",
+      "repeticion": 1,
+      "segundos": 1.4529692619999999,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "mezcla",
+      "repeticion": 2,
+      "segundos": 1.324523534,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "mezcla",
+      "repeticion": 3,
+      "segundos": 1.57749692,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "mezcla",
+      "repeticion": 1,
+      "segundos": 28.878571948,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "mezcla",
+      "repeticion": 2,
+      "segundos": 20.786218831,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "mezcla",
+      "repeticion": 3,
+      "segundos": 48.256064501,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "mezcla",
+      "repeticion": 1,
+      "segundos": 22.621938928,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "mezcla",
+      "repeticion": 2,
+      "segundos": 29.996343852,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "mezcla",
+      "repeticion": 3,
+      "segundos": 27.515953145,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "mezcla",
+      "repeticion": 1,
+      "segundos": 0.555883266,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "mezcla",
+      "repeticion": 2,
+      "segundos": 0.572299899,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "mezcla",
+      "repeticion": 3,
+      "segundos": 0.487774935,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "mezcla",
+      "repeticion": 1,
+      "segundos": 0.536803683,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "mezcla",
+      "repeticion": 2,
+      "segundos": 0.51246741,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "mezcla",
+      "repeticion": 3,
+      "segundos": 0.508073348,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "video",
+      "repeticion": 1,
+      "segundos": 0.176181384,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "video",
+      "repeticion": 2,
+      "segundos": 0.157124183,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "video",
+      "repeticion": 3,
+      "segundos": 0.180809248,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "video",
+      "repeticion": 1,
+      "segundos": 0.157066577,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "video",
+      "repeticion": 2,
+      "segundos": 0.166173937,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "video",
+      "repeticion": 3,
+      "segundos": 0.162233321,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "video",
+      "repeticion": 1,
+      "segundos": 4.213487998,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "video",
+      "repeticion": 2,
+      "segundos": 4.192870934,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "video",
+      "repeticion": 3,
+      "segundos": 4.267335289,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "video",
+      "repeticion": 1,
+      "segundos": 0.119073592,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "video",
+      "repeticion": 2,
+      "segundos": 0.056590279,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "video",
+      "repeticion": 3,
+      "segundos": 0.055987554,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "video",
+      "repeticion": 1,
+      "segundos": 23.64279958,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "video",
+      "repeticion": 2,
+      "segundos": 7.920165445,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "video",
+      "repeticion": 3,
+      "segundos": 25.018430664,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "video",
+      "repeticion": 1,
+      "segundos": 34.442907095,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "video",
+      "repeticion": 2,
+      "segundos": 17.624953453,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "video",
+      "repeticion": 3,
+      "segundos": 17.943387864,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "video",
+      "repeticion": 1,
+      "segundos": 0.053454895,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "video",
+      "repeticion": 2,
+      "segundos": 0.043273074,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "video",
+      "repeticion": 3,
+      "segundos": 0.049370587,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "video",
+      "repeticion": 1,
+      "segundos": 0.039277752,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "video",
+      "repeticion": 2,
+      "segundos": 0.044066934,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "video",
+      "repeticion": 3,
+      "segundos": 0.045860288,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "codigo",
+      "repeticion": 1,
+      "segundos": 41.576566275,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "codigo",
+      "repeticion": 2,
+      "segundos": 38.908933945,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza",
+      "conjunto": "codigo",
+      "repeticion": 3,
+      "segundos": 37.419415036,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "codigo",
+      "repeticion": 1,
+      "segundos": 46.607844416,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "codigo",
+      "repeticion": 2,
+      "segundos": 42.833876775,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-sin-verificar",
+      "conjunto": "codigo",
+      "repeticion": 3,
+      "segundos": 47.284058142,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "codigo",
+      "repeticion": 1,
+      "segundos": 43.415076688,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "codigo",
+      "repeticion": 2,
+      "segundos": 43.204696015,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "copyza-verificar-completa",
+      "conjunto": "codigo",
+      "repeticion": 3,
+      "segundos": 48.052516209,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "codigo",
+      "repeticion": 1,
+      "segundos": 3.405909165,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "codigo",
+      "repeticion": 2,
+      "segundos": 3.383263212,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp",
+      "conjunto": "codigo",
+      "repeticion": 3,
+      "segundos": 3.3570263000000002,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "codigo",
+      "repeticion": 1,
+      "segundos": 10.171332888,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "codigo",
+      "repeticion": 2,
+      "segundos": 10.498512124,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "cp-sin-clonar",
+      "conjunto": "codigo",
+      "repeticion": 3,
+      "segundos": 10.170286327,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "codigo",
+      "repeticion": 1,
+      "segundos": 7.285707941,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "codigo",
+      "repeticion": 2,
+      "segundos": 7.976108922,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "rsync",
+      "conjunto": "codigo",
+      "repeticion": 3,
+      "segundos": 7.540610505,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "codigo",
+      "repeticion": 1,
+      "segundos": 1.5466551960000001,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "codigo",
+      "repeticion": 2,
+      "segundos": 1.665033045,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "xcp",
+      "conjunto": "codigo",
+      "repeticion": 3,
+      "segundos": 1.687914491,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "codigo",
+      "repeticion": 1,
+      "segundos": 1.277145732,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "codigo",
+      "repeticion": 2,
+      "segundos": 1.6250389520000001,
+      "ok": true,
+      "error": null
+    },
+    {
+      "herramienta": "fcp",
+      "conjunto": "codigo",
+      "repeticion": 3,
+      "segundos": 1.366559508,
+      "ok": true,
+      "error": null
+    }
+  ]
+}
