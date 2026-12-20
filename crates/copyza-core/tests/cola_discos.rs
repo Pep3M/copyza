@@ -147,7 +147,7 @@ fn paralelo_entre_discos_y_en_serie_en_el_mismo_hdd() {
     // la copia (verificación, sincronización).
     let solape = b.solape("colas-a", "colas-b");
     assert!(
-        solape > 0.6,
+        solape > 0.75,
         "solape {solape:.2} (en paralelo {paralelo:?}, en serie {serie:?})"
     );
 }

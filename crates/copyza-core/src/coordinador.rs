@@ -647,7 +647,7 @@ fn coordinar(
     // Ejecutores previstos: los de cada clave de cola de las raíces de los
     // orígenes (los grupos se crean al planificar el primer lote de cada
     // clave; un punto de montaje dentro de un origen puede añadir otro).
-    let n = {
+    let (n, varias_claves) = {
         let mut claves = Vec::new();
         let mut n = 0;
         for o in &discos.origenes {
@@ -663,7 +663,7 @@ fn coordinar(
                 claves.push(clave);
             }
         }
-        n.max(1)
+        (n.max(1), claves.len() > 1)
     };
     // Sincronización agrupada (fase2 §3.1): hay sincronizador entre
     // ejecutores y verificadores si se pide y el destino lo admite.
@@ -773,24 +773,27 @@ fn coordinar(
         // lanza el planificador a través de `Colas`).
         let ctx_l = Arc::clone(&ctx);
         let din = Arc::clone(&dinamicos);
-        Some(Colas::nuevas(Box::new(move |g, rx| {
-            for i in 0..g.hilos {
-                let (c, rx, tv, s, g) = (
-                    Arc::clone(&ctx_l),
-                    rx.clone(),
-                    tx_escritos.clone(),
-                    salidas.clone(),
-                    Arc::clone(&g),
-                );
-                let nombre = format!("ejecutor-{}-{i}", g.indice);
-                if let Ok(h) = lanzar_hilo(&nombre, &ctx_l, move || {
-                    con_grupo(g, || ejecutor(&c, rx, tv, s));
-                }) {
-                    ctx_l.discos.ejecutores.fetch_add(1, Ordering::Relaxed);
-                    bloquear(&din).push(h);
+        Some(Colas::nuevas(
+            Box::new(move |g, rx| {
+                for i in 0..g.hilos {
+                    let (c, rx, tv, s, g) = (
+                        Arc::clone(&ctx_l),
+                        rx.clone(),
+                        tx_escritos.clone(),
+                        salidas.clone(),
+                        Arc::clone(&g),
+                    );
+                    let nombre = format!("ejecutor-{}-{i}", g.indice);
+                    if let Ok(h) = lanzar_hilo(&nombre, &ctx_l, move || {
+                        con_grupo(g, || ejecutor(&c, rx, tv, s));
+                    }) {
+                        ctx_l.discos.ejecutores.fetch_add(1, Ordering::Relaxed);
+                        bloquear(&din).push(h);
+                    }
                 }
-            }
-        })))
+            }),
+            varias_claves,
+        ))
     };
     drop((rx_ver, tx_rei, tx_ver));
     let mut planificador = Vec::new();

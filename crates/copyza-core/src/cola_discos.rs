@@ -432,15 +432,21 @@ pub(crate) struct Colas {
     pendientes: Vec<VecDeque<Lote>>,
     /// Piezas en `pendientes`.
     n_pendientes: usize,
+    /// Se prevén varias claves de cola (varios orígenes en discos
+    /// distintos): nunca se envía bloqueando, o el planificador se quedaría
+    /// parado en la cola llena del primer disco sin llegar a los demás.
+    varias: bool,
     lanzar: Lanzador,
 }
 
 impl Colas {
-    pub(crate) fn nuevas(lanzar: Lanzador) -> Self {
+    /// `varias`: la tarea empieza con más de una clave de cola.
+    pub(crate) fn nuevas(lanzar: Lanzador, varias: bool) -> Self {
         Self {
             canales: Vec::new(),
             pendientes: Vec::new(),
             n_pendientes: 0,
+            varias,
             lanzar,
         }
     }
@@ -475,7 +481,8 @@ impl Colas {
             Self::descartar(ctx, &lote);
             return;
         }
-        let un_grupo = self.n_pendientes == 0 && self.canales.iter().flatten().count() == 1;
+        let un_grupo =
+            !self.varias && self.n_pendientes == 0 && self.canales.iter().flatten().count() == 1;
         if un_grupo {
             let Some(tx) = &self.canales[i] else {
                 return;
