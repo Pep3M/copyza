@@ -33,6 +33,7 @@ fn trabajo(origen: &Path, destino: &Path, tamano: u64) -> Trabajo {
         entregar_datos: true,
         sincronizar: false,
         conservar_huecos: true,
+        metadatos: None,
     }
 }
 
