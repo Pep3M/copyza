@@ -18,6 +18,7 @@
 
 mod backend;
 mod buffer;
+mod corte;
 mod dispositivo;
 mod error;
 mod metadatos;
@@ -31,6 +32,7 @@ use std::sync::Arc;
 
 pub use backend::{Backend, BackendBloqueante, Capacidades, Soporte};
 pub use buffer::{BufferAlineado, PoolDeBuffers, TAMANO_BUFFER};
+pub use corte::terminar_en_seco;
 pub use dispositivo::{ClaseDisco, DiscoFisico, IdDisco, describir};
 pub use error::{ClaseError, ErrorIo, MotivoNombre, Operacion};
 pub use metadatos::{

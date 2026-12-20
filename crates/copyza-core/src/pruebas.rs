@@ -11,7 +11,7 @@
 //!   corrompen un byte o entran en pánico en la operación n-ésima o en las
 //!   rutas que casen con un patrón ([`Regla`]).
 //! - [`PuntoDeFallo`]: puntos del ciclo de vida donde el motor puede abortar el
-//!   proceso (`std::process::abort`, como un `kill -9`) si la variable de
+//!   proceso (`SIGKILL` a sí mismo, como un `kill -9`) si la variable de
 //!   entorno [`VARIABLE_PUNTO_DE_FALLO`] lo pide ([`punto_de_fallo`]), o entrar
 //!   en pánico si se configuró en el motor con
 //!   [`crate::Motor::con_punto_de_fallo`] (corte simulado sin procesos).
@@ -98,7 +98,7 @@ impl PuntoDeFallo {
     }
 }
 
-/// Aborta el proceso si [`VARIABLE_PUNTO_DE_FALLO`] pide este punto y es la
+/// Corta el proceso en seco (ver [`copyza_io::terminar_en_seco`]) si [`VARIABLE_PUNTO_DE_FALLO`] pide este punto y es la
 /// n-ésima vez que se pasa por él. Sin la variable no hace nada.
 pub fn punto_de_fallo(punto: PuntoDeFallo) {
     static CONFIG: OnceLock<Option<(String, u64)>> = OnceLock::new();
@@ -112,7 +112,7 @@ pub fn punto_de_fallo(punto: PuntoDeFallo) {
         && nombre == punto.nombre()
         && CUENTA.fetch_add(1, Ordering::SeqCst) + 1 == *n
     {
-        std::process::abort();
+        copyza_io::terminar_en_seco();
     }
 }
 

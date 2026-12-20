@@ -689,7 +689,8 @@ fn abortar_en(orden: Orden, punto: &str, n: u64) -> Result<bool, String> {
     let Some(e) = Escenario::nuevo(orden) else {
         return Ok(false);
     };
-    // Sin volcados de memoria: el aborto es intencionado.
+    // El punto de fallo corta con SIGKILL, que no deja volcado; `ulimit -c 0`
+    // queda por si algún sistema acaba en `abort()`.
     let mut c = Command::new("sh");
     c.arg("-c")
         .arg("ulimit -c 0; exec \"$0\" \"$@\"")
@@ -705,9 +706,9 @@ fn abortar_en(orden: Orden, punto: &str, n: u64) -> Result<bool, String> {
     let abortado = !out.status.success();
     if abortado {
         use std::os::unix::process::ExitStatusExt;
-        if out.status.signal() != Some(6) {
+        if out.status.signal() != Some(9) {
             return Err(format!(
-                "{punto}:{n}: esperaba SIGABRT y acabó con {}: {}",
+                "{punto}:{n}: esperaba SIGKILL y acabó con {}: {}",
                 out.status,
                 texto(&out.stderr)
             ));
