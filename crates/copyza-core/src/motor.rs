@@ -10,7 +10,11 @@ use std::thread::JoinHandle;
 use copyza_io::{Backend, SistemaFicheros};
 use crossbeam_channel::Receiver;
 
-use crate::{ErrorMotor, Evento, Informe, Mando, Peticion, PeticionVerificacion, ResumenDiario};
+use crate::coordinador;
+use crate::{
+    Diario, ErrorMotor, EstadoTarea, Evento, Informe, Mando, Peticion, PeticionVerificacion,
+    ResumenDiario,
+};
 
 /// Prefijo de los temporales de destino: `.copyza-<tarea>-<clave>.tmp`.
 pub const PREFIJO_TEMPORAL: &str = ".copyza-";
@@ -77,24 +81,60 @@ pub fn carpeta_diarios_por_defecto() -> Option<PathBuf> {
 }
 
 /// Diarios de tareas no terminadas (reanudables) en `carpeta` (o en la de por
-/// defecto), de la más reciente a la más antigua.
+/// defecto), de la más reciente a la más antigua. Los diarios ilegibles o
+/// abiertos por otra tarea en marcha se omiten.
 pub fn pendientes(carpeta: Option<&Path>) -> Result<Vec<ResumenDiario>, ErrorMotor> {
-    let _ = carpeta;
-    Err(ErrorMotor::NoImplementado("pendientes"))
+    let carpeta = match carpeta {
+        Some(c) => c.to_path_buf(),
+        None => carpeta_diarios_por_defecto().ok_or_else(|| {
+            ErrorMotor::PeticionInvalida("no se sabe dónde están los diarios".to_owned())
+        })?,
+    };
+    let lector = match std::fs::read_dir(&carpeta) {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(ErrorMotor::Io(copyza_io::ErrorIo::sistema(
+                copyza_io::Operacion::Listar,
+                carpeta,
+                e,
+            )));
+        }
+    };
+    let mut v = Vec::new();
+    for entrada in lector.flatten() {
+        let ruta = entrada.path();
+        if ruta.extension().is_none_or(|e| e != "redb") {
+            continue;
+        }
+        let Ok(d) = Diario::abrir(&ruta) else {
+            continue;
+        };
+        let Ok(r) = d.resumen() else {
+            continue;
+        };
+        if matches!(
+            r.estado,
+            EstadoTarea::EnCurso
+                | EstadoTarea::Pausada
+                | EstadoTarea::SinEspacio
+                | EstadoTarea::EsperandoDecisiones
+                | EstadoTarea::Cancelando
+                | EstadoTarea::Cancelada
+        ) {
+            v.push(r);
+        }
+    }
+    v.sort_by_key(|r| std::cmp::Reverse(r.actualizado_ms));
+    Ok(v)
 }
 
 /// Punto de entrada del motor. Barato de crear; cada tarea lanza sus hilos.
 pub struct Motor {
-    #[allow(
-        dead_code,
-        reason = "esqueleto: lo usa la implementación del paquete C"
-    )]
     backend: Arc<dyn Backend>,
-    #[allow(
-        dead_code,
-        reason = "esqueleto: lo usa la implementación del paquete C"
-    )]
     sistema: Arc<dyn SistemaFicheros>,
+    #[cfg(feature = "pruebas")]
+    fallos: Option<Arc<crate::pruebas::PuntosDeFallo>>,
 }
 
 impl Default for Motor {
@@ -115,38 +155,66 @@ impl Motor {
     /// Motor con un backend y un sistema concretos (tests, inyección de fallos,
     /// backends de la Fase 2).
     pub fn con(backend: Arc<dyn Backend>, sistema: Arc<dyn SistemaFicheros>) -> Self {
-        Self { backend, sistema }
+        Self {
+            backend,
+            sistema,
+            #[cfg(feature = "pruebas")]
+            fallos: None,
+        }
+    }
+
+    /// Simula un corte (pánico controlado) la n-ésima vez que una tarea de
+    /// este motor pase por `punto`. Solo con la feature `pruebas`.
+    #[cfg(feature = "pruebas")]
+    pub fn con_punto_de_fallo(mut self, punto: crate::pruebas::PuntoDeFallo, n: u64) -> Self {
+        self.fallos = Some(Arc::new(crate::pruebas::PuntosDeFallo::nuevo(punto, n)));
+        self
+    }
+
+    /// Cuántas veces se pasó por el punto de fallo configurado.
+    #[cfg(feature = "pruebas")]
+    pub fn pasadas_por_punto_de_fallo(&self) -> u64 {
+        self.fallos.as_ref().map_or(0, |f| f.pasadas())
+    }
+
+    fn piezas(&self) -> coordinador::Piezas {
+        coordinador::Piezas {
+            backend: Arc::clone(&self.backend),
+            sistema: Arc::clone(&self.sistema),
+            #[cfg(feature = "pruebas")]
+            fallos: self.fallos.clone(),
+        }
     }
 
     /// Valida la petición, crea el diario (salvo al simular), lanza los hilos y
     /// vuelve enseguida. Los errores de un fichero no salen de aquí: van como
     /// eventos.
     pub fn iniciar(&self, peticion: Peticion) -> Result<Tarea, ErrorMotor> {
-        let _ = peticion;
-        Err(ErrorMotor::NoImplementado("Motor::iniciar"))
+        coordinador::lanzar(self.piezas(), peticion, None)
     }
 
     /// Reanuda la tarea de un diario: vuelve a escanear, salta lo anotado como
     /// hecho y compara lo que haya en el destino sin anotar.
     pub fn reanudar(&self, diario: &Path) -> Result<Tarea, ErrorMotor> {
-        let _ = diario;
-        Err(ErrorMotor::NoImplementado("Motor::reanudar"))
+        let d = Diario::abrir(diario)?;
+        let peticion = d.peticion()?;
+        let id = d.id_tarea()?;
+        coordinador::lanzar(self.piezas(), peticion, Some((id, d)))
     }
 
     /// Verifica sin copiar (`copyza verify`). Usa los mismos eventos; los
     /// ficheros distintos salen como errores `verificacion_fallida`.
     pub fn verificar(&self, peticion: PeticionVerificacion) -> Result<Tarea, ErrorMotor> {
-        let _ = peticion;
-        Err(ErrorMotor::NoImplementado("Motor::verificar"))
+        crate::verificar::lanzar(self.piezas(), peticion)
     }
 }
 
 /// Una tarea en marcha.
 pub struct Tarea {
-    id: crate::IdTarea,
-    eventos: Receiver<Evento>,
-    mando: Mando,
-    hilo: JoinHandle<Result<Informe, ErrorMotor>>,
+    pub(crate) id: crate::IdTarea,
+    pub(crate) eventos: Receiver<Evento>,
+    pub(crate) mando: Mando,
+    pub(crate) hilo: JoinHandle<Result<Informe, ErrorMotor>>,
 }
 
 impl Tarea {

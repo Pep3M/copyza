@@ -18,6 +18,9 @@ pub enum Operacion {
     /// Mover: renombrar en el mismo volumen; copiar, verificar y borrar el
     /// origen entre volúmenes.
     Mover,
+    /// Solo verificar (`Motor::verificar`). Sale en el evento `inicio`; no es
+    /// válido en una [`Peticion`].
+    Verificar,
 }
 
 /// Dónde acaba lo copiado.

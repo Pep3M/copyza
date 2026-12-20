@@ -18,15 +18,24 @@
 //! `docs/diseno/fase1.md`.
 
 mod conflicto;
+mod contexto;
+mod coordinador;
 mod diario;
+mod ejecutor;
 mod error;
+mod escaner;
 mod evento;
+mod hilo_diario;
 mod informe;
+mod lectura;
 mod mando;
 mod motor;
 mod opciones;
 mod plan;
+mod planificador;
 mod ruta;
+mod util;
+mod verificar;
 
 #[cfg(feature = "pruebas")]
 pub mod pruebas;

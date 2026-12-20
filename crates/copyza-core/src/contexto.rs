@@ -1,0 +1,426 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Estado compartido por los hilos de una tarea y los mensajes que circulan
+//! entre ellos (ver `docs/diseno/fase1.md`, §2).
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use copyza_hash::Huella;
+use copyza_io::{Backend, EstadoEntrada, Estrategia, IdVolumen, Reemplazo, SistemaFicheros, Via};
+use crossbeam_channel::Sender;
+
+use crate::mando::EstadoMando;
+use crate::util::bloquear;
+use crate::{
+    Accion, ClaveRuta, CuerpoEvento, Diario, ErrorCopia, ErrorMotor, EstadoFichero, Evento,
+    IdTarea, MotivoEstrategia, Peticion, Registro, ResumenAcciones, RutaEvento, TipoAviso,
+    VERSION_EVENTOS,
+};
+
+/// Emisor de eventos: numera (`seq`) y fecha (`ms`) cada evento. El cerrojo
+/// garantiza que `seq` crece en el mismo orden en que se envían.
+pub(crate) struct Emisor {
+    tx: Sender<Evento>,
+    seq: Mutex<u64>,
+    inicio: Instant,
+}
+
+impl Emisor {
+    pub(crate) fn nuevo(tx: Sender<Evento>) -> Self {
+        Self {
+            tx,
+            seq: Mutex::new(0),
+            inicio: Instant::now(),
+        }
+    }
+
+    pub(crate) fn ms(&self) -> u64 {
+        u64::try_from(self.inicio.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Envía un evento discreto: bloquea si el canal está lleno (quien
+    /// consume tiene que vaciarlo). Si ya nadie escucha, se descarta.
+    pub(crate) fn emitir(&self, cuerpo: CuerpoEvento) {
+        let mut seq = bloquear(&self.seq);
+        let e = Evento {
+            v: VERSION_EVENTOS,
+            seq: *seq,
+            ms: self.ms(),
+            cuerpo,
+        };
+        *seq += 1;
+        let _ = self.tx.send(e);
+    }
+
+    /// Envía un `progreso` sin bloquear: si el canal está lleno se descarta
+    /// (deja un hueco en `seq`, como dice el contrato).
+    pub(crate) fn emitir_progreso(&self, cuerpo: CuerpoEvento) {
+        let mut seq = bloquear(&self.seq);
+        let e = Evento {
+            v: VERSION_EVENTOS,
+            seq: *seq,
+            ms: self.ms(),
+            cuerpo,
+        };
+        *seq += 1;
+        let _ = self.tx.try_send(e);
+    }
+}
+
+/// Contadores atómicos que muestrea el coordinador.
+#[derive(Default)]
+pub(crate) struct Contadores {
+    pub bytes_hechos: AtomicU64,
+    pub bytes_total: AtomicU64,
+    pub ficheros_hechos: AtomicU64,
+    pub ficheros_total: AtomicU64,
+    pub bytes_verificados: AtomicU64,
+    pub errores: AtomicU64,
+    pub conflictos_pendientes: AtomicU64,
+    pub avisos: AtomicU64,
+    pub escaneo_terminado: AtomicBool,
+    pub esperando_decisiones: AtomicBool,
+    /// Ficheros y bytes llevados al destino (informe).
+    pub ficheros_llevados: AtomicU64,
+    pub bytes_llevados: AtomicU64,
+    /// Ocupación de las colas (aproximada: se suma al enviar y se resta al
+    /// recibir).
+    pub cola_escaneo: AtomicI64,
+    pub cola_ejecucion: AtomicI64,
+    pub cola_verificacion: AtomicI64,
+    pub cola_diario: AtomicI64,
+    pub ejecutores_activos: AtomicU64,
+    pub verificadores_activos: AtomicU64,
+    /// Entradas despachadas por el planificador a los ejecutores y aún sin
+    /// resolver (copiando, en reintento, verificando o camino del diario). El
+    /// planificador no termina hasta que vale 0.
+    pub en_vuelo: AtomicI64,
+}
+
+pub(crate) fn sumar(a: &AtomicU64, n: u64) {
+    a.fetch_add(n, Ordering::Relaxed);
+}
+
+pub(crate) fn restar(a: &AtomicU64, n: u64) {
+    // Bucle CAS a mano: `fetch_update` está obsoleto en las versiones nuevas y
+    // su sustituto no existe en la MSRV.
+    let mut v = a.load(Ordering::Relaxed);
+    while let Err(actual) =
+        a.compare_exchange_weak(v, v.saturating_sub(n), Ordering::Relaxed, Ordering::Relaxed)
+    {
+        v = actual;
+    }
+}
+
+/// Una entrada del origen tal como la ve el escáner.
+#[derive(Debug, Clone)]
+pub(crate) struct Entrada {
+    pub indice: u16,
+    /// Ruta relativa a la raíz del origen (vacía para la raíz).
+    pub relativa: PathBuf,
+    /// Ruta absoluta en el origen.
+    pub origen: PathBuf,
+    pub estado: EstadoEntrada,
+    pub profundidad: usize,
+    /// Veces que ha vuelto al planificador (renombrado con `ya_existe`).
+    pub replanificada: u8,
+    /// Ya se comparó con el destino existente y no son idénticos.
+    pub sabido_distinto: bool,
+}
+
+impl Entrada {
+    pub(crate) fn clave(&self) -> ClaveRuta {
+        ClaveRuta::nueva(self.indice, &self.relativa)
+    }
+}
+
+/// Un fichero planificado que va a los ejecutores.
+#[derive(Debug, Clone)]
+pub(crate) struct Pieza {
+    pub entrada: Entrada,
+    pub clave: ClaveRuta,
+    /// Nombre final en el destino.
+    pub destino: PathBuf,
+    /// Temporal en la carpeta del destino final.
+    pub temporal: PathBuf,
+    pub estrategia: Estrategia,
+    pub reemplazo: Reemplazo,
+    /// Mover entre volúmenes: borrar el origen cuando el diario confirme el
+    /// destino.
+    pub borrar_origen: bool,
+    /// Intentos hechos (el siguiente es `intentos + 1`).
+    pub intentos: u32,
+    /// `Some` si el nombre final no es el del origen («conservar ambos»).
+    pub nombre_final: Option<PathBuf>,
+    pub par: (IdVolumen, IdVolumen),
+    /// Comparación por reanudación (destino sin anotar): si son idénticos se
+    /// anota como hecho con un aviso.
+    pub reanudacion: bool,
+}
+
+/// Unidad de trabajo de los ejecutores.
+#[derive(Debug)]
+pub(crate) enum Lote {
+    /// Copiar al temporal.
+    Copia(Vec<Pieza>),
+    /// Comparar origen y destino existente (conflicto con el mismo tamaño).
+    Comparar(Box<Pieza>),
+}
+
+impl Lote {
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Copia(v) => v.len(),
+            Self::Comparar(_) => 1,
+        }
+    }
+}
+
+/// Fichero escrito en su temporal, camino del verificador.
+#[derive(Debug)]
+pub(crate) struct Escrito {
+    pub pieza: Pieza,
+    pub huella: Option<Huella>,
+    pub via: Via,
+}
+
+/// Lo que se cuenta cuando el diario confirma un mensaje.
+#[derive(Debug, Default)]
+pub(crate) struct Cuenta {
+    /// Acción para el desglose del informe.
+    pub accion: Option<Accion>,
+    /// Bytes llevados al destino (copiados, clonados o renombrados).
+    pub llevado: Option<u64>,
+    /// Es un fichero terminado (cuenta en `ficheros_hechos`).
+    pub fichero: bool,
+    /// Evento `fichero_terminado` que emitir tras confirmar.
+    pub evento: Option<CuerpoEvento>,
+}
+
+/// Mensaje para el hilo del diario.
+#[derive(Debug, Default)]
+pub(crate) struct Confirmacion {
+    pub registros: Vec<Registro>,
+    /// Carpetas que sincronizar (`fsync`) antes de confirmar.
+    pub sincronizar: Vec<PathBuf>,
+    /// Mover: tras confirmar, borrar este origen y volver a anotar el fichero
+    /// con `origen_borrado`.
+    pub borrar_origen: Option<(ClaveRuta, PathBuf, EstadoFichero)>,
+    pub cuenta: Cuenta,
+}
+
+/// Datos que acaban en el informe.
+#[derive(Default)]
+pub(crate) struct DatosInforme {
+    pub errores: Vec<ErrorCopia>,
+    pub acciones: ResumenAcciones,
+}
+
+impl DatosInforme {
+    pub(crate) fn contar(&mut self, accion: Accion) {
+        let a = &mut self.acciones;
+        match accion {
+            Accion::Renombrar => a.renombrados += 1,
+            Accion::Clonar => a.clonados += 1,
+            Accion::EnNucleo => a.en_nucleo += 1,
+            Accion::Flujo => a.flujo += 1,
+            Accion::CrearCarpeta => a.carpetas += 1,
+            Accion::CrearEnlace => a.enlaces += 1,
+            Accion::SaltarIdentico => a.saltados_identicos += 1,
+            Accion::SaltarExistente => a.saltados_existentes += 1,
+            Accion::SaltarEspecial => a.saltados_especiales += 1,
+            Accion::Comparar => {}
+        }
+    }
+}
+
+/// Todo lo que comparten los hilos de una tarea.
+pub(crate) struct Contexto {
+    pub backend: Arc<dyn Backend>,
+    pub sistema: Arc<dyn SistemaFicheros>,
+    pub id: IdTarea,
+    /// Petición con rutas absolutas.
+    pub peticion: Peticion,
+    pub mando: Arc<EstadoMando>,
+    pub emisor: Arc<Emisor>,
+    pub c: Contadores,
+    pub diario: Option<Arc<Diario>>,
+    pub reanudada: bool,
+    pub informe: Mutex<DatosInforme>,
+    /// Un hilo entró en pánico (corte simulado o fallo): todos paran sin
+    /// limpiar y el coordinador no toca el diario.
+    pub abortado: AtomicBool,
+    /// Error de la tarea entera (diario, `fsync` de carpeta…).
+    pub fatal: Mutex<Option<ErrorMotor>>,
+    pub fichero_actual: Mutex<Option<PathBuf>>,
+    /// Parejas de volúmenes donde el clonado degradó a flujo.
+    pub no_clona: Mutex<HashSet<(IdVolumen, IdVolumen)>>,
+    /// Reintentos con su plazo (y trabajos devueltos por falta de espacio).
+    pub reintentos: Mutex<Vec<(Instant, Lote)>>,
+    pub aviso_cache: AtomicBool,
+    /// Destino raíz (para `espacio_insuficiente`).
+    pub destino_raiz: PathBuf,
+    #[cfg(feature = "pruebas")]
+    pub fallos: Option<Arc<crate::pruebas::PuntosDeFallo>>,
+}
+
+/// Punto del ciclo de vida donde los tests pueden simular un corte. Sin la
+/// feature `pruebas` no genera código.
+macro_rules! punto_de_fallo {
+    ($ctx:expr, $p:ident) => {
+        #[cfg(feature = "pruebas")]
+        {
+            $ctx.punto_de_fallo($crate::pruebas::PuntoDeFallo::$p);
+        }
+    };
+}
+pub(crate) use punto_de_fallo;
+
+impl Contexto {
+    #[cfg(feature = "pruebas")]
+    pub(crate) fn punto_de_fallo(&self, p: crate::pruebas::PuntoDeFallo) {
+        crate::pruebas::punto_de_fallo(p);
+        if let Some(f) = &self.fallos {
+            f.comprobar(p);
+        }
+    }
+
+    pub(crate) fn cancelado(&self) -> bool {
+        self.mando.cancelado()
+    }
+
+    pub(crate) fn emitir(&self, cuerpo: CuerpoEvento) {
+        self.emisor.emitir(cuerpo);
+    }
+
+    pub(crate) fn aviso(&self, aviso: TipoAviso, ruta: Option<PathBuf>, texto: impl Into<String>) {
+        sumar(&self.c.avisos, 1);
+        self.emitir(CuerpoEvento::Aviso {
+            aviso,
+            ruta: ruta.map(RutaEvento),
+            texto: texto.into(),
+        });
+    }
+
+    /// Error definitivo de una entrada: evento, informe y registros para el
+    /// diario (el error y, si es de un fichero, `fallido`).
+    pub(crate) fn fallo(&self, err: ErrorCopia, clave: Option<ClaveRuta>) -> Confirmacion {
+        sumar(&self.c.errores, 1);
+        let intentos = err.intentos;
+        bloquear(&self.informe).errores.push(err.clone());
+        self.emitir(CuerpoEvento::Error { error: err.clone() });
+        let mut registros = vec![Registro::Error(err)];
+        let fichero = clave.is_some();
+        if let Some(clave) = clave {
+            registros.push(Registro::Fichero {
+                clave,
+                estado: EstadoFichero::Fallido { intentos },
+            });
+        }
+        Confirmacion {
+            registros,
+            cuenta: Cuenta {
+                fichero,
+                ..Cuenta::default()
+            },
+            ..Confirmacion::default()
+        }
+    }
+
+    /// Cuenta lo confirmado: desglose del informe, ficheros llevados,
+    /// progreso y `fichero_terminado`.
+    pub(crate) fn aplicar_cuenta(&self, cuenta: Cuenta) {
+        if let Some(a) = cuenta.accion {
+            bloquear(&self.informe).contar(a);
+        }
+        if let Some(b) = cuenta.llevado {
+            sumar(&self.c.ficheros_llevados, 1);
+            sumar(&self.c.bytes_llevados, b);
+        }
+        if cuenta.fichero {
+            sumar(&self.c.ficheros_hechos, 1);
+        }
+        if let Some(ev) = cuenta.evento {
+            self.emitir(ev);
+        }
+    }
+
+    /// Error de la tarea entera: se guarda (el primero) y se cancela todo.
+    pub(crate) fn error_fatal(&self, e: ErrorMotor) {
+        let mut f = bloquear(&self.fatal);
+        if f.is_none() {
+            *f = Some(e);
+        }
+        drop(f);
+        self.mando.cancelar();
+    }
+
+    /// Un hilo entró en pánico: se para todo sin limpiar.
+    pub(crate) fn abortar(&self) {
+        self.abortado.store(true, Ordering::SeqCst);
+        self.mando.cancelar();
+    }
+
+    pub(crate) fn abortado(&self) -> bool {
+        self.abortado.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn emitir_estrategia(&self, accion: Accion, motivo: MotivoEstrategia) {
+        self.emitir(CuerpoEvento::Estrategia {
+            accion,
+            motivo,
+            texto: motivo.texto().to_owned(),
+        });
+    }
+
+    /// Deja un trabajo para reintentarlo a partir de `cuando`.
+    pub(crate) fn reintentar(&self, cuando: Instant, lote: Lote) {
+        bloquear(&self.reintentos).push((cuando, lote));
+    }
+
+    /// Saca el reintento vencido más antiguo, si lo hay.
+    pub(crate) fn reintento_vencido(&self) -> Option<Lote> {
+        let mut r = bloquear(&self.reintentos);
+        let ahora = Instant::now();
+        let i = r
+            .iter()
+            .enumerate()
+            .filter(|(_, (t, _))| *t <= ahora)
+            .min_by_key(|(_, (t, _))| *t)
+            .map(|(i, _)| i)?;
+        Some(r.swap_remove(i).1)
+    }
+
+    pub(crate) fn hay_reintentos(&self) -> bool {
+        !bloquear(&self.reintentos).is_empty()
+    }
+}
+
+/// Ejecuta el cuerpo de un hilo del motor. Si entra en pánico (un fallo o un
+/// corte simulado), marca la tarea como abortada para que los demás paren.
+pub(crate) fn lanzar<T: Send + 'static>(
+    nombre: &str,
+    ctx: &Arc<Contexto>,
+    cuerpo: impl FnOnce() -> T + Send + 'static,
+) -> Result<std::thread::JoinHandle<Option<T>>, ErrorMotor> {
+    let c = Arc::clone(ctx);
+    std::thread::Builder::new()
+        .name(format!("copyza-{nombre}"))
+        .spawn(
+            move || match std::panic::catch_unwind(std::panic::AssertUnwindSafe(cuerpo)) {
+                Ok(v) => Some(v),
+                Err(_) => {
+                    c.abortar();
+                    None
+                }
+            },
+        )
+        .map_err(|e| {
+            ctx.abortar();
+            ErrorMotor::Interno(format!("no se pudo lanzar el hilo {nombre}: {e}"))
+        })
+}

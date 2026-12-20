@@ -1,0 +1,1234 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Planificador (§2.1, §2.4, §6): por cada entrada calcula el destino, hace
+//! las comprobaciones previas por fichero, consulta el diario al reanudar,
+//! aplica la política de conflictos, elige la acción y agrupa en lotes. Las
+//! carpetas, los enlaces y los renombrados de mover en el mismo volumen los
+//! hace él mismo (son una llamada).
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use copyza_io::{
+    ClaseError, ErrorIo, EstadoEntrada, Estrategia, IdVolumen, InfoVolumen, PoolDeBuffers,
+    Reemplazo, Soporte, TipoEntrada,
+};
+use crossbeam_channel::{Receiver, Sender, TryRecvError, never, select};
+
+use crate::contexto::{
+    Confirmacion, Contexto, Cuenta, Entrada, Lote, Pieza, punto_de_fallo, restar, sumar,
+};
+use crate::ejecutor::confirmacion_identico;
+use crate::util::ms_de;
+use crate::{
+    Accion, ClaveRuta, CuerpoEvento, DatosLado, Decision, ErrorCopia, EstadoFichero, Etapa,
+    IdConflicto, MotivoEstrategia, Operacion, Registro, Resolucion, RutaEvento, TipoAviso,
+    TipoError, Verificacion, nombre_alternativo, nombre_temporal,
+};
+
+/// Ficheros de menos de 1 MiB van en lotes; los demás, de uno en uno.
+const UMBRAL_GRANDE: u64 = 1 << 20;
+const MAX_LOTE_FICHEROS: usize = 32;
+const MAX_LOTE_BYTES: u64 = 8 << 20;
+/// Veces que una entrada puede volver al planificador por `ya_existe`.
+const MAX_REPLANIFICAR: u8 = 3;
+
+/// Una carpeta planificada: sus metadatos se aplican al final (en orden
+/// inverso de profundidad) y, al mover, se borra si queda vacía.
+#[derive(Debug, Clone)]
+pub(crate) struct CarpetaPlan {
+    pub origen: PathBuf,
+    pub destino: PathBuf,
+    pub profundidad: usize,
+    pub clave: ClaveRuta,
+}
+
+struct Aparcado {
+    entrada: Entrada,
+    clave: ClaveRuta,
+    destino: PathBuf,
+    existente: EstadoEntrada,
+}
+
+/// Qué hacer con un destino existente que no es idéntico.
+enum Camino {
+    Saltar,
+    Reemplazar,
+    ConservarAmbos,
+    Preguntar,
+}
+
+pub(crate) struct Planificador<'a> {
+    ctx: &'a Contexto,
+    raices_destino: Vec<PathBuf>,
+    info_destino: InfoVolumen,
+    vols_origen: HashMap<IdVolumen, Option<InfoVolumen>>,
+    estrategias: HashMap<(IdVolumen, IdVolumen), (Accion, MotivoEstrategia)>,
+    mayusculas: HashMap<PathBuf, HashSet<String>>,
+    reservados: HashSet<PathBuf>,
+    carpetas: Vec<CarpetaPlan>,
+    aparcados: BTreeMap<IdConflicto, Aparcado>,
+    siguiente_conflicto: u64,
+    decision_global: Option<Decision>,
+    decisiones: HashMap<ClaveRuta, Decision>,
+    bytes_a_escribir: u64,
+    aviso_espacio: bool,
+    lote: Vec<Pieza>,
+    bytes_lote: u64,
+    tx_lotes: Option<Sender<Lote>>,
+    tx_diario: Option<Sender<Confirmacion>>,
+    buffers: PoolDeBuffers,
+    simular: bool,
+}
+
+/// Clave para colisiones de mayúsculas. Si copyza-io no puede plegar el
+/// nombre, se usa el plegado simple de Unicode (mejor detectar de más).
+fn clave_mayusculas(nombre: &OsStr) -> String {
+    copyza_io::clave_sin_mayusculas(nombre)
+        .unwrap_or_else(|_| nombre.to_string_lossy().to_lowercase())
+}
+
+fn padre(p: &Path) -> PathBuf {
+    p.parent().map_or_else(PathBuf::new, Path::to_path_buf)
+}
+
+impl<'a> Planificador<'a> {
+    pub(crate) fn nuevo(
+        ctx: &'a Contexto,
+        raices_destino: Vec<PathBuf>,
+        info_destino: InfoVolumen,
+        tx_lotes: Option<Sender<Lote>>,
+        tx_diario: Option<Sender<Confirmacion>>,
+    ) -> Self {
+        let (decision_global, decisiones) = match &ctx.diario {
+            Some(d) if ctx.reanudada => d.decisiones().unwrap_or_default(),
+            _ => (None, HashMap::new()),
+        };
+        Self {
+            ctx,
+            raices_destino,
+            info_destino,
+            vols_origen: HashMap::new(),
+            estrategias: HashMap::new(),
+            mayusculas: HashMap::new(),
+            reservados: HashSet::new(),
+            carpetas: Vec::new(),
+            aparcados: BTreeMap::new(),
+            siguiente_conflicto: 0,
+            decision_global,
+            decisiones,
+            bytes_a_escribir: 0,
+            aviso_espacio: false,
+            lote: Vec::new(),
+            bytes_lote: 0,
+            tx_lotes,
+            tx_diario,
+            buffers: PoolDeBuffers::default(),
+            simular: ctx.peticion.opciones.simular,
+        }
+    }
+
+    /// Bucle del planificador. Termina cuando el escáner acabó, no queda nada
+    /// en vuelo ni conflictos aparcados (o al cancelar). Devuelve las carpetas
+    /// planificadas para la fase final.
+    pub(crate) fn ejecutar(
+        mut self,
+        rx: Receiver<Entrada>,
+        rx_reiny: Receiver<Entrada>,
+    ) -> Vec<CarpetaPlan> {
+        let c = &self.ctx.c;
+        let mut escaneo_abierto = true;
+        loop {
+            if self.ctx.cancelado() {
+                break;
+            }
+            self.aplicar_decisiones();
+            if escaneo_abierto {
+                match rx.try_recv() {
+                    Ok(e) => {
+                        c.cola_escaneo.fetch_sub(1, Ordering::Relaxed);
+                        self.planificar(e);
+                        continue;
+                    }
+                    Err(TryRecvError::Disconnected) => escaneo_abierto = false,
+                    Err(TryRecvError::Empty) => {}
+                }
+            }
+            if let Ok(e) = rx_reiny.try_recv() {
+                c.en_vuelo.fetch_sub(1, Ordering::SeqCst);
+                self.planificar(e);
+                continue;
+            }
+            // Nada listo: se manda el lote a medias para no retrasarlo.
+            self.vaciar_lote();
+            if !escaneo_abierto && c.en_vuelo.load(Ordering::SeqCst) <= 0 && rx_reiny.is_empty() {
+                if self.aparcados.is_empty() {
+                    break;
+                }
+                c.esperando_decisiones.store(true, Ordering::SeqCst);
+            } else {
+                c.esperando_decisiones.store(false, Ordering::SeqCst);
+            }
+            let rx_esc = if escaneo_abierto { rx.clone() } else { never() };
+            select! {
+                recv(rx_esc) -> m => {
+                    match m {
+                        Ok(e) => {
+                            c.cola_escaneo.fetch_sub(1, Ordering::Relaxed);
+                            self.planificar(e);
+                        }
+                        Err(_) => escaneo_abierto = false,
+                    }
+                }
+                recv(rx_reiny) -> m => {
+                    if let Ok(e) = m {
+                        c.en_vuelo.fetch_sub(1, Ordering::SeqCst);
+                        self.planificar(e);
+                    }
+                }
+                default(Duration::from_millis(20)) => {}
+            }
+        }
+        if !self.ctx.cancelado() {
+            self.vaciar_lote();
+        }
+        c.esperando_decisiones.store(false, Ordering::SeqCst);
+        self.carpetas
+    }
+
+    // ---- envío ----
+
+    fn confirmar(&self, conf: Confirmacion) {
+        match &self.tx_diario {
+            Some(t) => {
+                self.ctx.c.cola_diario.fetch_add(1, Ordering::Relaxed);
+                if let Err(e) = t.send(conf) {
+                    // El hilo del diario murió: se cuenta igualmente para que
+                    // el progreso no se quede colgado.
+                    self.ctx.aplicar_cuenta(e.0.cuenta);
+                }
+            }
+            None => self.ctx.aplicar_cuenta(conf.cuenta),
+        }
+    }
+
+    fn fallar(&self, err: ErrorCopia, clave: Option<ClaveRuta>) {
+        let conf = self.ctx.fallo(err, clave);
+        self.confirmar(conf);
+    }
+
+    fn enviar(&self, lote: Lote) {
+        let n = lote.len() as i64;
+        let Some(tx) = &self.tx_lotes else {
+            self.ctx.c.en_vuelo.fetch_sub(n, Ordering::SeqCst);
+            return;
+        };
+        if !self.ctx.mando.esperar_si_pausa() {
+            self.ctx.c.en_vuelo.fetch_sub(n, Ordering::SeqCst);
+            return;
+        }
+        self.ctx.c.cola_ejecucion.fetch_add(1, Ordering::Relaxed);
+        if tx.send(lote).is_err() {
+            self.ctx.c.cola_ejecucion.fetch_sub(1, Ordering::Relaxed);
+            self.ctx.c.en_vuelo.fetch_sub(n, Ordering::SeqCst);
+        }
+    }
+
+    fn vaciar_lote(&mut self) {
+        if self.lote.is_empty() {
+            return;
+        }
+        let lote = std::mem::take(&mut self.lote);
+        self.bytes_lote = 0;
+        self.enviar(Lote::Copia(lote));
+    }
+
+    fn emitir_plan(&self, entrada: &Entrada, destino: &Path, accion: Accion) {
+        if self.simular || self.ctx.peticion.opciones.eventos_por_fichero {
+            self.ctx.emitir(CuerpoEvento::Plan {
+                ruta: RutaEvento(entrada.origen.clone()),
+                destino: RutaEvento(destino.to_path_buf()),
+                accion,
+                tamano: entrada.estado.tamano,
+            });
+        }
+    }
+
+    /// Un fichero que ya estaba hecho (reanudación): solo cuenta en el
+    /// progreso.
+    fn ya_hecho(&self, tamano: u64) {
+        sumar(&self.ctx.c.ficheros_hechos, 1);
+        sumar(&self.ctx.c.bytes_hechos, tamano);
+    }
+
+    // ---- decisiones de conflictos ----
+
+    fn aplicar_decisiones(&mut self) {
+        for (id, decision, para_todos) in self.ctx.mando.tomar_decisiones() {
+            if para_todos {
+                self.decision_global = Some(decision);
+                self.confirmar(Confirmacion {
+                    registros: vec![Registro::Decision {
+                        clave: None,
+                        decision,
+                    }],
+                    ..Confirmacion::default()
+                });
+                self.ctx.emitir(CuerpoEvento::ConflictoDecidido {
+                    id,
+                    decision,
+                    para_todos,
+                });
+                let todos = std::mem::take(&mut self.aparcados);
+                for (_, a) in todos {
+                    restar(&self.ctx.c.conflictos_pendientes, 1);
+                    self.resolver(a.entrada, a.clave, a.destino, &a.existente, Some(decision));
+                }
+            } else if let Some(a) = self.aparcados.remove(&id) {
+                restar(&self.ctx.c.conflictos_pendientes, 1);
+                self.confirmar(Confirmacion {
+                    registros: vec![Registro::Decision {
+                        clave: Some(a.clave.clone()),
+                        decision,
+                    }],
+                    ..Confirmacion::default()
+                });
+                self.ctx.emitir(CuerpoEvento::ConflictoDecidido {
+                    id,
+                    decision,
+                    para_todos,
+                });
+                self.resolver(a.entrada, a.clave, a.destino, &a.existente, Some(decision));
+            }
+        }
+    }
+
+    fn camino(&self, clave: &ClaveRuta, decision: Option<Decision>) -> (Resolucion, Camino) {
+        let d = decision
+            .or_else(|| self.decisiones.get(clave).copied())
+            .or(self.decision_global);
+        let r = match d {
+            Some(Decision::Saltar) => Resolucion::Saltar,
+            Some(Decision::Reemplazar) => Resolucion::Reemplazar,
+            Some(Decision::ConservarAmbos) => Resolucion::ConservarAmbos,
+            None => self.ctx.peticion.opciones.conflictos.si_difieren,
+        };
+        let c = match r {
+            Resolucion::Saltar => Camino::Saltar,
+            Resolucion::Reemplazar => Camino::Reemplazar,
+            Resolucion::ConservarAmbos => Camino::ConservarAmbos,
+            Resolucion::Preguntar => Camino::Preguntar,
+            Resolucion::ReemplazarSiMasNuevo => Camino::Saltar,
+        };
+        (r, c)
+    }
+
+    // ---- planificación ----
+
+    fn destino_de(&self, e: &Entrada) -> PathBuf {
+        let raiz = &self.raices_destino[usize::from(e.indice)];
+        if e.relativa.as_os_str().is_empty() {
+            raiz.clone()
+        } else {
+            raiz.join(&e.relativa)
+        }
+    }
+
+    pub(crate) fn planificar(&mut self, entrada: Entrada) {
+        let clave = entrada.clave();
+        let destino = self.destino_de(&entrada);
+        let es_fichero = entrada.estado.tipo == TipoEntrada::Fichero;
+        if entrada.replanificada == 0
+            && !entrada.sabido_distinto
+            && let Err(err) = self.comprobar_nombre(&entrada, &destino)
+        {
+            self.fallar(*err, es_fichero.then_some(clave));
+            return;
+        }
+        match entrada.estado.tipo {
+            TipoEntrada::Especial => self.especial(&entrada, clave, &destino),
+            TipoEntrada::Carpeta => self.carpeta(&entrada, clave, destino),
+            TipoEntrada::Enlace => self.enlace(entrada, clave, destino),
+            TipoEntrada::Fichero => self.fichero(entrada, clave, destino),
+        }
+    }
+
+    /// Comprobaciones previas por fichero (§6.2): nombre válido, longitud de
+    /// ruta y colisiones de mayúsculas.
+    fn comprobar_nombre(&mut self, e: &Entrada, destino: &Path) -> Result<(), Box<ErrorCopia>> {
+        let reglas = &self.info_destino.reglas;
+        let error = |io: &ErrorIo| {
+            Box::new(ErrorCopia::desde_io(
+                Etapa::Plan,
+                e.origen.clone(),
+                Some(destino.to_path_buf()),
+                io,
+                1,
+            ))
+        };
+        let nombre = destino.file_name();
+        if let Some(n) = nombre
+            && let Err(io) = copyza_io::validar_nombre(n, reglas)
+        {
+            return Err(error(&io));
+        }
+        if let Err(io) = copyza_io::validar_ruta(destino, reglas) {
+            return Err(error(&io));
+        }
+        if reglas.distingue_mayusculas == Some(false)
+            && let Some(n) = nombre
+        {
+            let k = clave_mayusculas(n);
+            if !self.mayusculas.entry(padre(destino)).or_default().insert(k) {
+                return Err(Box::new(ErrorCopia::nuevo(
+                    Etapa::Plan,
+                    TipoError::ColisionMayusculas,
+                    e.origen.clone(),
+                    Some(destino.to_path_buf()),
+                    format!(
+                        "«{}» choca en el destino con otro nombre que solo difiere en mayúsculas",
+                        n.to_string_lossy()
+                    ),
+                    1,
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn especial(&self, e: &Entrada, clave: ClaveRuta, destino: &Path) {
+        self.emitir_plan(e, destino, Accion::SaltarEspecial);
+        self.ctx.aviso(
+            TipoAviso::EntradaEspecialSaltada,
+            Some(e.origen.clone()),
+            "FIFO, socket o dispositivo: no se copia.",
+        );
+        self.confirmar(Confirmacion {
+            registros: if self.simular {
+                Vec::new()
+            } else {
+                vec![Registro::Fichero {
+                    clave,
+                    estado: EstadoFichero::Saltado {
+                        accion: Accion::SaltarEspecial,
+                    },
+                }]
+            },
+            cuenta: Cuenta {
+                accion: Some(Accion::SaltarEspecial),
+                ..Cuenta::default()
+            },
+            ..Confirmacion::default()
+        });
+    }
+
+    fn carpeta(&mut self, e: &Entrada, clave: ClaveRuta, destino: PathBuf) {
+        self.emitir_plan(e, &destino, Accion::CrearCarpeta);
+        if self.simular {
+            self.ctx.aplicar_cuenta(Cuenta {
+                accion: Some(Accion::CrearCarpeta),
+                ..Cuenta::default()
+            });
+            return;
+        }
+        // Nunca se reemplaza nada por una carpeta ni se entra en un enlace.
+        if let Ok(ex) = self.ctx.sistema.estado(&destino)
+            && ex.tipo != TipoEntrada::Carpeta
+        {
+            self.fallar(
+                ErrorCopia::nuevo(
+                    Etapa::Plan,
+                    TipoError::YaExiste,
+                    e.origen.clone(),
+                    Some(destino),
+                    "en el destino hay un fichero o un enlace donde va una carpeta",
+                    1,
+                ),
+                None,
+            );
+            return;
+        }
+        if let Err(io) = self.ctx.sistema.crear_carpeta(&destino) {
+            self.fallar(
+                ErrorCopia::desde_io(Etapa::Plan, e.origen.clone(), Some(destino), &io, 1),
+                None,
+            );
+            return;
+        }
+        self.carpetas.push(CarpetaPlan {
+            origen: e.origen.clone(),
+            destino: destino.clone(),
+            profundidad: e.profundidad,
+            clave: clave.clone(),
+        });
+        self.confirmar(Confirmacion {
+            registros: vec![Registro::CarpetaCreada(clave)],
+            sincronizar: vec![padre(&destino)],
+            cuenta: Cuenta {
+                accion: Some(Accion::CrearCarpeta),
+                ..Cuenta::default()
+            },
+            ..Confirmacion::default()
+        });
+    }
+
+    fn enlace(&mut self, e: Entrada, clave: ClaveRuta, destino: PathBuf) {
+        let objetivo = match self.ctx.sistema.leer_enlace(&e.origen) {
+            Ok(o) => o,
+            Err(io) => {
+                self.fallar(
+                    ErrorCopia::desde_io(Etapa::Plan, e.origen.clone(), Some(destino), &io, 1),
+                    None,
+                );
+                return;
+            }
+        };
+        let mover = self.ctx.peticion.operacion == Operacion::Mover;
+        let mut final_ = destino.clone();
+        let mut reemplazo = Reemplazo::No;
+        if let Ok(ex) = self.ctx.sistema.estado(&destino) {
+            if ex.tipo == TipoEntrada::Carpeta {
+                self.fallar(
+                    ErrorCopia::nuevo(
+                        Etapa::Plan,
+                        TipoError::YaExiste,
+                        e.origen.clone(),
+                        Some(destino),
+                        "en el destino hay una carpeta donde va un enlace",
+                        1,
+                    ),
+                    None,
+                );
+                return;
+            }
+            let identico = ex.tipo == TipoEntrada::Enlace
+                && self
+                    .ctx
+                    .sistema
+                    .leer_enlace(&destino)
+                    .is_ok_and(|o| o == objetivo);
+            if identico {
+                self.emitir_plan(&e, &destino, Accion::SaltarIdentico);
+                if !self.simular {
+                    self.ctx.emitir(CuerpoEvento::ConflictoResuelto {
+                        ruta: RutaEvento(e.origen.clone()),
+                        destino: RutaEvento(destino.clone()),
+                        resolucion: Resolucion::Saltar,
+                        identicos: true,
+                    });
+                }
+                let estado = |b| EstadoFichero::Hecho {
+                    accion: Accion::SaltarIdentico,
+                    tamano: 0,
+                    huella: None,
+                    nombre_final: None,
+                    origen_borrado: b,
+                };
+                self.confirmar(Confirmacion {
+                    registros: if self.simular {
+                        Vec::new()
+                    } else {
+                        vec![Registro::Fichero {
+                            clave: clave.clone(),
+                            estado: estado(false),
+                        }]
+                    },
+                    borrar_origen: (mover && !self.simular)
+                        .then(|| (clave, e.origen.clone(), estado(true))),
+                    cuenta: Cuenta {
+                        accion: Some(Accion::SaltarIdentico),
+                        ..Cuenta::default()
+                    },
+                    ..Confirmacion::default()
+                });
+                return;
+            }
+            let (res, camino) = self.camino(&clave, None);
+            let camino = match (res, camino) {
+                (Resolucion::ReemplazarSiMasNuevo, _) if e.estado.modificado > ex.modificado => {
+                    Camino::Reemplazar
+                }
+                (_, Camino::Preguntar) if !self.simular => {
+                    self.aparcar(e, clave, destino, ex);
+                    return;
+                }
+                (_, c) => c,
+            };
+            match camino {
+                Camino::Reemplazar => reemplazo = Reemplazo::Si,
+                Camino::ConservarAmbos => match self.nombre_libre(&destino) {
+                    Some(n) => final_ = n,
+                    None => {
+                        self.saltar_existente(&e, clave, &destino, res);
+                        return;
+                    }
+                },
+                Camino::Saltar | Camino::Preguntar => {
+                    self.saltar_existente(&e, clave, &destino, res);
+                    return;
+                }
+            }
+            if !self.simular {
+                self.ctx.emitir(CuerpoEvento::ConflictoResuelto {
+                    ruta: RutaEvento(e.origen.clone()),
+                    destino: RutaEvento(destino.clone()),
+                    resolucion: res,
+                    identicos: false,
+                });
+            }
+        }
+        self.emitir_plan(&e, &final_, Accion::CrearEnlace);
+        if self.simular {
+            self.ctx.aplicar_cuenta(Cuenta {
+                accion: Some(Accion::CrearEnlace),
+                ..Cuenta::default()
+            });
+            return;
+        }
+        let mismo_volumen = e.estado.volumen == self.info_destino.id;
+        let r = if mover && mismo_volumen {
+            self.ctx.sistema.renombrar(&e.origen, &final_, reemplazo)
+        } else {
+            // Se crea con el nombre temporal y se renombra: el nombre final
+            // solo aparece completo (fechas del enlace incluidas).
+            let temporal = padre(&final_).join(nombre_temporal(self.ctx.id, &clave));
+            let _ = self.ctx.sistema.borrar_fichero(&temporal);
+            let es_carpeta = e.origen.is_dir();
+            self.ctx
+                .sistema
+                .crear_enlace(&objetivo, &temporal, es_carpeta)
+                .and_then(|()| {
+                    if let Ok(inf) = self.ctx.sistema.copiar_metadatos(
+                        &e.origen,
+                        &temporal,
+                        &self.ctx.peticion.opciones.metadatos,
+                    ) && !inf.fallos.is_empty()
+                    {
+                        self.ctx.aviso(
+                            TipoAviso::MetadatosParciales,
+                            Some(final_.clone()),
+                            "No se pudieron copiar todos los metadatos del enlace.",
+                        );
+                    }
+                    self.ctx.sistema.renombrar(&temporal, &final_, reemplazo)
+                })
+                .inspect_err(|_| {
+                    let _ = self.ctx.sistema.borrar_fichero(&temporal);
+                })
+        };
+        match r {
+            Ok(()) => {
+                let renombrado = mover && mismo_volumen;
+                let estado = |b| EstadoFichero::Hecho {
+                    accion: Accion::CrearEnlace,
+                    tamano: 0,
+                    huella: None,
+                    nombre_final: (final_ != destino).then(|| RutaEvento(final_.clone())),
+                    origen_borrado: b,
+                };
+                let mut sincronizar = vec![padre(&final_)];
+                if renombrado {
+                    sincronizar.push(padre(&e.origen));
+                }
+                self.confirmar(Confirmacion {
+                    registros: vec![Registro::Fichero {
+                        clave: clave.clone(),
+                        estado: estado(renombrado),
+                    }],
+                    sincronizar,
+                    borrar_origen: (mover && !renombrado)
+                        .then(|| (clave, e.origen.clone(), estado(true))),
+                    cuenta: Cuenta {
+                        accion: Some(Accion::CrearEnlace),
+                        ..Cuenta::default()
+                    },
+                });
+            }
+            Err(io) if io.clase() == ClaseError::YaExiste && e.replanificada < MAX_REPLANIFICAR => {
+                let mut e = e;
+                e.replanificada += 1;
+                self.planificar(e);
+            }
+            Err(io) => self.fallar(
+                ErrorCopia::desde_io(Etapa::Copia, e.origen.clone(), Some(final_), &io, 1),
+                None,
+            ),
+        }
+    }
+
+    fn fichero(&mut self, e: Entrada, clave: ClaveRuta, destino: PathBuf) {
+        let tamano = e.estado.tamano;
+        let mover = self.ctx.peticion.operacion == Operacion::Mover;
+        if e.replanificada == 0 && !e.sabido_distinto {
+            if let Some(max) = self.info_destino.max_fichero
+                && tamano > max
+            {
+                self.fallar(
+                    ErrorCopia::nuevo(
+                        Etapa::Plan,
+                        TipoError::DemasiadoGrande,
+                        e.origen.clone(),
+                        Some(destino),
+                        format!(
+                            "el fichero ocupa {tamano} bytes y el destino admite como mucho {max}"
+                        ),
+                        1,
+                    ),
+                    Some(clave),
+                );
+                return;
+            }
+            if self.ctx.reanudada
+                && let Some(d) = &self.ctx.diario
+            {
+                match d.fichero(&clave) {
+                    Err(err) => {
+                        self.fallar(
+                            ErrorCopia::nuevo(
+                                Etapa::Plan,
+                                TipoError::Otro,
+                                e.origen.clone(),
+                                Some(destino),
+                                err.to_string(),
+                                1,
+                            ),
+                            Some(clave),
+                        );
+                        return;
+                    }
+                    Ok(Some(EstadoFichero::Saltado { .. })) => {
+                        self.ya_hecho(tamano);
+                        return;
+                    }
+                    Ok(Some(EstadoFichero::Hecho {
+                        tamano: t,
+                        huella,
+                        nombre_final,
+                        origen_borrado,
+                        accion,
+                    })) => {
+                        let final_ = nombre_final
+                            .as_ref()
+                            .map_or_else(|| destino.clone(), |r| r.0.clone());
+                        let intacto = matches!(
+                            self.ctx.sistema.estado(&final_),
+                            Ok(x) if x.tipo == TipoEntrada::Fichero && x.tamano == t
+                        );
+                        if intacto {
+                            if !(mover && !origen_borrado) {
+                                self.ya_hecho(tamano);
+                                return;
+                            }
+                            // Mover: el diario confirmó el destino pero el
+                            // origen sigue ahí. Solo se borra si es
+                            // exactamente lo que se copió.
+                            if tamano == t && self.mismo_contenido(&e.origen, &final_, t, huella) {
+                                let estado = EstadoFichero::Hecho {
+                                    accion,
+                                    tamano: t,
+                                    huella,
+                                    nombre_final,
+                                    origen_borrado: true,
+                                };
+                                sumar(&self.ctx.c.bytes_hechos, tamano);
+                                self.confirmar(Confirmacion {
+                                    borrar_origen: Some((clave, e.origen.clone(), estado)),
+                                    cuenta: Cuenta {
+                                        fichero: true,
+                                        ..Cuenta::default()
+                                    },
+                                    ..Confirmacion::default()
+                                });
+                                return;
+                            }
+                            // El origen ya no es lo copiado: se trata como un
+                            // fichero nuevo frente a lo que hay en el destino.
+                        } else {
+                            self.ctx.aviso(
+                                TipoAviso::DestinoModificado,
+                                Some(final_),
+                                "Anotado como copiado pero falta en el destino o cambió de tamaño: se vuelve a copiar.",
+                            );
+                        }
+                    }
+                    Ok(_) => {}
+                }
+            }
+        }
+        let existente = match self.ctx.sistema.estado(&destino) {
+            Ok(x) => Some(x),
+            Err(io) if io.clase() == ClaseError::NoExiste => None,
+            Err(io) => {
+                self.fallar(
+                    ErrorCopia::desde_io(Etapa::Plan, e.origen.clone(), Some(destino), &io, 1),
+                    Some(clave),
+                );
+                return;
+            }
+        };
+        let Some(ex) = existente else {
+            self.despachar(e, clave, destino, Reemplazo::No, None);
+            return;
+        };
+        if ex.tipo == TipoEntrada::Carpeta {
+            self.fallar(
+                ErrorCopia::nuevo(
+                    Etapa::Plan,
+                    TipoError::YaExiste,
+                    e.origen.clone(),
+                    Some(destino),
+                    "en el destino hay una carpeta donde va un fichero",
+                    1,
+                ),
+                Some(clave),
+            );
+            return;
+        }
+        // Al reanudar, un destino sin anotar pudo ser nuestro (renombrado sin
+        // confirmar): se compara siempre, aunque no se pidiera saltar
+        // idénticos.
+        let saltar_identicos =
+            self.ctx.peticion.opciones.conflictos.saltar_identicos || self.ctx.reanudada;
+        if !e.sabido_distinto
+            && saltar_identicos
+            && ex.tipo == TipoEntrada::Fichero
+            && ex.tamano == tamano
+        {
+            self.comparar(e, clave, destino);
+            return;
+        }
+        self.resolver(e, clave, destino, &ex, None);
+    }
+
+    /// `true` si el origen es lo que se copió: por la huella anotada o, sin
+    /// ella, comparando con el destino.
+    fn mismo_contenido(
+        &mut self,
+        origen: &Path,
+        destino: &Path,
+        tamano: u64,
+        huella: Option<copyza_hash::Huella>,
+    ) -> bool {
+        match huella {
+            Some(h) if h.algoritmo() == self.ctx.peticion.opciones.algoritmo => {
+                crate::lectura::huella_de(self.ctx, origen, tamano, false, false, &mut self.buffers)
+                    .is_ok_and(|(x, _)| x == h)
+            }
+            _ => crate::lectura::comparar(self.ctx, origen, destino, tamano, &mut self.buffers)
+                .is_ok_and(|(iguales, _)| iguales),
+        }
+    }
+
+    fn comparar(&mut self, e: Entrada, clave: ClaveRuta, destino: PathBuf) {
+        self.emitir_plan(&e, &destino, Accion::Comparar);
+        if self.simular {
+            return;
+        }
+        let par = (e.estado.volumen, self.info_destino.id);
+        let temporal = padre(&destino).join(nombre_temporal(self.ctx.id, &clave));
+        let pieza = Pieza {
+            reanudacion: self.ctx.reanudada,
+            entrada: e,
+            clave,
+            destino,
+            temporal,
+            estrategia: Estrategia::Flujo { directo: false },
+            reemplazo: Reemplazo::No,
+            borrar_origen: false,
+            intentos: 0,
+            nombre_final: None,
+            par,
+        };
+        self.ctx.c.en_vuelo.fetch_add(1, Ordering::SeqCst);
+        self.enviar(Lote::Comparar(Box::new(pieza)));
+    }
+
+    /// Destino existente y distinto: política de conflictos o decisión.
+    fn resolver(
+        &mut self,
+        e: Entrada,
+        clave: ClaveRuta,
+        destino: PathBuf,
+        ex: &EstadoEntrada,
+        decision: Option<Decision>,
+    ) {
+        let (res, camino) = self.camino(&clave, decision);
+        let camino = match res {
+            Resolucion::ReemplazarSiMasNuevo if e.estado.modificado > ex.modificado => {
+                Camino::Reemplazar
+            }
+            _ => camino,
+        };
+        match camino {
+            Camino::Saltar => self.saltar_existente(&e, clave, &destino, res),
+            Camino::Preguntar if self.simular => self.saltar_existente(&e, clave, &destino, res),
+            Camino::Preguntar => self.aparcar(e, clave, destino, ex.clone()),
+            Camino::Reemplazar => {
+                self.resuelto(&e, &destino, res);
+                self.despachar(e, clave, destino, Reemplazo::Si, None);
+            }
+            Camino::ConservarAmbos => self.conservar_ambos(e, clave, destino),
+        }
+    }
+
+    fn resuelto(&self, e: &Entrada, destino: &Path, resolucion: Resolucion) {
+        if !self.simular {
+            self.ctx.emitir(CuerpoEvento::ConflictoResuelto {
+                ruta: RutaEvento(e.origen.clone()),
+                destino: RutaEvento(destino.to_path_buf()),
+                resolucion,
+                identicos: false,
+            });
+        }
+    }
+
+    fn saltar_existente(&self, e: &Entrada, clave: ClaveRuta, destino: &Path, res: Resolucion) {
+        self.emitir_plan(e, destino, Accion::SaltarExistente);
+        self.resuelto(e, destino, res);
+        let es_fichero = e.estado.tipo == TipoEntrada::Fichero;
+        if es_fichero {
+            sumar(&self.ctx.c.bytes_hechos, e.estado.tamano);
+        }
+        self.confirmar(Confirmacion {
+            registros: if self.simular {
+                Vec::new()
+            } else {
+                vec![Registro::Fichero {
+                    clave,
+                    estado: EstadoFichero::Saltado {
+                        accion: Accion::SaltarExistente,
+                    },
+                }]
+            },
+            cuenta: Cuenta {
+                accion: Some(Accion::SaltarExistente),
+                fichero: es_fichero,
+                ..Cuenta::default()
+            },
+            ..Confirmacion::default()
+        });
+    }
+
+    fn aparcar(&mut self, e: Entrada, clave: ClaveRuta, destino: PathBuf, ex: EstadoEntrada) {
+        let id = IdConflicto(self.siguiente_conflicto);
+        self.siguiente_conflicto += 1;
+        sumar(&self.ctx.c.conflictos_pendientes, 1);
+        self.ctx.emitir(CuerpoEvento::ConflictoPendiente {
+            id,
+            ruta: RutaEvento(e.origen.clone()),
+            destino: RutaEvento(destino.clone()),
+            origen: DatosLado {
+                tamano: e.estado.tamano,
+                modificado_ms: ms_de(e.estado.modificado),
+            },
+            existente: DatosLado {
+                tamano: ex.tamano,
+                modificado_ms: ms_de(ex.modificado),
+            },
+        });
+        self.aparcados.insert(
+            id,
+            Aparcado {
+                entrada: e,
+                clave,
+                destino,
+                existente: ex,
+            },
+        );
+    }
+
+    /// Primer nombre `x (n)` libre (ni en el destino ni reservado en esta
+    /// tarea).
+    fn nombre_libre(&mut self, destino: &Path) -> Option<PathBuf> {
+        let nombre = destino.file_name()?;
+        let dir = padre(destino);
+        for n in 1..=9999 {
+            let cand = dir.join(nombre_alternativo(nombre, n));
+            if self.reservados.contains(&cand) || self.ctx.sistema.estado(&cand).is_ok() {
+                continue;
+            }
+            self.reservados.insert(cand.clone());
+            return Some(cand);
+        }
+        None
+    }
+
+    /// «Conservar ambos» (§6.1): antes de elegir número se comparan los
+    /// candidatos que ya existen con el mismo tamaño; si uno es idéntico (un
+    /// resto de un corte), se toma como hecho y no se crea otro.
+    fn conservar_ambos(&mut self, e: Entrada, clave: ClaveRuta, destino: PathBuf) {
+        let Some(nombre) = destino.file_name().map(OsStr::to_os_string) else {
+            self.saltar_existente(&e, clave, &destino, Resolucion::ConservarAmbos);
+            return;
+        };
+        let dir = padre(&destino);
+        let tamano = e.estado.tamano;
+        for n in 1..=9999 {
+            let cand = dir.join(nombre_alternativo(&nombre, n));
+            if self.reservados.contains(&cand) {
+                continue;
+            }
+            match self.ctx.sistema.estado(&cand) {
+                Err(_) => {
+                    self.reservados.insert(cand.clone());
+                    self.resuelto(&e, &destino, Resolucion::ConservarAmbos);
+                    self.despachar(e, clave, cand.clone(), Reemplazo::No, Some(cand));
+                    return;
+                }
+                Ok(x) if x.tipo == TipoEntrada::Fichero && x.tamano == tamano && !self.simular => {
+                    if let Ok((true, h)) = crate::lectura::comparar(
+                        self.ctx,
+                        &e.origen,
+                        &cand,
+                        tamano,
+                        &mut self.buffers,
+                    ) {
+                        self.resuelto(&e, &destino, Resolucion::ConservarAmbos);
+                        let conf = confirmacion_identico(self.ctx, &e, clave, h, Some(cand));
+                        self.confirmar(conf);
+                        return;
+                    }
+                }
+                Ok(_) => {}
+            }
+        }
+        self.fallar(
+            ErrorCopia::nuevo(
+                Etapa::Plan,
+                TipoError::Otro,
+                e.origen.clone(),
+                Some(destino),
+                "no queda ningún nombre libre para conservar ambos",
+                1,
+            ),
+            Some(clave),
+        );
+    }
+
+    // ---- estrategia y despacho ----
+
+    fn info_origen(&mut self, e: &Entrada) -> Option<InfoVolumen> {
+        let id = e.estado.volumen;
+        if let Some(i) = self.vols_origen.get(&id) {
+            return i.clone();
+        }
+        let i = self.ctx.sistema.volumen(&e.origen).ok();
+        self.vols_origen.insert(id, i.clone());
+        i
+    }
+
+    /// Elección de acción (§2.4).
+    fn elegir(&mut self, e: &Entrada) -> (Accion, Estrategia, (IdVolumen, IdVolumen)) {
+        let par = (e.estado.volumen, self.info_destino.id);
+        let mismo = par.0 == par.1;
+        let mover = self.ctx.peticion.operacion == Operacion::Mover;
+        let (accion, motivo) = if mover && mismo {
+            (Accion::Renombrar, MotivoEstrategia::MismoVolumen)
+        } else {
+            let caps = self
+                .info_origen(e)
+                .map(|o| self.ctx.backend.capacidades(&o, &self.info_destino));
+            let clonar = caps.is_some_and(|c| c.clonar != Soporte::No);
+            let nucleo = caps.is_some_and(|c| c.en_nucleo != Soporte::No);
+            let no_clona = crate::util::bloquear(&self.ctx.no_clona).contains(&par);
+            if mismo && clonar && !no_clona {
+                (Accion::Clonar, MotivoEstrategia::ClonadoDisponible)
+            } else if self.ctx.peticion.opciones.verificacion == Verificacion::Ninguna && nucleo {
+                (Accion::EnNucleo, MotivoEstrategia::SinVerificacion)
+            } else if mismo && no_clona {
+                (Accion::Flujo, MotivoEstrategia::ClonadoNoSoportado)
+            } else if mismo {
+                (Accion::Flujo, MotivoEstrategia::HaceFaltaHash)
+            } else {
+                (Accion::Flujo, MotivoEstrategia::VolumenesDistintos)
+            }
+        };
+        if self.estrategias.get(&par) != Some(&(accion, motivo)) {
+            self.estrategias.insert(par, (accion, motivo));
+            // El de clonado no soportado ya lo emitió el ejecutor que lo vio.
+            if motivo != MotivoEstrategia::ClonadoNoSoportado {
+                self.ctx.emitir_estrategia(accion, motivo);
+            }
+        }
+        let estrategia = match accion {
+            Accion::Clonar => Estrategia::Clonar,
+            Accion::EnNucleo => Estrategia::EnNucleo,
+            _ => Estrategia::Flujo { directo: false },
+        };
+        (accion, estrategia, par)
+    }
+
+    fn despachar(
+        &mut self,
+        e: Entrada,
+        clave: ClaveRuta,
+        destino: PathBuf,
+        reemplazo: Reemplazo,
+        nombre_final: Option<PathBuf>,
+    ) {
+        let (accion, estrategia, par) = self.elegir(&e);
+        if accion == Accion::Renombrar {
+            self.renombrar(e, clave, destino, reemplazo, nombre_final);
+        } else {
+            self.copiar(
+                e,
+                clave,
+                destino,
+                reemplazo,
+                nombre_final,
+                accion,
+                estrategia,
+                par,
+            );
+        }
+    }
+
+    /// Mover en el mismo volumen: un renombrado, sin temporal. Lo hace el
+    /// planificador. Si el sistema dice que no se puede (EXDEV en montajes
+    /// enlazados), se copia y se borra el origen como entre volúmenes.
+    fn renombrar(
+        &mut self,
+        e: Entrada,
+        clave: ClaveRuta,
+        destino: PathBuf,
+        reemplazo: Reemplazo,
+        nombre_final: Option<PathBuf>,
+    ) {
+        self.emitir_plan(&e, &destino, Accion::Renombrar);
+        let tamano = e.estado.tamano;
+        if self.simular {
+            self.ctx.aplicar_cuenta(Cuenta {
+                accion: Some(Accion::Renombrar),
+                llevado: Some(tamano),
+                fichero: true,
+                evento: None,
+            });
+            return;
+        }
+        match self.ctx.sistema.renombrar(&e.origen, &destino, reemplazo) {
+            Ok(()) => {
+                punto_de_fallo!(self.ctx, TrasRenombrar);
+                sumar(&self.ctx.c.bytes_hechos, tamano);
+                let evento = self.ctx.peticion.opciones.eventos_por_fichero.then(|| {
+                    CuerpoEvento::FicheroTerminado {
+                        ruta: RutaEvento(e.origen.clone()),
+                        destino: RutaEvento(destino.clone()),
+                        accion: Accion::Renombrar,
+                        tamano,
+                        huella: None,
+                        verificado: false,
+                    }
+                });
+                self.confirmar(Confirmacion {
+                    registros: vec![Registro::Fichero {
+                        clave,
+                        estado: EstadoFichero::Hecho {
+                            accion: Accion::Renombrar,
+                            tamano,
+                            huella: None,
+                            nombre_final: nombre_final.map(RutaEvento),
+                            // El renombrado ya quitó el origen.
+                            origen_borrado: true,
+                        },
+                    }],
+                    sincronizar: vec![padre(&destino), padre(&e.origen)],
+                    borrar_origen: None,
+                    cuenta: Cuenta {
+                        accion: Some(Accion::Renombrar),
+                        llevado: Some(tamano),
+                        fichero: true,
+                        evento,
+                    },
+                });
+            }
+            Err(io) if io.clase() == ClaseError::YaExiste && e.replanificada < MAX_REPLANIFICAR => {
+                let mut e = e;
+                e.replanificada += 1;
+                self.planificar(e);
+            }
+            Err(io) if io.clase() == ClaseError::NoSoportado => {
+                let par = (e.estado.volumen, self.info_destino.id);
+                self.copiar(
+                    e,
+                    clave,
+                    destino,
+                    reemplazo,
+                    nombre_final,
+                    Accion::Flujo,
+                    Estrategia::Flujo { directo: false },
+                    par,
+                );
+            }
+            Err(io) => self.fallar(
+                ErrorCopia::desde_io(Etapa::Renombrado, e.origen.clone(), Some(destino), &io, 1),
+                Some(clave),
+            ),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "función interna de un solo uso")]
+    fn copiar(
+        &mut self,
+        e: Entrada,
+        clave: ClaveRuta,
+        destino: PathBuf,
+        reemplazo: Reemplazo,
+        nombre_final: Option<PathBuf>,
+        accion: Accion,
+        estrategia: Estrategia,
+        par: (IdVolumen, IdVolumen),
+    ) {
+        self.emitir_plan(&e, &destino, accion);
+        let tamano = e.estado.tamano;
+        if matches!(accion, Accion::Flujo | Accion::EnNucleo) {
+            self.bytes_a_escribir += tamano;
+            if !self.aviso_espacio && self.bytes_a_escribir > self.info_destino.libre {
+                self.aviso_espacio = true;
+                let falta = self.bytes_a_escribir - self.info_destino.libre;
+                self.ctx.aviso(
+                    TipoAviso::EspacioJusto,
+                    None,
+                    format!(
+                        "Lo que hay que copiar supera el espacio libre del destino en {falta} bytes (puede caber con compresión o deduplicación)."
+                    ),
+                );
+            }
+        }
+        if self.simular {
+            self.ctx.aplicar_cuenta(Cuenta {
+                accion: Some(accion),
+                llevado: Some(tamano),
+                fichero: true,
+                evento: None,
+            });
+            return;
+        }
+        let temporal = padre(&destino).join(nombre_temporal(self.ctx.id, &clave));
+        let pieza = Pieza {
+            borrar_origen: self.ctx.peticion.operacion == Operacion::Mover,
+            entrada: e,
+            clave,
+            destino,
+            temporal,
+            estrategia,
+            reemplazo,
+            intentos: 0,
+            nombre_final,
+            par,
+            reanudacion: false,
+        };
+        self.ctx.c.en_vuelo.fetch_add(1, Ordering::SeqCst);
+        if tamano >= UMBRAL_GRANDE {
+            self.enviar(Lote::Copia(vec![pieza]));
+        } else {
+            self.lote.push(pieza);
+            self.bytes_lote += tamano;
+            if self.lote.len() >= MAX_LOTE_FICHEROS || self.bytes_lote >= MAX_LOTE_BYTES {
+                self.vaciar_lote();
+            }
+        }
+    }
+}

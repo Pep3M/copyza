@@ -1,0 +1,782 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Coordinador de una tarea (§2.1): comprobaciones previas, diario, lanzamiento
+//! de los hilos, progreso, estado, fase final e informe.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use copyza_io::{
+    Backend, ClaseError, ErrorIo, InfoVolumen, Operacion as OperacionIo, SistemaFicheros,
+    TipoEntrada,
+};
+use crossbeam_channel::{bounded, unbounded};
+
+use crate::contexto::{
+    Confirmacion, Contadores, Contexto, Emisor, Entrada, Escrito, Lote, lanzar as lanzar_hilo,
+};
+use crate::ejecutor::{Salidas, ejecutor, verificador};
+use crate::escaner::escanear;
+use crate::hilo_diario::hilo_diario;
+use crate::planificador::{CarpetaPlan, Planificador};
+use crate::util::{ahora_ms, bloquear};
+use crate::{
+    CuerpoEvento, Destino, Diario, ErrorMotor, EstadoTarea, Fase, IdTarea, Informe, Mando,
+    MetricasMotor, Operacion, PREFIJO_TEMPORAL, Peticion, Progreso, Registro, Resultado,
+    RutaEvento, Tarea, TipoAviso, carpeta_diarios_por_defecto, es_temporal,
+};
+
+/// Lo que el motor presta a cada tarea.
+pub(crate) struct Piezas {
+    pub backend: Arc<dyn Backend>,
+    pub sistema: Arc<dyn SistemaFicheros>,
+    #[cfg(feature = "pruebas")]
+    pub fallos: Option<Arc<crate::pruebas::PuntosDeFallo>>,
+}
+
+/// Petición validada, con rutas absolutas.
+pub(crate) struct Preparada {
+    pub peticion: Peticion,
+    /// Destino de cada origen (la ruta que corresponde a su raíz).
+    pub raices: Vec<PathBuf>,
+    pub info_destino: InfoVolumen,
+    /// Carpeta de destino (la de `Destino::Carpeta` o la madre de
+    /// `Destino::Ruta`).
+    pub base: PathBuf,
+}
+
+pub(crate) fn io_motor(e: ErrorIo) -> ErrorMotor {
+    match e {
+        ErrorIo::NoImplementado(s) => ErrorMotor::NoImplementado(s),
+        e => ErrorMotor::Io(e),
+    }
+}
+
+pub(crate) fn absoluta(p: &Path) -> Result<PathBuf, ErrorMotor> {
+    std::path::absolute(p)
+        .map_err(|e| ErrorMotor::PeticionInvalida(format!("ruta no válida «{}»: {e}", p.display())))
+}
+
+/// Ruta canónica aunque no exista: se canonicaliza el antepasado existente
+/// más cercano y se le añade el resto.
+fn canonica(p: &Path) -> PathBuf {
+    if let Ok(c) = std::fs::canonicalize(p) {
+        return c;
+    }
+    let mut resto = Vec::new();
+    let mut actual = p;
+    while let Some(padre) = actual.parent() {
+        if let Some(n) = actual.file_name() {
+            resto.push(n.to_os_string());
+        }
+        actual = padre;
+        if let Ok(mut c) = std::fs::canonicalize(actual) {
+            for n in resto.iter().rev() {
+                c.push(n);
+            }
+            return c;
+        }
+    }
+    p.to_path_buf()
+}
+
+/// Antepasado existente más cercano (para consultar el volumen al simular).
+fn existente_mas_cercano(sistema: &dyn SistemaFicheros, p: &Path) -> PathBuf {
+    let mut a = Some(p);
+    while let Some(x) = a {
+        if sistema.estado(x).is_ok() {
+            return x.to_path_buf();
+        }
+        a = x.parent();
+    }
+    p.to_path_buf()
+}
+
+fn crear_carpetas(sistema: &dyn SistemaFicheros, base: &Path) -> Result<(), ErrorMotor> {
+    let mut faltan = Vec::new();
+    let mut a = Some(base);
+    while let Some(p) = a {
+        match sistema.estado(p) {
+            Ok(e) if e.tipo == TipoEntrada::Fichero || e.tipo == TipoEntrada::Especial => {
+                return Err(ErrorMotor::PeticionInvalida(format!(
+                    "«{}» no es una carpeta",
+                    p.display()
+                )));
+            }
+            Ok(_) => break,
+            Err(e) if e.clase() == ClaseError::NoExiste => {
+                faltan.push(p.to_path_buf());
+                a = p.parent();
+            }
+            Err(e) => return Err(io_motor(e)),
+        }
+    }
+    for p in faltan.iter().rev() {
+        sistema.crear_carpeta(p).map_err(io_motor)?;
+    }
+    Ok(())
+}
+
+/// Comprobaciones previas de la tarea entera (§6.2). Cualquier fallo aquí
+/// impide empezar.
+pub(crate) fn comprobaciones_previas(
+    sistema: &dyn SistemaFicheros,
+    peticion: &Peticion,
+) -> Result<Preparada, ErrorMotor> {
+    let simular = peticion.opciones.simular;
+    if peticion.operacion == Operacion::Verificar {
+        return Err(ErrorMotor::PeticionInvalida(
+            "para verificar se usa Motor::verificar".to_owned(),
+        ));
+    }
+    if peticion.origenes.is_empty() {
+        return Err(ErrorMotor::PeticionInvalida("no hay orígenes".to_owned()));
+    }
+    if peticion.origenes.len() > usize::from(u16::MAX) {
+        return Err(ErrorMotor::PeticionInvalida(
+            "demasiados orígenes (máximo 65 535)".to_owned(),
+        ));
+    }
+    let origenes = peticion
+        .origenes
+        .iter()
+        .map(|o| absoluta(o))
+        .collect::<Result<Vec<_>, _>>()?;
+    let destino = match &peticion.destino {
+        Destino::Carpeta(d) => Destino::Carpeta(absoluta(d)?),
+        Destino::Ruta(r) => {
+            if origenes.len() != 1 {
+                return Err(ErrorMotor::PeticionInvalida(
+                    "con un destino que no es carpeta solo puede haber un origen".to_owned(),
+                ));
+            }
+            Destino::Ruta(absoluta(r)?)
+        }
+    };
+    let mut tipos = Vec::with_capacity(origenes.len());
+    for o in &origenes {
+        match sistema.estado(o) {
+            Ok(e) => tipos.push(e.tipo),
+            Err(e) if e.clase() == ClaseError::NoExiste => {
+                return Err(ErrorMotor::OrigenNoExiste(o.clone()));
+            }
+            Err(e) => return Err(io_motor(e)),
+        }
+    }
+    let raices = origenes
+        .iter()
+        .map(|o| match &destino {
+            Destino::Carpeta(d) => o.file_name().map(|n| d.join(n)).ok_or_else(|| {
+                ErrorMotor::PeticionInvalida(format!("el origen «{}» no tiene nombre", o.display()))
+            }),
+            Destino::Ruta(r) => Ok(r.clone()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut vistas = BTreeSet::new();
+    for r in &raices {
+        if !vistas.insert(r.clone()) {
+            return Err(ErrorMotor::PeticionInvalida(format!(
+                "dos orígenes irían al mismo destino «{}»",
+                r.display()
+            )));
+        }
+    }
+    for ((o, r), tipo) in origenes.iter().zip(&raices).zip(&tipos) {
+        let co = canonica(o);
+        let cr = canonica(r);
+        if co == cr {
+            return Err(ErrorMotor::PeticionInvalida(format!(
+                "el origen y el destino son el mismo: «{}»",
+                o.display()
+            )));
+        }
+        if *tipo == TipoEntrada::Carpeta && cr.starts_with(&co) {
+            return Err(ErrorMotor::DestinoDentroDeOrigen {
+                origen: o.clone(),
+                destino: r.clone(),
+            });
+        }
+    }
+    let base = match &destino {
+        Destino::Carpeta(d) => d.clone(),
+        Destino::Ruta(r) => r.parent().map(Path::to_path_buf).ok_or_else(|| {
+            ErrorMotor::PeticionInvalida(format!("destino no válido «{}»", r.display()))
+        })?,
+    };
+    if !simular {
+        crear_carpetas(sistema, &base)?;
+    }
+    let info_destino = sistema
+        .volumen(&existente_mas_cercano(sistema, &base))
+        .map_err(io_motor)?;
+    if info_destino.solo_lectura && !simular {
+        return Err(ErrorMotor::Io(ErrorIo::sistema(
+            OperacionIo::Volumen,
+            &base,
+            std::io::Error::from(std::io::ErrorKind::ReadOnlyFilesystem),
+        )));
+    }
+    Ok(Preparada {
+        peticion: Peticion {
+            operacion: peticion.operacion,
+            origenes,
+            destino,
+            opciones: peticion.opciones.clone(),
+        },
+        raices,
+        info_destino,
+        base,
+    })
+}
+
+#[allow(clippy::too_many_arguments, reason = "constructor interno")]
+pub(crate) fn nuevo_contexto(
+    piezas: Piezas,
+    id: IdTarea,
+    peticion: Peticion,
+    emisor: Arc<Emisor>,
+    mando: &Mando,
+    diario: Option<Arc<Diario>>,
+    reanudada: bool,
+    destino_raiz: PathBuf,
+) -> Contexto {
+    Contexto {
+        backend: piezas.backend,
+        sistema: piezas.sistema,
+        id,
+        peticion,
+        mando: Arc::clone(&mando.interno),
+        emisor,
+        c: Contadores::default(),
+        diario,
+        reanudada,
+        informe: Mutex::default(),
+        abortado: AtomicBool::new(false),
+        fatal: Mutex::new(None),
+        fichero_actual: Mutex::new(None),
+        no_clona: Mutex::default(),
+        reintentos: Mutex::default(),
+        aviso_cache: AtomicBool::new(false),
+        destino_raiz,
+        #[cfg(feature = "pruebas")]
+        fallos: piezas.fallos,
+    }
+}
+
+/// Valida, crea o abre el diario y lanza el coordinador.
+pub(crate) fn lanzar(
+    piezas: Piezas,
+    mut peticion: Peticion,
+    previo: Option<(IdTarea, Diario)>,
+) -> Result<Tarea, ErrorMotor> {
+    if previo.is_some() {
+        peticion.opciones.simular = false;
+    }
+    let simular = peticion.opciones.simular;
+    let prep = comprobaciones_previas(&*piezas.sistema, &peticion)?;
+    let reanudada = previo.is_some();
+    let (id, diario) = match previo {
+        Some((id, d)) => {
+            d.registrar(&[Registro::Estado(EstadoTarea::EnCurso)])?;
+            (id, Some(d))
+        }
+        None if simular => (IdTarea::nuevo(), None),
+        None => {
+            let id = IdTarea::nuevo();
+            let carpeta = prep
+                .peticion
+                .opciones
+                .carpeta_diarios
+                .clone()
+                .or_else(carpeta_diarios_por_defecto)
+                .ok_or_else(|| {
+                    ErrorMotor::PeticionInvalida(
+                        "no se sabe dónde guardar el diario (falta HOME)".to_owned(),
+                    )
+                })?;
+            std::fs::create_dir_all(&carpeta).map_err(|e| {
+                ErrorMotor::Io(ErrorIo::sistema(OperacionIo::CrearCarpeta, &carpeta, e))
+            })?;
+            let ruta = carpeta.join(format!("{id}.redb"));
+            (id, Some(Diario::crear(&ruta, id, &prep.peticion)?))
+        }
+    };
+    let diario = diario.map(Arc::new);
+    let (tx, rx) = bounded(1024);
+    let emisor = Arc::new(Emisor::nuevo(tx));
+    let mando = Mando::nuevo();
+    let ctx = Arc::new(nuevo_contexto(
+        piezas,
+        id,
+        prep.peticion.clone(),
+        Arc::clone(&emisor),
+        &mando,
+        diario.clone(),
+        reanudada,
+        prep.base.clone(),
+    ));
+    let hilo = std::thread::Builder::new()
+        .name("copyza-coordinador".to_owned())
+        .spawn(move || coordinar(ctx, prep, emisor, diario))
+        .map_err(|e| ErrorMotor::Interno(format!("no se pudo lanzar el coordinador: {e}")))?;
+    Ok(Tarea {
+        id,
+        eventos: rx,
+        mando,
+        hilo,
+    })
+}
+
+/// Velocidad suavizada y tiempo restante honesto (§7.2).
+pub(crate) struct Muestreo {
+    inicio: Instant,
+    ultimo_t: Instant,
+    ultimo_bytes: u64,
+    ema: f64,
+}
+
+impl Muestreo {
+    pub(crate) fn nuevo() -> Self {
+        let ahora = Instant::now();
+        Self {
+            inicio: ahora,
+            ultimo_t: ahora,
+            ultimo_bytes: 0,
+            ema: 0.0,
+        }
+    }
+
+    pub(crate) fn progreso(&mut self, ctx: &Contexto, fase: Fase) -> Progreso {
+        let c = &ctx.c;
+        let bytes = c.bytes_hechos.load(Ordering::Relaxed);
+        let ahora = Instant::now();
+        let dt = ahora.duration_since(self.ultimo_t).as_secs_f64();
+        if dt > 0.0 {
+            let instantanea = bytes.saturating_sub(self.ultimo_bytes) as f64 / dt;
+            // Media móvil exponencial con constante de ~5 s.
+            let alfa = 1.0 - (-dt / 5.0).exp();
+            self.ema += alfa * (instantanea - self.ema);
+            self.ultimo_t = ahora;
+            self.ultimo_bytes = bytes;
+        }
+        let total = c.bytes_total.load(Ordering::Relaxed);
+        let definitivo = c.escaneo_terminado.load(Ordering::Relaxed);
+        let restante_s =
+            (definitivo && self.inicio.elapsed() >= Duration::from_secs(2) && self.ema >= 1.0)
+                .then(|| (total.saturating_sub(bytes) as f64 / self.ema).ceil() as u64);
+        let cola = |a: &std::sync::atomic::AtomicI64| {
+            u32::try_from(a.load(Ordering::Relaxed).max(0)).unwrap_or(u32::MAX)
+        };
+        let n = |a: &std::sync::atomic::AtomicU64| {
+            u32::try_from(a.load(Ordering::Relaxed)).unwrap_or(u32::MAX)
+        };
+        let op = &ctx.peticion.opciones;
+        let ejecutores = if op.hilos == 0 { 8 } else { op.hilos };
+        Progreso {
+            fase,
+            bytes_hechos: bytes,
+            bytes_total: total,
+            ficheros_hechos: c.ficheros_hechos.load(Ordering::Relaxed),
+            ficheros_total: c.ficheros_total.load(Ordering::Relaxed),
+            total_definitivo: definitivo,
+            bytes_verificados: c.bytes_verificados.load(Ordering::Relaxed),
+            velocidad: self.ema.max(0.0) as u64,
+            restante_s,
+            fichero_actual: bloquear(&ctx.fichero_actual).clone().map(RutaEvento),
+            errores: c.errores.load(Ordering::Relaxed),
+            conflictos_pendientes: c.conflictos_pendientes.load(Ordering::Relaxed),
+            motor: MetricasMotor {
+                cola_escaneo: cola(&c.cola_escaneo),
+                cola_ejecucion: cola(&c.cola_ejecucion),
+                cola_verificacion: cola(&c.cola_verificacion),
+                cola_diario: cola(&c.cola_diario),
+                ejecutores_activos: n(&c.ejecutores_activos),
+                ejecutores,
+                verificadores_activos: n(&c.verificadores_activos),
+                verificadores: if op.hilos_verificacion == 0 {
+                    (ejecutores / 2).max(1)
+                } else {
+                    op.hilos_verificacion
+                },
+            },
+        }
+    }
+}
+
+fn fase_actual(ctx: &Contexto) -> Fase {
+    let c = &ctx.c;
+    if c.escaneo_terminado.load(Ordering::Relaxed)
+        && c.cola_ejecucion.load(Ordering::Relaxed) <= 0
+        && c.ejecutores_activos.load(Ordering::Relaxed) == 0
+        && (c.verificadores_activos.load(Ordering::Relaxed) > 0
+            || c.cola_verificacion.load(Ordering::Relaxed) > 0)
+    {
+        Fase::Verificando
+    } else {
+        Fase::Copiando
+    }
+}
+
+fn estado_actual(ctx: &Contexto) -> EstadoTarea {
+    match ctx.mando.estado() {
+        EstadoTarea::EnCurso if ctx.c.esperando_decisiones.load(Ordering::SeqCst) => {
+            EstadoTarea::EsperandoDecisiones
+        }
+        e => e,
+    }
+}
+
+/// Informe a partir de los contadores.
+pub(crate) fn informe(
+    ctx: &Contexto,
+    resultado: Resultado,
+    estado: EstadoTarea,
+    inicio_ms: i64,
+    duracion: Duration,
+) -> Informe {
+    let datos = std::mem::take(&mut *bloquear(&ctx.informe));
+    let duracion_ms = u64::try_from(duracion.as_millis()).unwrap_or(u64::MAX);
+    let bytes = ctx.c.bytes_llevados.load(Ordering::Relaxed);
+    Informe {
+        id_tarea: ctx.id.to_string(),
+        resultado,
+        estado,
+        inicio_ms,
+        duracion_ms,
+        ficheros: ctx.c.ficheros_llevados.load(Ordering::Relaxed),
+        bytes,
+        bytes_verificados: ctx.c.bytes_verificados.load(Ordering::Relaxed),
+        velocidad_media: bytes
+            .saturating_mul(1000)
+            .checked_div(duracion_ms)
+            .unwrap_or(0),
+        acciones: datos.acciones,
+        avisos: ctx.c.avisos.load(Ordering::Relaxed),
+        errores: datos.errores,
+    }
+}
+
+fn guardar<T>(
+    r: Result<JoinHandle<Option<T>>, ErrorMotor>,
+    v: &mut Vec<JoinHandle<Option<T>>>,
+    error: &mut Option<ErrorMotor>,
+) {
+    match r {
+        Ok(h) => v.push(h),
+        Err(e) => {
+            if error.is_none() {
+                *error = Some(e);
+            }
+        }
+    }
+}
+
+fn coordinar(
+    ctx: Arc<Contexto>,
+    prep: Preparada,
+    emisor: Arc<Emisor>,
+    diario: Option<Arc<Diario>>,
+) -> Result<Informe, ErrorMotor> {
+    let inicio_ms = ahora_ms();
+    let inicio = Instant::now();
+    let op = ctx.peticion.opciones.clone();
+    let simular = op.simular;
+    let n = if op.hilos == 0 { 8 } else { op.hilos } as usize;
+    let m = if op.hilos_verificacion == 0 {
+        (n / 2).max(1)
+    } else {
+        op.hilos_verificacion as usize
+    };
+    ctx.emitir(CuerpoEvento::Inicio {
+        id_tarea: ctx.id.to_string(),
+        operacion: ctx.peticion.operacion,
+        origenes: ctx
+            .peticion
+            .origenes
+            .iter()
+            .cloned()
+            .map(RutaEvento)
+            .collect(),
+        destino: RutaEvento(match &ctx.peticion.destino {
+            Destino::Carpeta(d) | Destino::Ruta(d) => d.clone(),
+        }),
+        reanudada: ctx.reanudada,
+        backend: ctx.backend.nombre().to_owned(),
+        hilos: u32::try_from(n).unwrap_or(u32::MAX),
+        diario: diario.as_ref().map(|d| RutaEvento(d.ruta().to_path_buf())),
+    });
+
+    // Canales (§2.1). Todos acotados salvo el de reinyección al planificador
+    // (pocos mensajes; acotarlo podría interbloquear).
+    let (tx_ent, rx_ent) = bounded::<Entrada>(65_536);
+    let (tx_lot, rx_lot) = bounded::<Lote>(4 * n);
+    let (tx_ver, rx_ver) = bounded::<Escrito>(2 * m);
+    let (tx_dia, rx_dia) = bounded::<Confirmacion>(8_192);
+    let (tx_rei, rx_rei) = unbounded::<Entrada>();
+
+    let mut otros: Vec<JoinHandle<Option<()>>> = Vec::new();
+    let mut error_lanzar = None;
+    let tx_dia = match diario.clone() {
+        Some(d) => {
+            let c = Arc::clone(&ctx);
+            guardar(
+                lanzar_hilo("diario", &ctx, move || hilo_diario(&c, &d, rx_dia)),
+                &mut otros,
+                &mut error_lanzar,
+            );
+            Some(tx_dia)
+        }
+        None => None,
+    };
+    let tx_lotes = if simular {
+        None
+    } else {
+        let salidas = Salidas {
+            diario: tx_dia.clone(),
+            reinyectar: tx_rei.clone(),
+        };
+        for i in 0..m {
+            let (c, rx, s) = (Arc::clone(&ctx), rx_ver.clone(), salidas.clone());
+            guardar(
+                lanzar_hilo(&format!("verificador-{i}"), &ctx, move || {
+                    verificador(&c, rx, s);
+                }),
+                &mut otros,
+                &mut error_lanzar,
+            );
+        }
+        for i in 0..n {
+            let (c, rx, tv, s) = (
+                Arc::clone(&ctx),
+                rx_lot.clone(),
+                tx_ver.clone(),
+                salidas.clone(),
+            );
+            guardar(
+                lanzar_hilo(&format!("ejecutor-{i}"), &ctx, move || {
+                    ejecutor(&c, rx, tv, s)
+                }),
+                &mut otros,
+                &mut error_lanzar,
+            );
+        }
+        Some(tx_lot)
+    };
+    drop((rx_ver, rx_lot, tx_rei, tx_ver));
+    let mut planificador = Vec::new();
+    {
+        let c = Arc::clone(&ctx);
+        let raices = prep.raices.clone();
+        let info = prep.info_destino.clone();
+        let tx_d = tx_dia.clone();
+        guardar(
+            lanzar_hilo("planificador", &ctx, move || {
+                Planificador::nuevo(&c, raices, info, tx_lotes, tx_d).ejecutar(rx_ent, rx_rei)
+            }),
+            &mut planificador,
+            &mut error_lanzar,
+        );
+    }
+    {
+        let c = Arc::clone(&ctx);
+        let tx_d = tx_dia.clone();
+        guardar(
+            lanzar_hilo("escaner", &ctx, move || escanear(&c, tx_ent, tx_d)),
+            &mut otros,
+            &mut error_lanzar,
+        );
+    }
+    // El coordinador no se queda con ningún extremo de los canales: así cada
+    // etapa ve el cierre de la anterior.
+    drop(tx_dia);
+
+    // Progreso y estado hasta que terminen todos.
+    let mut muestreo = Muestreo::nuevo();
+    let mut ultimo_estado = EstadoTarea::EnCurso;
+    let intervalo = Duration::from_millis(op.intervalo_progreso_ms.max(10));
+    let mut proximo = Instant::now() + intervalo;
+    loop {
+        let terminado = planificador.iter().all(JoinHandle::is_finished)
+            && otros.iter().all(JoinHandle::is_finished);
+        let estado = estado_actual(&ctx);
+        if estado != ultimo_estado {
+            ultimo_estado = estado;
+            ctx.emitir(CuerpoEvento::Estado { estado });
+            if let Some(d) = &diario
+                && !ctx.abortado()
+                && let Err(e) = d.registrar(&[Registro::Estado(estado)])
+            {
+                ctx.error_fatal(e);
+            }
+        }
+        if terminado {
+            break;
+        }
+        if Instant::now() >= proximo {
+            proximo = Instant::now() + intervalo;
+            emisor.emitir_progreso(CuerpoEvento::Progreso(
+                muestreo.progreso(&ctx, fase_actual(&ctx)),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let mut carpetas: Vec<CarpetaPlan> = Vec::new();
+    for h in planificador {
+        match h.join() {
+            Ok(Some(c)) => carpetas = c,
+            _ => ctx.abortar(),
+        }
+    }
+    for h in otros {
+        if !matches!(h.join(), Ok(Some(()))) {
+            ctx.abortar();
+        }
+    }
+    if error_lanzar.is_some() {
+        ctx.abortar();
+    }
+
+    let abortado = ctx.abortado();
+    let mut fatal = bloquear(&ctx.fatal).take().or(error_lanzar);
+    let cancelada = ctx.cancelado() && !abortado && fatal.is_none();
+    if !abortado && fatal.is_none() && !simular {
+        emisor.emitir_progreso(CuerpoEvento::Progreso(
+            muestreo.progreso(&ctx, Fase::Terminando),
+        ));
+        fatal = fase_final(&ctx, &prep, &carpetas, cancelada, diario.as_deref());
+    }
+    let estado_final = if abortado || fatal.is_some() {
+        EstadoTarea::Fallida
+    } else if cancelada {
+        EstadoTarea::Cancelada
+    } else {
+        EstadoTarea::Terminada
+    };
+    // En un corte (pánico) no se toca el diario: queda como lo dejaría un
+    // `kill -9`.
+    if !abortado && let Some(d) = &diario {
+        let _ = d.registrar(&[Registro::Estado(estado_final)]);
+    }
+    if estado_final != ultimo_estado {
+        ctx.emitir(CuerpoEvento::Estado {
+            estado: estado_final,
+        });
+    }
+    let hay_errores = !bloquear(&ctx.informe).errores.is_empty();
+    let saltados = bloquear(&ctx.informe).acciones.saltados_existentes > 0;
+    let resultado = if estado_final == EstadoTarea::Fallida {
+        Resultado::Fallida
+    } else if cancelada {
+        Resultado::Cancelada
+    } else if hay_errores || saltados {
+        Resultado::CompletadaConErrores
+    } else {
+        Resultado::Completada
+    };
+    let informe = informe(&ctx, resultado, estado_final, inicio_ms, inicio.elapsed());
+    let mando = Arc::clone(&ctx.mando);
+    drop(ctx);
+    // Terminada sin errores: el diario ya no hace falta. Con errores se
+    // conserva (estado `terminada`, no se lista como pendiente).
+    if let Some(d) = diario {
+        let ruta = d.ruta().to_path_buf();
+        drop(d);
+        if estado_final == EstadoTarea::Terminada && informe.errores.is_empty() {
+            let _ = std::fs::remove_file(&ruta);
+        }
+    }
+    mando.marcar_terminada();
+    emisor.emitir(CuerpoEvento::Fin(informe.clone()));
+    drop(emisor);
+    if abortado {
+        return Err(ErrorMotor::Interno(
+            "un hilo del motor se detuvo de forma inesperada (corte o pánico)".to_owned(),
+        ));
+    }
+    match fatal {
+        Some(e) => Err(e),
+        None => Ok(informe),
+    }
+}
+
+fn hay_metadatos(m: &copyza_io::OpcionesMetadatos) -> bool {
+    m.fechas || m.permisos || m.propietario || m.xattrs || m.acl || m.flujos_alternativos
+}
+
+/// Fase final (§3.2): metadatos de carpetas de dentro afuera (crear ficheros
+/// dentro cambia su fecha), borrado de carpetas de origen vacías al mover y
+/// limpieza de temporales de esta tarea.
+fn fase_final(
+    ctx: &Contexto,
+    prep: &Preparada,
+    carpetas: &[CarpetaPlan],
+    cancelada: bool,
+    diario: Option<&Diario>,
+) -> Option<ErrorMotor> {
+    // Temporales de esta tarea que pudieran quedar (de un corte anterior).
+    // Antes que los metadatos: borrar un fichero cambia la fecha de su carpeta.
+    let mut dirs: BTreeSet<PathBuf> = carpetas.iter().map(|c| c.destino.clone()).collect();
+    for r in &prep.raices {
+        if let Some(p) = r.parent() {
+            dirs.insert(p.to_path_buf());
+        }
+    }
+    let prefijo = format!("{PREFIJO_TEMPORAL}{}-", ctx.id);
+    for d in dirs {
+        if let Ok(lista) = ctx.sistema.listar(&d) {
+            for e in lista {
+                if es_temporal(&e.nombre)
+                    && e.nombre.to_str().is_some_and(|s| s.starts_with(&prefijo))
+                {
+                    let _ = ctx.sistema.borrar_fichero(&d.join(&e.nombre));
+                }
+            }
+        }
+    }
+    let mut registros = Vec::new();
+    let mut orden: Vec<&CarpetaPlan> = carpetas.iter().collect();
+    orden.sort_by_key(|c| std::cmp::Reverse(c.profundidad));
+    if !cancelada {
+        let opciones = &ctx.peticion.opciones.metadatos;
+        for c in &orden {
+            if hay_metadatos(opciones) {
+                let fallo = match ctx
+                    .sistema
+                    .copiar_metadatos(&c.origen, &c.destino, opciones)
+                {
+                    Ok(inf) => !inf.fallos.is_empty(),
+                    Err(_) => true,
+                };
+                if fallo {
+                    ctx.aviso(
+                        TipoAviso::MetadatosParciales,
+                        Some(c.destino.clone()),
+                        "No se pudieron copiar todos los metadatos de la carpeta.",
+                    );
+                }
+            }
+            registros.push(Registro::CarpetaTerminada(c.clave.clone()));
+        }
+        // Mover: las carpetas de origen se borran solo si quedaron vacías
+        // (lo que falló o se saltó sigue en el origen).
+        if ctx.peticion.operacion == Operacion::Mover {
+            for c in &orden {
+                if ctx.sistema.borrar_carpeta_vacia(&c.origen).is_ok() {
+                    registros.push(Registro::CarpetaOrigenBorrada(c.clave.clone()));
+                }
+            }
+        }
+    }
+    if let Some(d) = diario
+        && !registros.is_empty()
+        && let Err(e) = d.registrar(&registros)
+    {
+        return Some(e);
+    }
+    None
+}
