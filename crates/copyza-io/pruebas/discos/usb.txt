@@ -1,0 +1,17 @@
+# Fabricado: SSD externo por USB (SanDisk Extreme) con exFAT en sdb1, montado
+# por udisks en /run/media/usuario/LLAVE. No rotacional y no extraíble según
+# /sys, pero va por USB: clase USB.
+f proc/self/mountinfo = 22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw
+f proc/self/mountinfo = 300 22 8:17 / /run/media/usuario/LLAVE rw,nosuid,nodev,relatime shared:200 - exfat /dev/sdb1 rw,uid=1000
+l sys/dev/block/8:16 -> ../../devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/block/sdb
+l sys/dev/block/8:17 -> ../../devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/block/sdb/sdb1
+l sys/class/block/sdb1 -> ../../devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/block/sdb/sdb1
+f sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/model = Extreme SSD
+f sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/vendor = SanDisk
+f sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/block/sdb/dev = 8:16
+f sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/block/sdb/removable = 0
+f sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/block/sdb/queue/rotational = 0
+f sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/block/sdb/queue/scheduler = [mq-deadline] none
+l sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/block/sdb/device -> ../../../2:0:0:0
+f sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/block/sdb/sdb1/dev = 8:17
+f sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host2/target2:0:0/2:0:0:0/block/sdb/sdb1/partition = 1

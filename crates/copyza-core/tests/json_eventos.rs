@@ -52,6 +52,8 @@ fn inicio() {
             backend: "bloqueante".to_owned(),
             hilos: 8,
             diario: Some(r("/j/00000000000000ff.redb")),
+            discos_origenes: Vec::new(),
+            discos_destino: None,
         }),
         r#"{"v":1,"seq":1,"ms":2,"tipo":"inicio","id_tarea":"00000000000000ff","operacion":"copiar","origenes":["/o"],"destino":"/d","reanudada":false,"backend":"bloqueante","hilos":8,"diario":"/j/00000000000000ff.redb"}"#
     );
@@ -77,6 +79,8 @@ fn estrategia() {
             accion: Accion::Flujo,
             motivo: MotivoEstrategia::VolumenesDistintos,
             texto: MotivoEstrategia::VolumenesDistintos.texto().to_owned(),
+            clase_origen: None,
+            clase_destino: None,
         }),
         r#"{"v":1,"seq":1,"ms":2,"tipo":"estrategia","accion":"flujo","motivo":"volumenes_distintos","texto":"Volúmenes distintos: se copian los datos."}"#
     );

@@ -1,0 +1,49 @@
+# Portátil de desarrollo (grabado de /sys y /proc reales el 2026-12-20):
+# Btrfs (subvolúmenes @ y @home) en dm-0 (LUKS2, «root») en nvme0n1p2, un
+# Crucial P3 de 1 TB con planificador kyber; /boot en nvme0n1p1 (vfat); /tmp
+# en tmpfs; zram0 para la memoria de intercambio.
+#
+# Formato (lo lee `construir` en src/dispositivo/linux.rs):
+#   d <ruta>               carpeta
+#   f <ruta> = <texto>     fichero; varias líneas f a la misma ruta se añaden
+#   l <ruta> -> <objetivo> enlace simbólico
+f proc/self/mountinfo = 28 35 0:26 / /proc rw,nosuid,nodev,noexec,relatime shared:5 - proc proc rw
+f proc/self/mountinfo = 29 35 0:27 / /sys rw,nosuid,nodev,noexec,relatime shared:6 - sysfs sys rw
+f proc/self/mountinfo = 35 2 0:32 /@ / rw,noatime shared:1 - btrfs /dev/mapper/root rw,compress=zstd:1,ssd,space_cache=v2,subvolid=256,subvol=/@
+f proc/self/mountinfo = 60 35 0:32 /@home /home rw,noatime shared:154 - btrfs /dev/mapper/root rw,compress=zstd:1,ssd,space_cache=v2,subvolid=257,subvol=/@home
+f proc/self/mountinfo = 216 35 0:61 / /tmp rw,nosuid,nodev shared:179 - tmpfs tmpfs rw,size=14320136k,nr_inodes=1048576,inode64,huge=advise,usrquota
+f proc/self/mountinfo = 168 35 259:1 / /boot rw,relatime shared:174 - vfat /dev/nvme0n1p1 rw,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro
+l sys/dev/block/253:0 -> ../../devices/virtual/block/dm-0
+l sys/dev/block/259:0 -> ../../devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1
+l sys/dev/block/259:1 -> ../../devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/nvme0n1p1
+l sys/dev/block/259:2 -> ../../devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/nvme0n1p2
+l sys/dev/block/252:0 -> ../../devices/virtual/block/zram0
+l sys/class/block/dm-0 -> ../../devices/virtual/block/dm-0
+l sys/class/block/nvme0n1 -> ../../devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1
+l sys/class/block/nvme0n1p1 -> ../../devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/nvme0n1p1
+l sys/class/block/nvme0n1p2 -> ../../devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/nvme0n1p2
+l sys/class/block/zram0 -> ../../devices/virtual/block/zram0
+l sys/block/nvme0n1 -> ../devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1
+l sys/block/dm-0 -> ../devices/virtual/block/dm-0
+l sys/block/zram0 -> ../devices/virtual/block/zram0
+f sys/devices/virtual/block/dm-0/dev = 253:0
+f sys/devices/virtual/block/dm-0/removable = 0
+f sys/devices/virtual/block/dm-0/queue/rotational = 0
+f sys/devices/virtual/block/dm-0/dm/name = root
+f sys/devices/virtual/block/dm-0/dm/uuid = CRYPT-LUKS2-2ed357f420c74083a1c7374239a6033b-root
+l sys/devices/virtual/block/dm-0/slaves/nvme0n1p2 -> ../../../../pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/nvme0n1p2
+f sys/devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/model = CT1000P3PSSD8
+f sys/devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/transport = pcie
+f sys/devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/dev = 259:0
+f sys/devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/removable = 0
+f sys/devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/queue/rotational = 0
+f sys/devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/queue/scheduler = none mq-deadline [kyber] bfq
+l sys/devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/device -> ../../nvme0
+f sys/devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/nvme0n1p1/dev = 259:1
+f sys/devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/nvme0n1p1/partition = 1
+f sys/devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/nvme0n1p2/dev = 259:2
+f sys/devices/pci0000:00/0000:00:02.1/0000:03:00.0/nvme/nvme0/nvme0n1/nvme0n1p2/partition = 2
+l sys/fs/btrfs/d65aebb8-2dfb-4159-96cd-55912af24901/devices/dm-0 -> ../../../../devices/virtual/block/dm-0
+f sys/devices/virtual/block/zram0/dev = 252:0
+f sys/devices/virtual/block/zram0/removable = 0
+f sys/devices/virtual/block/zram0/queue/rotational = 0

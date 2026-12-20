@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use crate::plataforma;
 use crate::{
-    ErrorIo, EstadoEntrada, InfoVolumen, InformeMetadatos, OpcionesMetadatos, Operacion,
-    TipoEntrada,
+    DiscoFisico, ErrorIo, EstadoEntrada, InfoVolumen, InformeMetadatos, OpcionesMetadatos,
+    Operacion, TipoEntrada,
 };
 
 /// Una entrada de una carpeta.
@@ -79,6 +79,21 @@ pub trait SistemaFicheros: Send + Sync {
         destino: &Path,
         opciones: &OpcionesMetadatos,
     ) -> Result<InformeMetadatos, ErrorIo>;
+
+    // --- Disco físico (Fase 2, §3.4) ---
+
+    /// Discos físicos debajo del volumen que contiene `ruta`, con su clase
+    /// (ver [`DiscoFisico`]). Si `ruta` no existe se usa la carpeta existente
+    /// más cercana hacia arriba.
+    ///
+    /// No falla por no poder detectar: la implementación nativa devuelve un
+    /// disco [`crate::ClaseDisco::Desconocido`]. La implementación por
+    /// defecto (dobles de prueba) devuelve una lista vacía, que quien llama
+    /// trata igual que «desconocido».
+    fn discos(&self, ruta: &Path) -> Result<Vec<DiscoFisico>, ErrorIo> {
+        let _ = ruta;
+        Ok(Vec::new())
+    }
 }
 
 /// Implementación nativa: std + rustix en Unix, std + windows-sys en Windows.
@@ -160,5 +175,11 @@ impl SistemaFicheros for SistemaNativo {
         opciones: &OpcionesMetadatos,
     ) -> Result<InformeMetadatos, ErrorIo> {
         plataforma::copiar_metadatos(origen, destino, opciones)
+    }
+
+    // --- Disco físico (Fase 2, §3.4) ---
+
+    fn discos(&self, ruta: &Path) -> Result<Vec<DiscoFisico>, ErrorIo> {
+        Ok(crate::dispositivo::discos_nativos(ruta))
     }
 }

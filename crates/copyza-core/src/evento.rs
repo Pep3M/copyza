@@ -16,9 +16,12 @@
 //! - Nombres en `snake_case`, en español y sin tildes (`tamano`).
 //! - Bytes como enteros, tiempos en milisegundos, velocidades en bytes/s.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use copyza_hash::Huella;
+use copyza_io::{ClaseDisco, DiscoFisico, SistemaFicheros, TipoSistemaFicheros};
 
 use crate::{
     Accion, Decision, ErrorCopia, IdConflicto, Informe, MotivoEstrategia, Operacion, Resolucion,
@@ -195,6 +198,13 @@ pub enum CuerpoEvento {
         /// Ruta del diario (ausente al simular).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         diario: Option<RutaEvento>,
+        /// Discos físicos de cada origen, en el orden de `origenes`
+        /// (Fase 2, §3.4). Ausente si no se detectaron (al verificar).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        discos_origenes: Vec<DiscosRuta>,
+        /// Discos físicos del destino (Fase 2, §3.4).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        discos_destino: Option<DiscosRuta>,
     },
     /// Avance del escaneo (cada ~250 ms y al terminar).
     Escaneo {
@@ -216,6 +226,13 @@ pub enum CuerpoEvento {
         motivo: MotivoEstrategia,
         /// Frase para el usuario.
         texto: String,
+        /// Clase del disco más lento del origen de la pareja (Fase 2,
+        /// §3.4), si se sabe.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clase_origen: Option<ClaseDisco>,
+        /// Clase del disco más lento del destino de la pareja, si se sabe.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clase_destino: Option<ClaseDisco>,
     },
     /// Plan de un fichero (solo con `eventos_por_fichero` o `simular`).
     Plan {
@@ -337,4 +354,67 @@ pub enum CuerpoEvento {
     },
     /// Último evento de toda tarea.
     Fin(Informe),
+}
+
+// --- Discos físicos (Fase 2, §3.4) ---
+
+/// Discos físicos debajo de una ruta, para los eventos `inicio`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscosRuta {
+    /// Sistema de ficheros («Btrfs», «ext4», «APFS», «NTFS»…), si se sabe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sistema_ficheros: Option<String>,
+    /// Discos físicos (uno `desconocido` si no se pudo saber).
+    pub discos: Vec<DiscoFisico>,
+}
+
+impl DiscosRuta {
+    /// Detecta los discos de `ruta` (o de su carpeta existente más cercana).
+    /// Nunca falla: lo que no se sabe sale como `desconocido`.
+    pub fn de(sistema: &dyn SistemaFicheros, ruta: &Path) -> Self {
+        // Solo `volumen` y `discos`: ni `estado` ni nada a lo que los tests
+        // de integridad inyecten fallos.
+        let sistema_ficheros = ruta
+            .ancestors()
+            .filter(|a| !a.as_os_str().is_empty())
+            .find_map(|a| sistema.volumen(a).ok())
+            .map(|v| nombre_sistema_ficheros(&v.tipo));
+        let mut discos = sistema.discos(ruta).unwrap_or_default();
+        if discos.is_empty() {
+            discos.push(DiscoFisico::desconocido("volumen:?"));
+        }
+        Self {
+            sistema_ficheros,
+            discos,
+        }
+    }
+
+    /// Descripción corta: «NVMe (LUKS, Btrfs)».
+    pub fn describir(&self) -> String {
+        copyza_io::describir(&self.discos, self.sistema_ficheros.as_deref())
+    }
+}
+
+/// Nombre de un sistema de ficheros para la interfaz.
+fn nombre_sistema_ficheros(t: &TipoSistemaFicheros) -> String {
+    match t {
+        TipoSistemaFicheros::Btrfs => "Btrfs",
+        TipoSistemaFicheros::Xfs => "XFS",
+        TipoSistemaFicheros::Ext4 => "ext4",
+        TipoSistemaFicheros::Zfs => "ZFS",
+        TipoSistemaFicheros::Bcachefs => "bcachefs",
+        TipoSistemaFicheros::Tmpfs => "tmpfs",
+        TipoSistemaFicheros::Apfs => "APFS",
+        TipoSistemaFicheros::Hfs => "HFS+",
+        TipoSistemaFicheros::Ntfs => "NTFS",
+        TipoSistemaFicheros::Refs => "ReFS",
+        TipoSistemaFicheros::Fat32 => "FAT32",
+        TipoSistemaFicheros::Exfat => "exFAT",
+        TipoSistemaFicheros::Smb => "SMB",
+        TipoSistemaFicheros::Nfs => "NFS",
+        TipoSistemaFicheros::Fuse => "FUSE",
+        TipoSistemaFicheros::Otro(nombre) => nombre,
+        _ => return format!("{t:?}").to_lowercase(),
+    }
+    .to_owned()
 }

@@ -241,6 +241,8 @@ impl Humano {
                 origenes,
                 destino,
                 reanudada,
+                discos_origenes,
+                discos_destino,
                 ..
             } => {
                 self.operacion = *operacion;
@@ -271,6 +273,23 @@ impl Humano {
                     "{negrita}{verbo}{negrita:#} {que} {prep} {destino} {gris}(tarea {id_tarea}){gris:#}",
                     gris = estilo(AnsiColor::BrightBlack)
                 ));
+                if self.detalle {
+                    // Discos físicos (Fase 2): «origen: NVMe (LUKS, Btrfs)».
+                    let gris = estilo(AnsiColor::BrightBlack);
+                    let mut vistos: Vec<String> = Vec::new();
+                    for d in discos_origenes {
+                        let t = d.describir();
+                        if !vistos.contains(&t) {
+                            vistos.push(t);
+                        }
+                    }
+                    if !vistos.is_empty() {
+                        self.linea(&format!("{gris}origen:{gris:#} {}", vistos.join("; ")));
+                    }
+                    if let Some(d) = discos_destino {
+                        self.linea(&format!("{gris}destino:{gris:#} {}", d.describir()));
+                    }
+                }
             }
             CuerpoEvento::Escaneo {
                 ficheros,

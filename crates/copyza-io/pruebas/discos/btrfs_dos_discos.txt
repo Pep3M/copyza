@@ -1,0 +1,29 @@
+# Fabricado: un Btrfs con dos dispositivos (sda1, un HDD, y nvme0n1p3) montado
+# en /almacen. mountinfo da un dispositivo anónimo (0:45) y nombra solo uno de
+# los dos; el resto sale de /sys/fs/btrfs/<fsid>/devices. Hay otro Btrfs (la
+# raíz, en nvme0n1p2) para comprobar que se elige el fsid correcto.
+f proc/self/mountinfo = 30 1 0:30 /@ / rw,relatime shared:1 - btrfs /dev/nvme0n1p2 rw,subvol=/@
+f proc/self/mountinfo = 77 30 0:45 / /almacen rw,relatime shared:40 - btrfs /dev/sda1 rw,space_cache=v2,subvolid=5,subvol=/
+l sys/class/block/sda1 -> ../../devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/sda1
+l sys/class/block/nvme0n1p2 -> ../../devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/nvme0n1p2
+l sys/class/block/nvme0n1p3 -> ../../devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/nvme0n1p3
+l sys/fs/btrfs/aaaaaaaa-1111-2222-3333-444444444444/devices/nvme0n1p2 -> ../../../../devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/nvme0n1p2
+l sys/fs/btrfs/bbbbbbbb-5555-6666-7777-888888888888/devices/sda1 -> ../../../../devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/sda1
+l sys/fs/btrfs/bbbbbbbb-5555-6666-7777-888888888888/devices/nvme0n1p3 -> ../../../../devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/nvme0n1p3
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/model = TOSHIBA HDWD110
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/dev = 8:0
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/queue/rotational = 1
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/removable = 0
+l sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/device -> ../../../0:0:0:0
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/sda1/dev = 8:1
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/sda1/partition = 1
+f sys/devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/model = Samsung SSD 980 PRO 1TB
+f sys/devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/dev = 259:0
+f sys/devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/queue/rotational = 0
+f sys/devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/queue/scheduler = [none] mq-deadline
+f sys/devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/removable = 0
+l sys/devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/device -> ../../nvme0
+f sys/devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/nvme0n1p2/dev = 259:2
+f sys/devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/nvme0n1p2/partition = 2
+f sys/devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/nvme0n1p3/dev = 259:3
+f sys/devices/pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0/nvme0n1/nvme0n1p3/partition = 3

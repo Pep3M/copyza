@@ -1,0 +1,34 @@
+# Fabricado: ext4 en un volumen lógico de LVM (dm-0, «datos-copias») sobre
+# md0 (RAID1) de dos HDD SATA (sda1 y sdb1), montado en /srv.
+f proc/self/mountinfo = 22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw
+f proc/self/mountinfo = 41 22 253:0 / /srv rw,relatime shared:21 - ext4 /dev/mapper/datos-copias rw
+l sys/dev/block/253:0 -> ../../devices/virtual/block/dm-0
+l sys/dev/block/9:0 -> ../../devices/virtual/block/md0
+l sys/class/block/dm-0 -> ../../devices/virtual/block/dm-0
+l sys/class/block/md0 -> ../../devices/virtual/block/md0
+f sys/devices/virtual/block/dm-0/dev = 253:0
+f sys/devices/virtual/block/dm-0/dm/name = datos-copias
+f sys/devices/virtual/block/dm-0/dm/uuid = LVM-8GnF3wXyQ0aJ4bc0V8aBQ6ZtM9DWG1kQyS1yGmP2Rb0sQb8tTcvHq4lVd9QwKaE7
+f sys/devices/virtual/block/dm-0/queue/rotational = 1
+l sys/devices/virtual/block/dm-0/slaves/md0 -> ../../md0
+f sys/devices/virtual/block/md0/dev = 9:0
+f sys/devices/virtual/block/md0/md/level = raid1
+f sys/devices/virtual/block/md0/queue/rotational = 1
+l sys/devices/virtual/block/md0/slaves/sda1 -> ../../../../pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/sda1
+l sys/devices/virtual/block/md0/slaves/sdb1 -> ../../../../pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/sdb1
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/model = ST4000VN008-2DR1
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/dev = 8:0
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/queue/rotational = 1
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/queue/scheduler = [bfq] mq-deadline none
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/removable = 0
+l sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/device -> ../../../0:0:0:0
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/sda1/dev = 8:1
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/sda1/partition = 1
+f sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/model = ST4000VN008-2DR1
+f sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/dev = 8:16
+f sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/queue/rotational = 1
+f sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/queue/scheduler = [bfq] mq-deadline none
+f sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/removable = 0
+l sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/device -> ../../../1:0:0:0
+f sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/sdb1/dev = 8:17
+f sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/sdb1/partition = 1

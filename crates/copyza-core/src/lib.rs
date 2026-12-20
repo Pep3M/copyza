@@ -45,8 +45,8 @@ pub use conflicto::{Decision, IdConflicto, PoliticaConflictos, Resolucion, nombr
 pub use diario::{ClaveRuta, Diario, EstadoFichero, Registro, ResumenDiario, VERSION_DIARIO};
 pub use error::{CodigoSugerencia, ErrorCopia, ErrorMotor, Etapa, Sugerencia, TipoError};
 pub use evento::{
-    CuerpoEvento, DatosLado, EstadoTarea, Evento, Fase, MetricasMotor, Progreso, TipoAviso,
-    VERSION_EVENTOS,
+    CuerpoEvento, DatosLado, DiscosRuta, EstadoTarea, Evento, Fase, MetricasMotor, Progreso,
+    TipoAviso, VERSION_EVENTOS,
 };
 pub use informe::{Informe, Resultado, ResumenAcciones};
 pub use mando::Mando;
@@ -63,4 +63,6 @@ pub use ruta::RutaEvento;
 
 // Tipos de los crates de abajo que aparecen en la API pública.
 pub use copyza_hash::{Algoritmo, Huella};
-pub use copyza_io::{OpcionesMetadatos, Operacion as OperacionIo};
+pub use copyza_io::{
+    ClaseDisco, DiscoFisico, IdDisco, OpcionesMetadatos, Operacion as OperacionIo,
+};

@@ -1,0 +1,7 @@
+# Fabricado: NFS, sshfs, un FUSE local (gocryptfs) y un SMB montado en una
+# ruta con espacio (escapado como \040 en mountinfo).
+f proc/self/mountinfo = 22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw
+f proc/self/mountinfo = 120 22 0:55 / /mnt/nas rw,relatime shared:60 - nfs4 nas.local:/exportado rw,vers=4.2
+f proc/self/mountinfo = 121 22 0:56 / /mnt/remoto rw,nosuid,nodev,relatime shared:61 - fuse.sshfs usuario@servidor:/home/usuario rw,user_id=1000
+f proc/self/mountinfo = 122 22 0:57 / /mnt/cifrado rw,nosuid,nodev,relatime shared:62 - fuse.gocryptfs /home/usuario/.cifrado rw,user_id=1000
+f proc/self/mountinfo = 123 22 0:58 / /mnt/con\040espacio rw,relatime shared:63 - cifs //servidor/comun rw,vers=3.1.1

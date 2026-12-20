@@ -412,6 +412,8 @@ impl Contexto {
             accion,
             motivo,
             texto: motivo.texto().to_owned(),
+            clase_origen: None,
+            clase_destino: None,
         });
     }
 

@@ -318,6 +318,8 @@ fn coordinar(
         backend: ctx.backend.nombre().to_owned(),
         hilos: u32::try_from(hilos).unwrap_or(u32::MAX),
         diario: None,
+        discos_origenes: Vec::new(),
+        discos_destino: None,
     });
     let (tx, rx) = bounded::<Item>(4 * hilos);
     let mut hs: Vec<JoinHandle<Option<()>>> = Vec::new();

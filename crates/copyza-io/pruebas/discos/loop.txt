@@ -1,0 +1,23 @@
+# Fabricado: tres loop. loop0 con una imagen en /tmp (tmpfs) montada en
+# /mnt/imagen; loop1 con una imagen ya borrada en /home (ext4 en sda1, HDD)
+# montada en /mnt/otra; loop2 sin backing_file montado en /mnt/rota.
+f proc/self/mountinfo = 22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw
+f proc/self/mountinfo = 23 22 8:1 / /home rw,relatime shared:2 - ext4 /dev/sda1 rw
+f proc/self/mountinfo = 24 22 0:40 / /tmp rw,nosuid,nodev shared:3 - tmpfs tmpfs rw
+f proc/self/mountinfo = 90 22 7:0 / /mnt/imagen rw,relatime shared:50 - ext4 /dev/loop0 rw
+f proc/self/mountinfo = 91 22 7:1 / /mnt/otra rw,relatime shared:51 - xfs /dev/loop1 rw
+f proc/self/mountinfo = 92 22 7:2 / /mnt/rota rw,relatime shared:52 - ext4 /dev/loop2 rw
+l sys/dev/block/7:0 -> ../../devices/virtual/block/loop0
+l sys/dev/block/7:1 -> ../../devices/virtual/block/loop1
+l sys/dev/block/7:2 -> ../../devices/virtual/block/loop2
+l sys/dev/block/8:1 -> ../../devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/sda1
+f sys/devices/virtual/block/loop0/dev = 7:0
+f sys/devices/virtual/block/loop0/loop/backing_file = /tmp/ext4.img
+f sys/devices/virtual/block/loop0/queue/rotational = 0
+f sys/devices/virtual/block/loop1/dev = 7:1
+f sys/devices/virtual/block/loop1/loop/backing_file = /home/usuario/xfs.img (deleted)
+f sys/devices/virtual/block/loop2/dev = 7:2
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/dev = 8:0
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/queue/rotational = 1
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/sda1/dev = 8:1
+f sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/sda1/partition = 1

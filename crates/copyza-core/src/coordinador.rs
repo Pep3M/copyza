@@ -616,6 +616,18 @@ fn coordinar(
         backend: ctx.backend.nombre().to_owned(),
         hilos: u32::try_from(n).unwrap_or(u32::MAX),
         diario: diario.as_ref().map(|d| RutaEvento(d.ruta().to_path_buf())),
+        discos_origenes: ctx
+            .peticion
+            .origenes
+            .iter()
+            .map(|o| crate::DiscosRuta::de(&*ctx.sistema, o))
+            .collect(),
+        discos_destino: Some(crate::DiscosRuta::de(
+            &*ctx.sistema,
+            match &ctx.peticion.destino {
+                Destino::Carpeta(d) | Destino::Ruta(d) => d,
+            },
+        )),
     });
 
     // Canales (§2.1). Todos acotados salvo el de reinyección al planificador
