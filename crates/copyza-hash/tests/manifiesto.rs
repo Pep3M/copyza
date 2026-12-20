@@ -260,9 +260,12 @@ fn rutas_para(herramienta: &str) -> Vec<Vec<u8>> {
     rutas_raras()
         .into_iter()
         .filter(|r| {
-            // `b3sum` cambia los bytes que no son UTF-8 por U+FFFD y
-            // luego no puede comprobarlos.
-            herramienta != "b3sum" || std::str::from_utf8(r).is_ok()
+            // Los nombres que no son UTF-8 se quedan fuera: APFS (macOS) no los
+            // admite, `b3sum` los cambia por U+FFFD y `sha256sum` hace lo mismo
+            // según la versión y el locale. Su ida y vuelta por el manifiesto se
+            // prueba aparte, sin herramientas externas.
+            let _ = herramienta;
+            std::str::from_utf8(r).is_ok()
         })
         .collect()
 }

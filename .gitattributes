@@ -1,0 +1,2 @@
+# Los manifiestos de prueba deben conservar sus finales de línea exactos en Windows.
+crates/copyza-hash/tests/datos/** -text

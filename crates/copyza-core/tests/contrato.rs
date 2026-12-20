@@ -9,8 +9,10 @@ use std::path::PathBuf;
 
 use copyza_core::{
     CuerpoEvento, Destino, ErrorCopia, Etapa, Evento, Motor, Opciones, Operacion, Peticion,
-    RutaEvento, VERSION_EVENTOS, nombre_alternativo,
+    VERSION_EVENTOS, nombre_alternativo,
 };
+#[cfg(unix)]
+use copyza_core::RutaEvento;
 
 fn json(cuerpo: CuerpoEvento) -> serde_json::Value {
     let e = Evento {
