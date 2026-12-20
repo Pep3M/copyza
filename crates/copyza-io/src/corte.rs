@@ -12,11 +12,18 @@ pub fn terminar_en_seco() -> ! {
     #[cfg(unix)]
     {
         // SAFETY: getpid no tiene precondiciones y kill con el pid propio y
-        // una señal válida tampoco; SIGKILL no se puede capturar ni ignorar,
-        // así que el proceso no vuelve de aquí.
+        // una señal válida tampoco. SIGKILL no se puede capturar ni ignorar.
         unsafe {
             libc::kill(libc::getpid(), libc::SIGKILL);
         }
+        // En un proceso con varios hilos, `kill` puede volver antes de que
+        // llegue la señal (en macOS pasa: la CI vio SIGABRT de vez en
+        // cuando). Este hilo espera a que llegue en lugar de seguir hasta un
+        // `abort()`.
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        }
     }
+    #[cfg(not(unix))]
     std::process::abort()
 }
