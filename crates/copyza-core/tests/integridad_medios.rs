@@ -483,10 +483,18 @@ fn eio_al_sincronizar_la_carpeta_falla_la_tarea_sin_perder_nada() {
         let e = Escenario::nuevo();
         let interior =
             Arc::new(SistemaStd::nuevo().con_volumen(&e.d, SistemaStd::volumen_generico(31_337)));
-        let sistema = SistemaConFallos::nuevo(interior.clone()).con(Regla::nueva(
-            OpFallo::SincronizarCarpeta,
-            Efecto::Error(io::ErrorKind::Other),
-        ));
+        // Con sincronización agrupada, las carpetas se hacen duraderas con la
+        // sincronización del volumen; si falla, el diario cae a la de cada
+        // carpeta, que también falla.
+        let sistema = SistemaConFallos::nuevo(interior.clone())
+            .con(Regla::nueva(
+                OpFallo::SincronizarCarpeta,
+                Efecto::Error(io::ErrorKind::Other),
+            ))
+            .con(Regla::nueva(
+                OpFallo::SincronizarVolumen,
+                Efecto::Error(io::ErrorKind::Other),
+            ));
         let m = Motor::con(Arc::new(BackendStd::nuevo()), Arc::new(sistema));
         let (_, r) = ejecutar(m.iniciar(e.peticion(operacion)).expect("inicia"));
         assert!(

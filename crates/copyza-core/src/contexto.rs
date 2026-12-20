@@ -93,8 +93,16 @@ pub(crate) struct Contadores {
     pub cola_escaneo: AtomicI64,
     pub cola_ejecucion: AtomicI64,
     pub cola_verificacion: AtomicI64,
+    /// Ficheros escritos en el sincronizador (sincronización agrupada).
+    pub cola_sincronizacion: AtomicI64,
     pub cola_diario: AtomicI64,
     pub ejecutores_activos: AtomicU64,
+    /// Pausas por falta de espacio cuyo `espacio_insuficiente` falta por
+    /// emitir: se emiten cuando ningún ejecutor tiene un lote entre manos (ver
+    /// `ejecutor::emitir_espacio_si_toca`). Es un contador y no un `bool`:
+    /// cada pausa tiene su evento aunque la siguiente llegue antes de emitir
+    /// el de la anterior.
+    pub espacio_pendiente: AtomicU64,
     pub verificadores_activos: AtomicU64,
     /// Entradas despachadas por el planificador a los ejecutores y aún sin
     /// resolver (copiando, en reintento, verificando o camino del diario). El
@@ -187,6 +195,9 @@ pub(crate) struct Escrito {
     pub pieza: Pieza,
     pub huella: Option<Huella>,
     pub via: Via,
+    /// El ejecutor ya lo sincronizó (`fsync` propio): no espera a ningún
+    /// grupo del sincronizador.
+    pub sincronizado: bool,
 }
 
 /// Lo que se cuenta cuando el diario confirma un mensaje.
@@ -281,6 +292,9 @@ pub(crate) struct Contexto {
     /// Orígenes que no se escanean: al reanudar un `mover`, los que ya no
     /// existen y el diario da enteros por movidos (§4.3).
     pub origenes_movidos: HashSet<u16>,
+    /// Sincronización agrupada: si está activa y qué renombrados ya son
+    /// duraderos ([`crate::sincronizador`]).
+    pub sinc: crate::sincronizador::EstadoSincronizacion,
     #[cfg(feature = "pruebas")]
     pub fallos: Option<Arc<crate::pruebas::PuntosDeFallo>>,
 }

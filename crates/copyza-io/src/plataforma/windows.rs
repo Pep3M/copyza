@@ -1055,3 +1055,24 @@ pub(crate) fn copiar_metadatos(
     }
     Ok(informe)
 }
+
+// ---- Sincronización agrupada (Fase 2, paquete A) ----
+
+/// Sin ser administrador no se puede abrir el volumen para
+/// `FlushFileBuffers`: cada fichero por su cuenta.
+pub(crate) fn sincronizacion_volumen(_ruta: &Path) -> crate::SincronizacionVolumen {
+    crate::SincronizacionVolumen::No
+}
+
+pub(crate) fn sincronizar_volumen(_ruta: &Path) -> io::Result<()> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
+/// `FlushFileBuffers` (exige abrir con permiso de escritura).
+pub(crate) fn sincronizar_fichero(ruta: &Path) -> io::Result<()> {
+    sincronizar_ruta(ruta)
+}
+
+pub(crate) fn adelantar_escritura(_ruta: &Path) -> io::Result<()> {
+    Ok(())
+}

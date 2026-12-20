@@ -11,8 +11,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use copyza_io::{
-    Backend, ClaseError, ErrorIo, InfoVolumen, Operacion as OperacionIo, SistemaFicheros,
-    TipoEntrada,
+    Backend, ClaseError, ErrorIo, InfoVolumen, Operacion as OperacionIo, SincronizacionVolumen,
+    SistemaFicheros, TipoEntrada,
 };
 use crossbeam_channel::{bounded, unbounded};
 
@@ -23,11 +23,12 @@ use crate::ejecutor::{Salidas, ejecutor, verificador};
 use crate::escaner::escanear;
 use crate::hilo_diario::hilo_diario;
 use crate::planificador::{CarpetaPlan, Planificador};
+use crate::sincronizador::sincronizador;
 use crate::util::{ahora_ms, bloquear};
 use crate::{
     CuerpoEvento, Destino, Diario, ErrorMotor, EstadoTarea, Fase, IdTarea, Informe, Mando,
     MetricasMotor, Operacion, PREFIJO_TEMPORAL, Peticion, Progreso, Registro, Resultado,
-    RutaEvento, Tarea, TipoAviso, carpeta_diarios_por_defecto, es_temporal,
+    RutaEvento, Sincronizacion, Tarea, TipoAviso, carpeta_diarios_por_defecto, es_temporal,
 };
 
 /// Lo que el motor presta a cada tarea.
@@ -350,6 +351,7 @@ pub(crate) fn nuevo_contexto(
         aviso_cache: AtomicBool::new(false),
         destino_raiz,
         origenes_movidos: HashSet::new(),
+        sinc: Default::default(),
         #[cfg(feature = "pruebas")]
         fallos: piezas.fallos,
     }
@@ -508,6 +510,7 @@ impl Muestreo {
                 } else {
                     op.hilos_verificacion
                 },
+                cola_sincronizacion: ctx.sinc.agrupada().then(|| cola(&c.cola_sincronizacion)),
             },
         }
     }
@@ -637,6 +640,12 @@ fn coordinar(
     let (tx_ver, rx_ver) = bounded::<Escrito>(2 * m);
     let (tx_dia, rx_dia) = bounded::<Confirmacion>(8_192);
     let (tx_rei, rx_rei) = unbounded::<Entrada>();
+    // Sincronización agrupada (fase2 §3.1): hay sincronizador entre
+    // ejecutores y verificadores si se pide y el destino lo admite.
+    let agrupada = !simular
+        && op.sincronizacion == Sincronizacion::Agrupada
+        && ctx.sistema.sincronizacion_volumen(&prep.base) != SincronizacionVolumen::No;
+    ctx.sinc.activar(agrupada);
 
     let mut otros: Vec<JoinHandle<Option<()>>> = Vec::new();
     let mut error_lanzar = None;
@@ -669,11 +678,25 @@ fn coordinar(
                 &mut error_lanzar,
             );
         }
+        let tx_escritos = if agrupada {
+            let (tx_sin, rx_sin) = bounded::<Escrito>(2 * n);
+            let (c, tv, s) = (Arc::clone(&ctx), tx_ver.clone(), salidas.clone());
+            guardar(
+                lanzar_hilo("sincronizador", &ctx, move || {
+                    sincronizador(&c, rx_sin, tv, s)
+                }),
+                &mut otros,
+                &mut error_lanzar,
+            );
+            tx_sin
+        } else {
+            tx_ver.clone()
+        };
         for i in 0..n {
             let (c, rx, tv, s) = (
                 Arc::clone(&ctx),
                 rx_lot.clone(),
-                tx_ver.clone(),
+                tx_escritos.clone(),
                 salidas.clone(),
             );
             guardar(
@@ -684,6 +707,7 @@ fn coordinar(
                 &mut error_lanzar,
             );
         }
+        drop(tx_escritos);
         Some(tx_lot)
     };
     drop((rx_ver, rx_lot, tx_rei, tx_ver));

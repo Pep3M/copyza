@@ -37,7 +37,9 @@ pub use metadatos::{
     EstadoEntrada, InformeMetadatos, OpcionesMetadatos, ParteMetadatos, TipoEntrada,
 };
 pub use nombres::{clave_sin_mayusculas, validar_nombre, validar_ruta};
-pub use sistema::{EntradaCarpeta, Reemplazo, SistemaFicheros, SistemaNativo};
+pub use sistema::{
+    EntradaCarpeta, Reemplazo, SincronizacionVolumen, SistemaFicheros, SistemaNativo,
+};
 pub use trabajo::{Control, Estrategia, Hecho, IdTrabajo, Lectura, Observador, Trabajo, Via};
 pub use volumen::{IdVolumen, InfoVolumen, ReglasNombres, TipoSistemaFicheros};
 

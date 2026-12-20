@@ -26,8 +26,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use copyza_io::{
     Backend, Capacidades, EntradaCarpeta, ErrorIo, EstadoEntrada, Hecho, IdTrabajo, IdVolumen,
     InfoVolumen, InformeMetadatos, Lectura, Observador, OpcionesMetadatos, Operacion,
-    ParteMetadatos, PoolDeBuffers, Reemplazo, ReglasNombres, SistemaFicheros, Soporte, TipoEntrada,
-    TipoSistemaFicheros, Trabajo, Via,
+    ParteMetadatos, PoolDeBuffers, Reemplazo, ReglasNombres, SincronizacionVolumen,
+    SistemaFicheros, Soporte, TipoEntrada, TipoSistemaFicheros, Trabajo, Via,
 };
 use serde::{Deserialize, Serialize};
 
@@ -48,7 +48,14 @@ pub enum PuntoDeFallo {
     /// Datos escritos, antes del `fsync`. El `fsync` lo hace el backend dentro
     /// de `copiar_lote`, así que el motor solo puede cortar justo después de
     /// que vuelva: el temporal está completo pero sin verificar ni renombrar.
+    /// Con sincronización agrupada, el temporal no está sincronizado.
     AntesDeSincronizar,
+    /// Sincronización agrupada: grupo de temporales completos, antes de
+    /// sincronizarlo (`syncfs`).
+    AntesDeSincronizarGrupo,
+    /// Sincronización agrupada: grupo sincronizado, antes de verificarlo y
+    /// renombrarlo.
+    TrasSincronizarGrupo,
     /// Tras verificar, antes de los metadatos y el renombrado.
     AntesDeRenombrar,
     /// Renombrado, antes del `fsync` de la carpeta.
@@ -63,9 +70,11 @@ pub enum PuntoDeFallo {
 
 impl PuntoDeFallo {
     /// Todos los puntos, en orden del ciclo de vida.
-    pub const TODOS: [Self; 7] = [
+    pub const TODOS: [Self; 9] = [
         Self::MitadDeEscritura,
         Self::AntesDeSincronizar,
+        Self::AntesDeSincronizarGrupo,
+        Self::TrasSincronizarGrupo,
         Self::AntesDeRenombrar,
         Self::TrasRenombrar,
         Self::AntesDeConfirmarDiario,
@@ -78,6 +87,8 @@ impl PuntoDeFallo {
         match self {
             Self::MitadDeEscritura => "mitad_de_escritura",
             Self::AntesDeSincronizar => "antes_de_sincronizar",
+            Self::AntesDeSincronizarGrupo => "antes_de_sincronizar_grupo",
+            Self::TrasSincronizarGrupo => "tras_sincronizar_grupo",
             Self::AntesDeRenombrar => "antes_de_renombrar",
             Self::TrasRenombrar => "tras_renombrar",
             Self::AntesDeConfirmarDiario => "antes_de_confirmar_diario",
@@ -180,9 +191,17 @@ fn estado_de(m: &fs::Metadata) -> EstadoEntrada {
 /// Sistema de ficheros mínimo con `std::fs`. Los volúmenes se pueden
 /// sustituir por prefijo de ruta ([`SistemaStd::con_volumen`]) para simular
 /// FAT32, destinos sin mayúsculas o volúmenes distintos.
+///
+/// Sincronización agrupada: por defecto dice tener sincronización de volumen
+/// completa ([`SincronizacionVolumen::Completa`]) pero
+/// [`SistemaFicheros::sincronizar_volumen`] no hace nada (std no tiene
+/// `syncfs`): basta para los cortes de estos tests, que son pánicos dentro
+/// del proceso y dejan la caché del sistema como está. Se puede elegir otro
+/// modo con [`SistemaStd::con_sincronizacion`].
 #[derive(Debug, Default)]
 pub struct SistemaStd {
     volumenes: Vec<(PathBuf, InfoVolumen)>,
+    sincronizacion: Option<SincronizacionVolumen>,
 }
 
 impl SistemaStd {
@@ -195,6 +214,12 @@ impl SistemaStd {
     /// `volumen` de [`SistemaFicheros::estado`]).
     pub fn con_volumen(mut self, prefijo: impl Into<PathBuf>, info: InfoVolumen) -> Self {
         self.volumenes.push((prefijo.into(), info));
+        self
+    }
+
+    /// Qué responde a [`SistemaFicheros::sincronizacion_volumen`].
+    pub fn con_sincronizacion(mut self, modo: SincronizacionVolumen) -> Self {
+        self.sincronizacion = Some(modo);
         self
     }
 
@@ -381,6 +406,27 @@ impl SistemaFicheros for SistemaStd {
             }
         }
         Ok(informe)
+    }
+
+    // ---- Sincronización agrupada (Fase 2, paquete A) ----
+
+    fn sincronizacion_volumen(&self, _ruta: &Path) -> SincronizacionVolumen {
+        self.sincronizacion
+            .unwrap_or(SincronizacionVolumen::Completa)
+    }
+
+    fn sincronizar_volumen(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        fs::symlink_metadata(ruta)
+            .map(|_| ())
+            .map_err(io_err(Operacion::Sincronizar, ruta))
+    }
+
+    fn sincronizar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        OpenOptions::new()
+            .write(true)
+            .open(ruta)
+            .and_then(|f| f.sync_data())
+            .map_err(io_err(Operacion::Sincronizar, ruta))
     }
 }
 
@@ -619,6 +665,10 @@ pub enum OpFallo {
     BorrarFichero,
     /// `SistemaFicheros::sincronizar_carpeta`.
     SincronizarCarpeta,
+    /// `SistemaFicheros::sincronizar_volumen`.
+    SincronizarVolumen,
+    /// `SistemaFicheros::sincronizar_fichero`.
+    SincronizarFichero,
     /// `SistemaFicheros::crear_carpeta`.
     CrearCarpeta,
     /// `SistemaFicheros::copiar_metadatos` (la ruta es el destino).
@@ -801,6 +851,28 @@ impl SistemaFicheros for SistemaConFallos {
         self.reglas
             .comprobar(OpFallo::Metadatos, Operacion::Metadatos, destino)?;
         self.interior.copiar_metadatos(origen, destino, opciones)
+    }
+
+    // ---- Sincronización agrupada (Fase 2, paquete A) ----
+
+    fn sincronizacion_volumen(&self, ruta: &Path) -> SincronizacionVolumen {
+        self.interior.sincronizacion_volumen(ruta)
+    }
+
+    fn sincronizar_volumen(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        self.reglas
+            .comprobar(OpFallo::SincronizarVolumen, Operacion::Sincronizar, ruta)?;
+        self.interior.sincronizar_volumen(ruta)
+    }
+
+    fn sincronizar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        self.reglas
+            .comprobar(OpFallo::SincronizarFichero, Operacion::Sincronizar, ruta)?;
+        self.interior.sincronizar_fichero(ruta)
+    }
+
+    fn adelantar_escritura(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        self.interior.adelantar_escritura(ruta)
     }
 }
 

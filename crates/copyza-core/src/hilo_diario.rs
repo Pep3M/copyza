@@ -11,23 +11,46 @@
 //!
 //! Así, todo lo anotado como hecho está entero en el disco, y un origen nunca
 //! se borra sin que su destino esté confirmado.
+//!
+//! Con sincronización agrupada (`docs/diseno/fase2.md` §3.1) el paso 1 cambia:
+//! en vez de `fsync` de cada carpeta, cada confirmación recibe una marca del
+//! reloj de [`crate::sincronizador::EstadoSincronizacion`] y espera a que una
+//! sincronización completa de su volumen **empezada después** termine (la
+//! del grupo siguiente del sincronizador, casi siempre). Se confirman en orden
+//! las que ya están cubiertas; si la más antigua lleva esperando
+//! [`ESPERA_COBERTURA`], si su volumen no tiene sincronización completa o si
+//! ya no llega nada más, el hilo sincroniza él mismo (`syncfs`, o `fsync` de
+//! las carpetas donde no la hay) y confirma todo lo pendiente.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use copyza_io::ClaseError;
+use copyza_io::{ClaseError, IdVolumen, SincronizacionVolumen};
 use crossbeam_channel::{Receiver, RecvTimeoutError};
 
 use crate::contexto::{BorrarOrigen, Confirmacion, Contexto, punto_de_fallo};
 use crate::seguridad::madre;
+use crate::sincronizador::volumen_de;
 use crate::{ClaveRuta, Diario, ErrorCopia, ErrorMotor, Etapa, Registro, TipoError};
 
 const VENTANA: Duration = Duration::from_millis(50);
 const MAX_GRUPO: usize = 256;
+/// Con sincronización agrupada: mensajes por vuelta como máximo.
+const MAX_GRUPO_AGRUPADA: usize = 4096;
+/// Con sincronización agrupada: cuánto espera la confirmación más antigua a
+/// que la cubra el sincronizador antes de que el diario sincronice él mismo.
+const ESPERA_COBERTURA: Duration = Duration::from_millis(500);
+/// Con sincronización agrupada: confirmaciones pendientes de cobertura que
+/// hacen que el diario sincronice él mismo.
+const MAX_PENDIENTES: usize = 32_768;
 
 pub(crate) fn hilo_diario(ctx: &Contexto, diario: &Diario, rx: Receiver<Confirmacion>) {
+    if ctx.sinc.agrupada() {
+        hilo_diario_agrupado(ctx, diario, &rx);
+        return;
+    }
     let mut posteriores: Vec<Registro> = Vec::new();
     let mut abierto = true;
     while abierto || !posteriores.is_empty() {
@@ -63,7 +86,7 @@ pub(crate) fn hilo_diario(ctx: &Contexto, diario: &Diario, rx: Receiver<Confirma
         if grupo.is_empty() && posteriores.is_empty() {
             continue;
         }
-        if !confirmar_grupo(ctx, diario, grupo, &mut posteriores) {
+        if !confirmar_grupo(ctx, diario, grupo, &mut posteriores, true) {
             // Error de la tarea: se siguen recibiendo mensajes para que nadie
             // se quede bloqueado, pero ya no se anota ni se borra nada.
             for _ in rx.iter() {}
@@ -72,23 +95,200 @@ pub(crate) fn hilo_diario(ctx: &Contexto, diario: &Diario, rx: Receiver<Confirma
     }
 }
 
+/// Una confirmación esperando a que sus carpetas sean duraderas.
+struct Pendiente {
+    marca: u64,
+    llegada: Instant,
+    conf: Confirmacion,
+}
+
+fn carpetas_de(c: &Confirmacion) -> impl Iterator<Item = &PathBuf> {
+    c.sincronizar.iter().filter(|p| !p.as_os_str().is_empty())
+}
+
+fn hilo_diario_agrupado(ctx: &Contexto, diario: &Diario, rx: &Receiver<Confirmacion>) {
+    let mut pendientes: VecDeque<Pendiente> = VecDeque::new();
+    let mut posteriores: Vec<Registro> = Vec::new();
+    let mut volumenes: HashMap<PathBuf, Option<IdVolumen>> = HashMap::new();
+    let mut abierto = true;
+    while abierto || !pendientes.is_empty() || !posteriores.is_empty() {
+        if abierto {
+            let primero = if pendientes.is_empty() && posteriores.is_empty() {
+                rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            } else {
+                rx.recv_timeout(VENTANA)
+            };
+            let antes = pendientes.len();
+            let anotar = |pendientes: &mut VecDeque<Pendiente>, conf: Confirmacion| {
+                pendientes.push_back(Pendiente {
+                    marca: ctx.sinc.marca(),
+                    llegada: Instant::now(),
+                    conf,
+                });
+            };
+            match primero {
+                Ok(c) => {
+                    anotar(&mut pendientes, c);
+                    let limite = Instant::now() + VENTANA;
+                    loop {
+                        match rx.recv_deadline(limite) {
+                            Ok(c) => anotar(&mut pendientes, c),
+                            Err(RecvTimeoutError::Timeout) => break,
+                            Err(RecvTimeoutError::Disconnected) => {
+                                abierto = false;
+                                break;
+                            }
+                        }
+                        if pendientes.len() - antes >= MAX_GRUPO_AGRUPADA {
+                            break;
+                        }
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => abierto = false,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            ctx.c
+                .cola_diario
+                .fetch_sub((pendientes.len() - antes) as i64, Ordering::Relaxed);
+        }
+        // Prefijo ya cubierto (en orden: nada se anota antes que lo que
+        // llegó antes).
+        let mut listos = 0;
+        let mut forzar = !abierto || pendientes.len() >= MAX_PENDIENTES;
+        for p in &pendientes {
+            match cobertura(ctx, &mut volumenes, p) {
+                Cobertura::Cubierta => listos += 1,
+                Cobertura::Esperar => {
+                    forzar |= p.llegada.elapsed() >= ESPERA_COBERTURA;
+                    break;
+                }
+                Cobertura::Nunca => {
+                    forzar = true;
+                    break;
+                }
+            }
+        }
+        if forzar && listos < pendientes.len() {
+            if !sincronizar_propio(ctx, &mut volumenes, pendientes.iter().skip(listos)) {
+                for _ in rx.iter() {}
+                return;
+            }
+            listos = pendientes.len();
+        }
+        if listos == 0 && posteriores.is_empty() {
+            continue;
+        }
+        let grupo: Vec<Confirmacion> = pendientes.drain(..listos).map(|p| p.conf).collect();
+        if !confirmar_grupo(ctx, diario, grupo, &mut posteriores, false) {
+            for _ in rx.iter() {}
+            return;
+        }
+    }
+}
+
+enum Cobertura {
+    /// Ya es duradera.
+    Cubierta,
+    /// La cubrirá la siguiente sincronización completa de su volumen.
+    Esperar,
+    /// Ninguna sincronización del sincronizador la cubrirá (volumen sin
+    /// sincronización completa, o carpeta que no se puede mirar).
+    Nunca,
+}
+
+fn cobertura(
+    ctx: &Contexto,
+    volumenes: &mut HashMap<PathBuf, Option<IdVolumen>>,
+    p: &Pendiente,
+) -> Cobertura {
+    let mut r = Cobertura::Cubierta;
+    for c in carpetas_de(&p.conf) {
+        let Some(v) = volumen_de(ctx, volumenes, c) else {
+            return Cobertura::Nunca;
+        };
+        if ctx.sinc.modo(ctx, v, c) != SincronizacionVolumen::Completa {
+            return Cobertura::Nunca;
+        }
+        if !ctx.sinc.cubierta(v, p.marca) {
+            r = Cobertura::Esperar;
+        }
+    }
+    r
+}
+
+/// El propio hilo del diario hace duraderas las carpetas de `pendientes`:
+/// una sincronización de volumen donde la hay completa; si no (o si falla),
+/// `fsync` de cada carpeta y, en macOS, un `F_FULLFSYNC` por volumen.
+/// `false` si no se pudo (error de la tarea).
+fn sincronizar_propio<'a>(
+    ctx: &Contexto,
+    volumenes: &mut HashMap<PathBuf, Option<IdVolumen>>,
+    pendientes: impl Iterator<Item = &'a Pendiente>,
+) -> bool {
+    let carpetas: BTreeSet<PathBuf> = pendientes
+        .flat_map(|p| carpetas_de(&p.conf).cloned())
+        .collect();
+    let mut por_volumen: Vec<(Option<IdVolumen>, Vec<PathBuf>)> = Vec::new();
+    for c in carpetas {
+        let v = volumen_de(ctx, volumenes, &c);
+        match por_volumen.iter_mut().find(|(x, _)| *x == v) {
+            Some((_, l)) => l.push(c),
+            None => por_volumen.push((v, vec![c])),
+        }
+    }
+    for (v, lista) in por_volumen {
+        let Some(primera) = lista.first() else {
+            continue;
+        };
+        let modo = v.map_or(SincronizacionVolumen::No, |v| {
+            ctx.sinc.modo(ctx, v, primera)
+        });
+        if let (SincronizacionVolumen::Completa, Some(v)) = (modo, v) {
+            let inicio = ctx.sinc.marca();
+            if ctx.sistema.sincronizar_volumen(primera).is_ok() {
+                ctx.sinc.cubrir(v, inicio);
+                continue;
+            }
+            // Si falla, carpeta a carpeta (y su error, si lo hay, es de la
+            // tarea, como en la Fase 1).
+        }
+        for c in &lista {
+            if let Err(e) = ctx.sistema.sincronizar_carpeta(c) {
+                ctx.error_fatal(ErrorMotor::Io(e));
+                return false;
+            }
+        }
+        if modo == SincronizacionVolumen::CacheDelDisco
+            && let Err(e) = ctx.sistema.sincronizar_volumen(primera)
+            && !matches!(
+                e.clase(),
+                ClaseError::NoImplementado | ClaseError::NoSoportado
+            )
+        {
+            ctx.error_fatal(ErrorMotor::Io(e));
+            return false;
+        }
+    }
+    true
+}
+
 fn confirmar_grupo(
     ctx: &Contexto,
     diario: &Diario,
     mut grupo: Vec<Confirmacion>,
     posteriores: &mut Vec<Registro>,
+    sincronizar_carpetas: bool,
 ) -> bool {
-    let carpetas: BTreeSet<PathBuf> = grupo
-        .iter()
-        .flat_map(|c| c.sincronizar.iter().cloned())
-        .filter(|p| !p.as_os_str().is_empty())
-        .collect();
-    for c in &carpetas {
-        if let Err(e) = ctx.sistema.sincronizar_carpeta(c) {
-            // Sin `fsync` de la carpeta no se puede garantizar la
-            // reanudación: error de la tarea.
-            ctx.error_fatal(ErrorMotor::Io(e));
-            return false;
+    if sincronizar_carpetas {
+        let carpetas: BTreeSet<PathBuf> =
+            grupo.iter().flat_map(|c| carpetas_de(c).cloned()).collect();
+        for c in &carpetas {
+            if let Err(e) = ctx.sistema.sincronizar_carpeta(c) {
+                // Sin `fsync` de la carpeta no se puede garantizar la
+                // reanudación: error de la tarea.
+                ctx.error_fatal(ErrorMotor::Io(e));
+                return false;
+            }
         }
     }
     punto_de_fallo!(ctx, AntesDeConfirmarDiario);

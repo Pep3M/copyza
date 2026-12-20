@@ -339,3 +339,52 @@ pub(crate) fn copiar_metadatos(
     }
     Ok(informe)
 }
+
+// ---- Sincronización agrupada (Fase 2, paquete A) ----
+
+/// `syncfs` llega al almacenamiento en los sistemas de ficheros locales del
+/// núcleo. En FUSE (ntfs-3g, sshfs…) y en red no: allí, fichero a fichero.
+pub(crate) fn sincronizacion_volumen(ruta: &Path) -> crate::SincronizacionVolumen {
+    match rustix::fs::statfs(ruta).map(|s| tipo_por_magia(magia(&s))) {
+        Ok(
+            TipoSistemaFicheros::Btrfs
+            | TipoSistemaFicheros::Xfs
+            | TipoSistemaFicheros::Ext4
+            | TipoSistemaFicheros::Zfs
+            | TipoSistemaFicheros::Bcachefs
+            | TipoSistemaFicheros::Tmpfs
+            | TipoSistemaFicheros::Fat32
+            | TipoSistemaFicheros::Exfat
+            | TipoSistemaFicheros::Ntfs,
+        ) => crate::SincronizacionVolumen::Completa,
+        _ => crate::SincronizacionVolumen::No,
+    }
+}
+
+/// `syncfs` del sistema de ficheros de `ruta`. Informa de los errores de
+/// escritura diferida que nadie haya visto aún (desde Linux 5.8).
+pub(crate) fn sincronizar_volumen(ruta: &Path) -> io::Result<()> {
+    let f = File::open(ruta)?;
+    rustix::fs::syncfs(&f).map_err(Into::into)
+}
+
+/// `fdatasync`: datos y tamaño (lo que hace falta para leerlo tras un corte).
+pub(crate) fn sincronizar_fichero(ruta: &Path) -> io::Result<()> {
+    let f = File::open(ruta)?;
+    rustix::fs::fdatasync(&f).map_err(Into::into)
+}
+
+/// `sync_file_range(SYNC_FILE_RANGE_WRITE)` del fichero entero: arranca la
+/// escritura sin esperarla.
+pub(crate) fn adelantar_escritura(ruta: &Path) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let f = File::open(ruta)?;
+    // SAFETY: `f` es un descriptor válido mientras dura la llamada;
+    // `sync_file_range` no toca memoria del proceso.
+    let r = unsafe { libc::sync_file_range(f.as_raw_fd(), 0, 0, libc::SYNC_FILE_RANGE_WRITE) };
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}

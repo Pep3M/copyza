@@ -6,8 +6,11 @@
 //! Invariantes de seguridad de esta etapa (§3.1):
 //! 1. Los datos solo se escriben en un **temporal** de la tarea, en la misma
 //!    carpeta que el destino final.
-//! 2. El temporal se sincroniza (`fsync`, lo hace el backend) y se **verifica**
-//!    (relectura sin caché contra la huella del origen) antes de nada más.
+//! 2. El temporal se sincroniza (`fsync` del backend con
+//!    `Sincronizacion::PorFichero` o en ficheros ≥ 64 MiB; si no, por grupos en
+//!    [`crate::sincronizador`], que está entre ejecutores y verificadores) y
+//!    se **verifica** (relectura sin caché contra la huella del origen)
+//!    después, antes de nada más.
 //! 3. Los metadatos se aplican al temporal, **antes** del renombrado.
 //! 4. El nombre final solo aparece por un **renombrado atómico** del temporal
 //!    completo y verificado (`Reemplazo::No` salvo que la política sea
@@ -40,10 +43,12 @@ use crate::contexto::{
 };
 use crate::lectura::{comparar, huella_de};
 use crate::seguridad::madre;
+use crate::sincronizador::{UMBRAL_ADELANTAR, UMBRAL_FSYNC_PROPIO};
 use crate::util::{bloquear, nuevo_hash};
 use crate::{
-    Accion, ClaveRuta, CuerpoEvento, ErrorCopia, EstadoFichero, Etapa, MotivoEstrategia, Operacion,
-    Registro, Resolucion, RutaEvento, TipoAviso, TipoError, Verificacion,
+    Accion, ClaveRuta, CuerpoEvento, ErrorCopia, EstadoFichero, EstadoTarea, Etapa,
+    MotivoEstrategia, Operacion, Registro, Resolucion, RutaEvento, TipoAviso, TipoError,
+    Verificacion,
 };
 
 /// Canales de salida comunes a ejecutores y verificadores. El de los
@@ -131,7 +136,7 @@ pub(crate) fn confirmacion_identico(
 
 /// Error de un fichero en ejecución o verificación: reintento con espera,
 /// pausa por falta de espacio o error definitivo.
-fn manejar_error(
+pub(crate) fn manejar_error(
     ctx: &Contexto,
     mut pieza: Pieza,
     err: ErrorCopia,
@@ -153,23 +158,10 @@ fn manejar_error(
         // Disco lleno (§5.4): el trabajo vuelve a la cola (el temporal ya se
         // borró) y la tarea se pausa hasta `Mando::reanudar`.
         if ctx.mando.marcar_sin_espacio() {
-            let libre = ctx
-                .sistema
-                .volumen(&ctx.destino_raiz)
-                .map(|v| v.libre)
-                .unwrap_or(0);
-            let necesario = ctx
-                .c
-                .bytes_total
-                .load(Ordering::Relaxed)
-                .saturating_sub(ctx.c.bytes_hechos.load(Ordering::Relaxed));
-            ctx.emitir(CuerpoEvento::EspacioInsuficiente {
-                destino: RutaEvento(ctx.destino_raiz.clone()),
-                necesario,
-                libre,
-            });
+            ctx.c.espacio_pendiente.fetch_add(1, Ordering::SeqCst);
         }
         ctx.reintentar(Instant::now(), lote(pieza));
+        emitir_espacio_si_toca(ctx);
         return;
     }
     pieza.intentos += 1;
@@ -192,6 +184,39 @@ fn manejar_error(
     let conf = ctx.fallo(err, Some(pieza.clave));
     al_diario(ctx, s.diario.as_ref(), conf);
     resolver_en_vuelo(ctx);
+}
+
+/// Emite `espacio_insuficiente` si la tarea pasó a `sin_espacio` y ya no hay
+/// ningún ejecutor con un lote entre manos. Así, cuando llega el evento, lo
+/// que estaba en vuelo ya terminó o se limpió y ningún ejecutor va a abrir un
+/// temporal nuevo hasta `reanudar` (cada ejecutor vuelve a mirar el estado
+/// tras apuntarse como activo, ver [`ejecutor`]). Solo quedan temporales ya
+/// escritos camino de la verificación, que acaban renombrados o borrados.
+fn emitir_espacio_si_toca(ctx: &Contexto) {
+    if ctx.c.ejecutores_activos.load(Ordering::SeqCst) != 0 {
+        return;
+    }
+    let pendientes = ctx.c.espacio_pendiente.swap(0, Ordering::SeqCst);
+    if pendientes == 0 {
+        return;
+    }
+    let libre = ctx
+        .sistema
+        .volumen(&ctx.destino_raiz)
+        .map(|v| v.libre)
+        .unwrap_or(0);
+    let necesario = ctx
+        .c
+        .bytes_total
+        .load(Ordering::Relaxed)
+        .saturating_sub(ctx.c.bytes_hechos.load(Ordering::Relaxed));
+    for _ in 0..pendientes {
+        ctx.emitir(CuerpoEvento::EspacioInsuficiente {
+            destino: RutaEvento(ctx.destino_raiz.clone()),
+            necesario,
+            libre,
+        });
+    }
 }
 
 // ---- ejecutores ----
@@ -307,12 +332,22 @@ pub(crate) fn ejecutor(
                 }
             },
         };
-        sumar(&ctx.c.ejecutores_activos, 1);
+        // Primero se apunta como activo y después mira el estado: si otro
+        // hilo acaba de pasar a `sin_espacio` y ve 0 activos, este ve ya
+        // `sin_espacio` y no empieza ningún temporal (devuelve el lote).
+        ctx.c.ejecutores_activos.fetch_add(1, Ordering::SeqCst);
+        if ctx.mando.estado() == EstadoTarea::SinEspacio {
+            ctx.reintentar(Instant::now(), lote);
+            ctx.c.ejecutores_activos.fetch_sub(1, Ordering::SeqCst);
+            emitir_espacio_si_toca(ctx);
+            continue;
+        }
         match lote {
             Lote::Copia(piezas) => copiar(ctx, piezas, &mut buffers, &tx_verificar, &s),
             Lote::Comparar(p) => comparar_pieza(ctx, *p, &mut buffers, &s),
         }
-        restar(&ctx.c.ejecutores_activos, 1);
+        ctx.c.ejecutores_activos.fetch_sub(1, Ordering::SeqCst);
+        emitir_espacio_si_toca(ctx);
     }
 }
 
@@ -325,6 +360,9 @@ fn copiar(
 ) {
     let opciones = &ctx.peticion.opciones;
     let entregar = opciones.verificacion != Verificacion::Ninguna;
+    // Sincronización agrupada: los escritos van al sincronizador y solo los
+    // grandes se sincronizan aquí.
+    let agrupada = ctx.sinc.agrupada();
     // Defensa en profundidad (§6.3): el temporal nunca se escribe a través
     // de un enlace en la ruta de destino, aunque haya aparecido después de
     // planificar.
@@ -354,9 +392,7 @@ fn copiar(
             tamano: p.entrada.estado.tamano,
             estrategia: p.estrategia,
             entregar_datos: entregar,
-            // Fase 1: `fsync` de cada fichero siempre (también con
-            // `Sincronizacion::Agrupada`, que es de la Fase 2).
-            sincronizar: true,
+            sincronizar: !agrupada || p.entrada.estado.tamano >= UMBRAL_FSYNC_PROPIO,
             conservar_huecos: true,
         })
         .collect();
@@ -395,15 +431,30 @@ fn copiar(
                 if h.bytes > obs.contados[i] {
                     sumar(&ctx.c.bytes_hechos, h.bytes - obs.contados[i]);
                 }
+                if agrupada
+                    && !h.sincronizado
+                    && h.via != Via::Clonado
+                    && pieza.entrada.estado.tamano >= UMBRAL_ADELANTAR
+                {
+                    // Que la sincronización del grupo no se lo encuentre
+                    // todo por escribir.
+                    let _ = ctx.sistema.adelantar_escritura(&pieza.temporal);
+                }
                 punto_de_fallo!(ctx, AntesDeSincronizar);
-                ctx.c.cola_verificacion.fetch_add(1, Ordering::Relaxed);
+                let cola = if agrupada {
+                    &ctx.c.cola_sincronizacion
+                } else {
+                    &ctx.c.cola_verificacion
+                };
+                cola.fetch_add(1, Ordering::Relaxed);
                 let escrito = Escrito {
                     pieza,
                     huella,
                     via: h.via,
+                    sincronizado: h.sincronizado,
                 };
                 if let Err(e) = tx_verificar.send(escrito) {
-                    ctx.c.cola_verificacion.fetch_sub(1, Ordering::Relaxed);
+                    cola.fetch_sub(1, Ordering::Relaxed);
                     borrar_temporal(ctx, &e.0.pieza.temporal);
                     resolver_en_vuelo(ctx);
                 }

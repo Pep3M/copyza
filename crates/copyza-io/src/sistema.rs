@@ -32,6 +32,25 @@ pub enum Reemplazo {
     Si,
 }
 
+/// Qué hace [`SistemaFicheros::sincronizar_volumen`] en el volumen de una
+/// ruta (sincronización agrupada, `docs/diseno/fase2.md` §3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SincronizacionVolumen {
+    /// No hay sincronización de volumen: cada fichero se sincroniza por su
+    /// cuenta (Windows sin ser administrador, sistemas de red y FUSE, donde
+    /// `syncfs` no llega al almacenamiento de verdad).
+    No,
+    /// Lo hace duradero todo lo escrito en el volumen: datos, metadatos y
+    /// entradas de carpeta (Linux: `syncfs`).
+    Completa,
+    /// Solo vacía la caché del propio disco: lo que ya se le entregó con
+    /// [`SistemaFicheros::sincronizar_fichero`] y
+    /// [`SistemaFicheros::sincronizar_carpeta`] queda duradero (macOS: un
+    /// `F_FULLFSYNC` tras `fsync` normales).
+    CacheDelDisco,
+}
+
 /// Operaciones de sistema de ficheros que no mueven datos. Todas bloquean y
 /// todas devuelven [`ErrorIo`] con la operación y la ruta.
 pub trait SistemaFicheros: Send + Sync {
@@ -94,6 +113,45 @@ pub trait SistemaFicheros: Send + Sync {
     fn discos(&self, ruta: &Path) -> Result<Vec<DiscoFisico>, ErrorIo> {
         let _ = ruta;
         Ok(Vec::new())
+    }
+
+    // ---- Sincronización agrupada (Fase 2, paquete A) ----
+    //
+    // Métodos con implementación por defecto: quien no los tenga sigue
+    // sincronizando fichero a fichero como en la Fase 1.
+
+    /// Qué hace [`Self::sincronizar_volumen`] en el volumen de `ruta`.
+    fn sincronizacion_volumen(&self, ruta: &Path) -> SincronizacionVolumen {
+        let _ = ruta;
+        SincronizacionVolumen::No
+    }
+
+    /// Hace duradero lo escrito en el volumen que contiene `ruta` (una
+    /// carpeta o un fichero que existe), con el alcance que diga
+    /// [`Self::sincronizacion_volumen`]. Linux: `syncfs`; macOS:
+    /// `F_FULLFSYNC`. Vacía también lo que hayan escrito otros procesos en
+    /// el mismo sistema de ficheros, así que puede tardar.
+    fn sincronizar_volumen(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        let _ = ruta;
+        Err(ErrorIo::NoImplementado("sincronizar_volumen"))
+    }
+
+    /// Lleva al disco los datos y el tamaño de un fichero ya escrito y
+    /// cerrado: `fdatasync` en Linux, `fsync` sin `F_FULLFSYNC` en macOS (no
+    /// vacía la caché del disco: ver [`SincronizacionVolumen::CacheDelDisco`]),
+    /// `FlushFileBuffers` en Windows.
+    fn sincronizar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        let _ = ruta;
+        Err(ErrorIo::NoImplementado("sincronizar_fichero"))
+    }
+
+    /// Empieza a escribir en el disco lo pendiente de un fichero sin esperar
+    /// (Linux: `sync_file_range(SYNC_FILE_RANGE_WRITE)`), para que la
+    /// sincronización del grupo no se lo encuentre todo por hacer. Es una
+    /// optimización: por defecto no hace nada.
+    fn adelantar_escritura(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        let _ = ruta;
+        Ok(())
     }
 }
 
@@ -187,5 +245,23 @@ impl SistemaFicheros for SistemaNativo {
 
     fn discos(&self, ruta: &Path) -> Result<Vec<DiscoFisico>, ErrorIo> {
         Ok(crate::dispositivo::discos_nativos(ruta))
+    }
+
+    // ---- Sincronización agrupada (Fase 2, paquete A) ----
+
+    fn sincronizacion_volumen(&self, ruta: &Path) -> SincronizacionVolumen {
+        plataforma::sincronizacion_volumen(ruta)
+    }
+
+    fn sincronizar_volumen(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        plataforma::sincronizar_volumen(ruta).map_err(con(Operacion::Sincronizar, ruta))
+    }
+
+    fn sincronizar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        plataforma::sincronizar_fichero(ruta).map_err(con(Operacion::Sincronizar, ruta))
+    }
+
+    fn adelantar_escritura(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        plataforma::adelantar_escritura(ruta).map_err(con(Operacion::Sincronizar, ruta))
     }
 }

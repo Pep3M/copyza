@@ -352,3 +352,35 @@ pub(crate) fn copiar_metadatos(
     }
     Ok(informe)
 }
+
+// ---- Sincronización agrupada (Fase 2, paquete A) ----
+
+/// En macOS no hay `syncfs`: cada fichero con un `fsync` normal (barato: no
+/// vacía la caché del disco) y un `F_FULLFSYNC` por grupo.
+pub(crate) fn sincronizacion_volumen(ruta: &Path) -> crate::SincronizacionVolumen {
+    match volumen(ruta).map(|v| v.tipo) {
+        Ok(
+            TipoSistemaFicheros::Apfs
+            | TipoSistemaFicheros::Hfs
+            | TipoSistemaFicheros::Fat32
+            | TipoSistemaFicheros::Exfat,
+        ) => crate::SincronizacionVolumen::CacheDelDisco,
+        _ => crate::SincronizacionVolumen::No,
+    }
+}
+
+/// `F_FULLFSYNC` sobre `ruta`: vacía la caché de escritura del disco entero.
+pub(crate) fn sincronizar_volumen(ruta: &Path) -> io::Result<()> {
+    let f = File::open(ruta)?;
+    rustix::fs::fcntl_fullfsync(&f).map_err(Into::into)
+}
+
+/// `fsync` normal (sin `F_FULLFSYNC`; `File::sync_all` en macOS lo es).
+pub(crate) fn sincronizar_fichero(ruta: &Path) -> io::Result<()> {
+    let f = File::open(ruta)?;
+    rustix::fs::fsync(&f).map_err(Into::into)
+}
+
+pub(crate) fn adelantar_escritura(_ruta: &Path) -> io::Result<()> {
+    Ok(())
+}

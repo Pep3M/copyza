@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Sincronización agrupada (`docs/diseno/fase2.md` §3.1 y §5.A): con un
+//! `SistemaFicheros` y un `Backend` que cuentan, una copia de 10 000 ficheros
+//! hace pocas sincronizaciones de volumen y ningún `fsync` por fichero de
+//! menos de 64 MiB; `Sincronizacion::PorFichero` hace lo de la Fase 1.
+
+mod comun;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use comun::*;
+use copyza_core::pruebas::SistemaStd;
+use copyza_core::{Motor, Resultado, Sincronizacion};
+use copyza_io::{
+    Backend, Capacidades, EntradaCarpeta, ErrorIo, EstadoEntrada, InfoVolumen, InformeMetadatos,
+    Lectura, Observador, OpcionesMetadatos, PoolDeBuffers, Reemplazo, SincronizacionVolumen,
+    SistemaFicheros, Trabajo,
+};
+
+#[derive(Default)]
+struct Cuentas {
+    volumen: AtomicU64,
+    fichero: AtomicU64,
+    carpeta: AtomicU64,
+    /// Trabajos que piden `fsync` al backend.
+    fsync_backend: AtomicU64,
+    /// Trabajos de menos de 64 MiB que piden `fsync` al backend.
+    fsync_pequenos: AtomicU64,
+    trabajos: AtomicU64,
+}
+
+impl Cuentas {
+    fn ver(&self) -> String {
+        format!(
+            "volumen {}, fichero {}, carpeta {}, fsync del backend {} ({} < 64 MiB) de {} trabajos",
+            self.volumen.load(Ordering::SeqCst),
+            self.fichero.load(Ordering::SeqCst),
+            self.carpeta.load(Ordering::SeqCst),
+            self.fsync_backend.load(Ordering::SeqCst),
+            self.fsync_pequenos.load(Ordering::SeqCst),
+            self.trabajos.load(Ordering::SeqCst),
+        )
+    }
+}
+
+struct SistemaQueCuenta {
+    interior: Arc<dyn SistemaFicheros>,
+    c: Arc<Cuentas>,
+}
+
+impl SistemaFicheros for SistemaQueCuenta {
+    fn estado(&self, ruta: &Path) -> Result<EstadoEntrada, ErrorIo> {
+        self.interior.estado(ruta)
+    }
+    fn listar(&self, carpeta: &Path) -> Result<Vec<EntradaCarpeta>, ErrorIo> {
+        self.interior.listar(carpeta)
+    }
+    fn volumen(&self, ruta: &Path) -> Result<InfoVolumen, ErrorIo> {
+        self.interior.volumen(ruta)
+    }
+    fn crear_carpeta(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        self.interior.crear_carpeta(ruta)
+    }
+    fn leer_enlace(&self, ruta: &Path) -> Result<PathBuf, ErrorIo> {
+        self.interior.leer_enlace(ruta)
+    }
+    fn crear_enlace(&self, objetivo: &Path, ruta: &Path, es_carpeta: bool) -> Result<(), ErrorIo> {
+        self.interior.crear_enlace(objetivo, ruta, es_carpeta)
+    }
+    fn renombrar(&self, de: &Path, a: &Path, reemplazo: Reemplazo) -> Result<(), ErrorIo> {
+        self.interior.renombrar(de, a, reemplazo)
+    }
+    fn borrar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        self.interior.borrar_fichero(ruta)
+    }
+    fn borrar_carpeta_vacia(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        self.interior.borrar_carpeta_vacia(ruta)
+    }
+    fn sincronizar_carpeta(&self, carpeta: &Path) -> Result<(), ErrorIo> {
+        self.c.carpeta.fetch_add(1, Ordering::SeqCst);
+        self.interior.sincronizar_carpeta(carpeta)
+    }
+    fn copiar_metadatos(
+        &self,
+        origen: &Path,
+        destino: &Path,
+        opciones: &OpcionesMetadatos,
+    ) -> Result<InformeMetadatos, ErrorIo> {
+        self.interior.copiar_metadatos(origen, destino, opciones)
+    }
+    fn sincronizacion_volumen(&self, ruta: &Path) -> SincronizacionVolumen {
+        self.interior.sincronizacion_volumen(ruta)
+    }
+    fn sincronizar_volumen(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        self.c.volumen.fetch_add(1, Ordering::SeqCst);
+        self.interior.sincronizar_volumen(ruta)
+    }
+    fn sincronizar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        self.c.fichero.fetch_add(1, Ordering::SeqCst);
+        self.interior.sincronizar_fichero(ruta)
+    }
+    fn adelantar_escritura(&self, ruta: &Path) -> Result<(), ErrorIo> {
+        self.interior.adelantar_escritura(ruta)
+    }
+}
+
+struct BackendQueCuenta {
+    interior: Arc<dyn Backend>,
+    c: Arc<Cuentas>,
+}
+
+impl Backend for BackendQueCuenta {
+    fn nombre(&self) -> &'static str {
+        "cuenta"
+    }
+    fn capacidades(&self, origen: &InfoVolumen, destino: &InfoVolumen) -> Capacidades {
+        self.interior.capacidades(origen, destino)
+    }
+    fn copiar_lote(&self, lote: &[Trabajo], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
+        for t in lote {
+            self.c.trabajos.fetch_add(1, Ordering::SeqCst);
+            if t.sincronizar {
+                self.c.fsync_backend.fetch_add(1, Ordering::SeqCst);
+                if t.tamano < 64 << 20 {
+                    self.c.fsync_pequenos.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+        self.interior.copiar_lote(lote, buffers, obs);
+    }
+    fn leer_lote(&self, lote: &[Lectura], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
+        self.interior.leer_lote(lote, buffers, obs);
+    }
+}
+
+/// 10 000 ficheros pequeños en 50 carpetas.
+fn sembrar(o: &Path, n: usize) {
+    for i in 0..n {
+        let carpeta = o.join(format!("c{:02}", i % 50));
+        escribir(
+            &carpeta.join(format!("f{i:05}")),
+            &datos(64 + i % 512, i as u64),
+        );
+    }
+}
+
+fn copiar(
+    interior: Arc<dyn SistemaFicheros>,
+    backend: Arc<dyn Backend>,
+    sincronizacion: Sincronizacion,
+    n: usize,
+) -> Arc<Cuentas> {
+    let t = tempfile::tempdir().expect("tmp");
+    let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+    sembrar(&o, n);
+    let c = Arc::new(Cuentas::default());
+    let sistema = SistemaQueCuenta {
+        interior,
+        c: Arc::clone(&c),
+    };
+    let backend = BackendQueCuenta {
+        interior: backend,
+        c: Arc::clone(&c),
+    };
+    let m = Motor::con(Arc::new(backend), Arc::new(sistema));
+    let mut op = opciones(&j);
+    op.sincronizacion = sincronizacion;
+    let (_, r) = ejecutar(m.iniciar(peticion(&o, &d, op)).expect("inicia"));
+    let inf = r.expect("informe");
+    assert_eq!(inf.resultado, Resultado::Completada, "{:#?}", inf.errores);
+    assert_eq!(mapa(&o, false), mapa(&d.join("o"), false));
+    assert!(temporales(&d).is_empty());
+    c
+}
+
+fn comprobar_agrupada(c: &Cuentas) {
+    let v = c.volumen.load(Ordering::SeqCst);
+    assert!((1..=10).contains(&v), "{}", c.ver());
+    assert_eq!(c.fichero.load(Ordering::SeqCst), 0, "{}", c.ver());
+    assert_eq!(c.carpeta.load(Ordering::SeqCst), 0, "{}", c.ver());
+    assert_eq!(c.fsync_pequenos.load(Ordering::SeqCst), 0, "{}", c.ver());
+}
+
+/// Con los dobles de `pruebas` (sincronización de volumen completa): en los
+/// tres sistemas.
+#[test]
+fn diez_mil_ficheros_pocas_sincronizaciones_de_volumen() {
+    let c = copiar(
+        Arc::new(SistemaStd::nuevo()),
+        copyza_io::backend_por_defecto(),
+        Sincronizacion::Agrupada,
+        10_000,
+    );
+    eprintln!("{}", c.ver());
+    comprobar_agrupada(&c);
+}
+
+/// Con el sistema nativo: en Linux, `syncfs`.
+#[cfg(target_os = "linux")]
+#[test]
+fn diez_mil_ficheros_nativo_linux() {
+    let c = copiar(
+        copyza_io::sistema_por_defecto(),
+        copyza_io::backend_por_defecto(),
+        Sincronizacion::Agrupada,
+        10_000,
+    );
+    eprintln!("{}", c.ver());
+    comprobar_agrupada(&c);
+}
+
+/// Con el sistema nativo de macOS: `fsync` normal por fichero y un
+/// `F_FULLFSYNC` por grupo, nunca el `F_FULLFSYNC` del backend.
+#[cfg(target_os = "macos")]
+#[test]
+fn mil_ficheros_nativo_macos() {
+    let c = copiar(
+        copyza_io::sistema_por_defecto(),
+        copyza_io::backend_por_defecto(),
+        Sincronizacion::Agrupada,
+        1_000,
+    );
+    eprintln!("{}", c.ver());
+    assert_eq!(c.fsync_pequenos.load(Ordering::SeqCst), 0, "{}", c.ver());
+    assert!(c.volumen.load(Ordering::SeqCst) >= 1, "{}", c.ver());
+}
+
+/// Donde no hay sincronización de volumen (Windows), la agrupada funciona
+/// como la de la Fase 1.
+#[test]
+fn sin_sincronizacion_de_volumen_es_la_de_la_fase_1() {
+    let c = copiar(
+        Arc::new(SistemaStd::nuevo().con_sincronizacion(SincronizacionVolumen::No)),
+        copyza_io::backend_por_defecto(),
+        Sincronizacion::Agrupada,
+        500,
+    );
+    assert_eq!(c.volumen.load(Ordering::SeqCst), 0, "{}", c.ver());
+    assert_eq!(c.fsync_backend.load(Ordering::SeqCst), 500, "{}", c.ver());
+}
+
+/// Solo caché del disco (macOS): `fsync` normal de cada fichero en el
+/// sincronizador y una sincronización de volumen por grupo.
+#[test]
+fn solo_cache_del_disco_sincroniza_ficheros_y_volumen() {
+    let c = copiar(
+        Arc::new(SistemaStd::nuevo().con_sincronizacion(SincronizacionVolumen::CacheDelDisco)),
+        copyza_io::backend_por_defecto(),
+        Sincronizacion::Agrupada,
+        500,
+    );
+    assert_eq!(c.fsync_backend.load(Ordering::SeqCst), 0, "{}", c.ver());
+    assert_eq!(c.fichero.load(Ordering::SeqCst), 500, "{}", c.ver());
+    assert!(c.volumen.load(Ordering::SeqCst) >= 1, "{}", c.ver());
+    assert!(c.carpeta.load(Ordering::SeqCst) >= 1, "{}", c.ver());
+}
+
+/// `PorFichero` reproduce la Fase 1: `fsync` de cada fichero en el backend y
+/// de cada carpeta en el diario, ninguna sincronización de volumen.
+#[test]
+fn por_fichero_es_la_de_la_fase_1() {
+    let c = copiar(
+        Arc::new(SistemaStd::nuevo()),
+        copyza_io::backend_por_defecto(),
+        Sincronizacion::PorFichero,
+        500,
+    );
+    assert_eq!(c.volumen.load(Ordering::SeqCst), 0, "{}", c.ver());
+    assert_eq!(c.fichero.load(Ordering::SeqCst), 0, "{}", c.ver());
+    assert_eq!(c.fsync_backend.load(Ordering::SeqCst), 500, "{}", c.ver());
+    assert!(c.carpeta.load(Ordering::SeqCst) >= 50, "{}", c.ver());
+}
+
+/// Un fichero de ≥ 64 MiB se sincroniza en el ejecutor; los pequeños, no.
+#[test]
+fn los_grandes_se_sincronizan_en_el_ejecutor() {
+    let t = tempfile::tempdir().expect("tmp");
+    let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+    escribir(&o.join("grande.bin"), &datos(64 << 20, 7));
+    escribir(&o.join("pequeno.bin"), &datos(1000, 8));
+    let c = Arc::new(Cuentas::default());
+    let sistema = SistemaQueCuenta {
+        interior: Arc::new(SistemaStd::nuevo()),
+        c: Arc::clone(&c),
+    };
+    let backend = BackendQueCuenta {
+        interior: copyza_io::backend_por_defecto(),
+        c: Arc::clone(&c),
+    };
+    let m = Motor::con(Arc::new(backend), Arc::new(sistema));
+    let (_, r) = ejecutar(m.iniciar(peticion(&o, &d, opciones(&j))).expect("inicia"));
+    assert_eq!(r.expect("informe").resultado, Resultado::Completada);
+    assert_eq!(mapa(&o, false), mapa(&d.join("o"), false));
+    assert_eq!(c.fsync_backend.load(Ordering::SeqCst), 1, "{}", c.ver());
+    assert_eq!(c.fsync_pequenos.load(Ordering::SeqCst), 0, "{}", c.ver());
+}

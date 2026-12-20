@@ -35,6 +35,7 @@ mod plan;
 mod planificador;
 mod ruta;
 mod seguridad;
+mod sincronizador;
 mod util;
 mod verificar;
 

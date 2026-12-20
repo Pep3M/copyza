@@ -532,7 +532,10 @@ fn pausa_congela_y_reanudar_termina() {
 fn cancelar_a_mitad_y_reanudar_el_diario() {
     let t = tempfile::tempdir().expect("tmp");
     let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
-    muchos(&o, 30);
+    // Con sincronización agrupada, `ficheros_hechos` va hasta ~0,75 s por
+    // detrás de lo copiado (grupo + cobertura del diario): hacen falta
+    // ficheros para más de eso.
+    muchos(&o, 60);
     let mut op = opciones(&j);
     op.hilos = 2;
     let tarea = motor_lento(30)

@@ -53,12 +53,15 @@ pub enum Verificacion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sincronizacion {
-    /// Por defecto en la Fase 1: `fsync` de cada fichero antes de verificarlo
-    /// y renombrarlo, y de cada carpeta antes de anotar en el diario.
-    #[default]
+    /// La de la Fase 1: `fsync` de cada fichero antes de verificarlo y
+    /// renombrarlo, y de cada carpeta antes de anotar en el diario.
     PorFichero,
-    /// Fase 2: `syncfs` por grupos con el diario como garantía. No se
-    /// implementa en la Fase 1 (se trata como `PorFichero`).
+    /// Por defecto desde la Fase 2: los temporales se sincronizan por grupos
+    /// (`syncfs` en Linux; `fsync` + un `F_FULLFSYNC` en macOS) antes de
+    /// verificarlos y renombrarlos, y los renombrados con la sincronización
+    /// siguiente. Mismas garantías que `PorFichero`. Donde no se puede
+    /// (Windows, FUSE, red) funciona como `PorFichero`.
+    #[default]
     Agrupada,
 }
 

@@ -108,6 +108,10 @@ pub struct MetricasMotor {
     pub verificadores_activos: u32,
     /// Verificadores totales.
     pub verificadores: u32,
+    /// Ficheros escritos esperando a que su grupo se sincronice (solo con
+    /// sincronización agrupada).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cola_sincronizacion: Option<u32>,
 }
 
 /// Progreso agregado. Se emite cada `intervalo_progreso_ms`.
@@ -172,6 +176,10 @@ pub enum TipoAviso {
     /// Al reanudar, un fichero anotado como hecho falta en el destino o tiene
     /// otro tamaño (alguien lo tocó): se vuelve a copiar.
     DestinoModificado,
+    /// Sincronizar el volumen de destino tardó más de 2 s (otro programa
+    /// escribe mucho en el mismo sistema de ficheros): el grupo siguiente se
+    /// sincroniza fichero a fichero.
+    SincronizacionLenta,
 }
 
 /// Contenido de un evento. En JSON, el campo `tipo` dice la variante.

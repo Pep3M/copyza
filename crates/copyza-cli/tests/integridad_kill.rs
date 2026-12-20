@@ -670,9 +670,11 @@ fn kill_9_mv_otro_volumen_50_iteraciones() {
 
 // ---- aborto desde dentro en cada punto de fallo ----
 
-const PUNTOS: [&str; 7] = [
+const PUNTOS: [&str; 9] = [
     "mitad_de_escritura",
     "antes_de_sincronizar",
+    "antes_de_sincronizar_grupo",
+    "tras_sincronizar_grupo",
     "antes_de_renombrar",
     "tras_renombrar",
     "antes_de_confirmar_diario",
