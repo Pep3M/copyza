@@ -3,6 +3,18 @@
 //! Código específico de cada sistema. Solo `BackendBloqueante` y
 //! `SistemaNativo` llaman a estos módulos; nada de aquí es público.
 //! Qué llamada usar en cada caso: `docs/diseno/fase1.md` (§10).
+//!
+//! Cada sistema ofrece las mismas funciones con las mismas firmas:
+//!
+//! - Datos: `clonar`, `copiar_en_nucleo`, `preparar_origen`, `reservar`,
+//!   `regiones_datos`, `marcar_disperso`, `leer_en`, `escribir_en`,
+//!   `abrir_lectura`, `expulsar_cache`, `es_rechazo_sin_cache`,
+//!   `sincronizar_ruta`.
+//! - Sistema de ficheros: `estado`, `listar`, `volumen`, `crear_enlace`,
+//!   `renombrar_sin_reemplazo`, `renombrar_reemplazando`, `borrar_fichero`,
+//!   `sincronizar_carpeta`, `copiar_metadatos`.
+
+use std::fs::File;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -12,3 +24,21 @@ mod macos;
 mod unix;
 #[cfg(windows)]
 mod windows;
+
+#[cfg(target_os = "linux")]
+pub(crate) use linux::*;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::*;
+#[cfg(windows)]
+pub(crate) use windows::*;
+
+/// Un fichero abierto para leer, con lo que hace falta para leerlo bien.
+pub(crate) struct LecturaAbierta {
+    /// El fichero.
+    pub(crate) fichero: File,
+    /// Múltiplo al que alinear buffers, desplazamientos y longitudes
+    /// (1 si no hace falta).
+    pub(crate) alineacion: usize,
+    /// `true` si la lectura no pasa por la caché del sistema.
+    pub(crate) sin_cache: bool,
+}

@@ -201,9 +201,10 @@ impl ErrorIo {
         }
     }
 
-    /// Clase del error. La correspondencia completa con los códigos de cada
-    /// sistema (`raw_os_error`) está en `docs/diseno/fase1.md` (§5.2); esta
-    /// versión inicial solo mira `io::ErrorKind`.
+    /// Clase del error. Primero mira el código del sistema (`raw_os_error`)
+    /// con la tabla de `docs/diseno/fase1.md` (§5.2), que distingue casos que
+    /// `io::ErrorKind` mezcla (EIO, EXDEV, EINVAL al clonar…); si el código no
+    /// está en la tabla, decide por `io::ErrorKind`.
     pub fn clase(&self) -> ClaseError {
         match self {
             Self::NoImplementado(_) => ClaseError::NoImplementado,
@@ -211,33 +212,12 @@ impl ErrorIo {
             Self::OrigenCambiado { .. } => ClaseError::OrigenCambiado,
             Self::NombreInvalido { .. } => ClaseError::NombreInvalido,
             Self::Cancelado => ClaseError::Cancelado,
-            Self::Sistema { fuente, .. } => match fuente.kind() {
-                io::ErrorKind::NotFound => ClaseError::NoExiste,
-                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
-                    ClaseError::SinPermiso
-                }
-                io::ErrorKind::StorageFull => ClaseError::SinEspacio,
-                io::ErrorKind::QuotaExceeded => ClaseError::CuotaExcedida,
-                io::ErrorKind::ResourceBusy | io::ErrorKind::ExecutableFileBusy => {
-                    ClaseError::EnUso
-                }
-                io::ErrorKind::FileTooLarge => ClaseError::DemasiadoGrande,
-                io::ErrorKind::InvalidFilename => ClaseError::NombreInvalido,
-                io::ErrorKind::AlreadyExists => ClaseError::YaExiste,
-                io::ErrorKind::Unsupported | io::ErrorKind::CrossesDevices => {
-                    ClaseError::NoSoportado
-                }
-                io::ErrorKind::StaleNetworkFileHandle
-                | io::ErrorKind::TimedOut
-                | io::ErrorKind::ConnectionReset
-                | io::ErrorKind::ConnectionAborted
-                | io::ErrorKind::NotConnected
-                | io::ErrorKind::NetworkDown
-                | io::ErrorKind::NetworkUnreachable
-                | io::ErrorKind::HostUnreachable => ClaseError::Red,
-                io::ErrorKind::Interrupted => ClaseError::Interrumpido,
-                _ => ClaseError::Otro,
-            },
+            Self::Sistema {
+                operacion, fuente, ..
+            } => fuente
+                .raw_os_error()
+                .and_then(|codigo| clase_por_codigo(codigo, *operacion))
+                .unwrap_or_else(|| clase_por_tipo(fuente.kind())),
         }
     }
 
@@ -248,4 +228,105 @@ impl ErrorIo {
             _ => None,
         }
     }
+}
+
+/// Clase según `io::ErrorKind`, para errores sin código del sistema o con un
+/// código que no está en la tabla.
+fn clase_por_tipo(tipo: io::ErrorKind) -> ClaseError {
+    match tipo {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => ClaseError::NoExiste,
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            ClaseError::SinPermiso
+        }
+        io::ErrorKind::StorageFull => ClaseError::SinEspacio,
+        io::ErrorKind::QuotaExceeded => ClaseError::CuotaExcedida,
+        io::ErrorKind::ResourceBusy | io::ErrorKind::ExecutableFileBusy => ClaseError::EnUso,
+        io::ErrorKind::FileTooLarge => ClaseError::DemasiadoGrande,
+        io::ErrorKind::InvalidFilename => ClaseError::NombreInvalido,
+        io::ErrorKind::AlreadyExists => ClaseError::YaExiste,
+        io::ErrorKind::Unsupported | io::ErrorKind::CrossesDevices => ClaseError::NoSoportado,
+        io::ErrorKind::StaleNetworkFileHandle
+        | io::ErrorKind::TimedOut
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionAborted
+        | io::ErrorKind::NotConnected
+        | io::ErrorKind::NetworkDown
+        | io::ErrorKind::NetworkUnreachable
+        | io::ErrorKind::HostUnreachable => ClaseError::Red,
+        io::ErrorKind::Interrupted => ClaseError::Interrumpido,
+        _ => ClaseError::Otro,
+    }
+}
+
+/// `true` si la operación prueba una vía opcional (clonar, copia en el
+/// núcleo): ahí EINVAL o ERROR_INVALID_FUNCTION significan «este sistema de
+/// ficheros no lo hace», no un fallo del fichero.
+fn es_via_opcional(operacion: Operacion) -> bool {
+    matches!(operacion, Operacion::Clonar | Operacion::CopiarEnNucleo)
+}
+
+/// Tabla §5.2 para Unix (Linux y macOS).
+#[cfg(unix)]
+fn clase_por_codigo(codigo: i32, operacion: Operacion) -> Option<ClaseError> {
+    use libc as c;
+    Some(match codigo {
+        c::ENOENT | c::ENOTDIR => ClaseError::NoExiste,
+        c::EACCES | c::EPERM | c::EROFS => ClaseError::SinPermiso,
+        c::ENOSPC => ClaseError::SinEspacio,
+        c::EDQUOT => ClaseError::CuotaExcedida,
+        c::EBUSY | c::ETXTBSY => ClaseError::EnUso,
+        // EBADMSG: Btrfs lo devuelve cuando falla la suma de comprobación.
+        c::EIO | c::ENXIO | c::EBADMSG => ClaseError::Dispositivo,
+        c::ESTALE | c::ETIMEDOUT | c::ECONNRESET | c::EHOSTDOWN => ClaseError::Red,
+        c::EFBIG => ClaseError::DemasiadoGrande,
+        c::ENAMETOOLONG | c::EILSEQ => ClaseError::NombreInvalido,
+        c::EOPNOTSUPP | c::EXDEV | c::ENOSYS => ClaseError::NoSoportado,
+        // ENOTSUP es igual que EOPNOTSUPP en Linux, pero no en macOS.
+        #[cfg(target_os = "macos")]
+        c::ENOTSUP => ClaseError::NoSoportado,
+        c::EINVAL | c::ENOTTY if es_via_opcional(operacion) => ClaseError::NoSoportado,
+        c::EEXIST => ClaseError::YaExiste,
+        c::EINTR => ClaseError::Interrumpido,
+        _ => return None,
+    })
+}
+
+/// Tabla §5.2 para Windows.
+#[cfg(windows)]
+fn clase_por_codigo(codigo: i32, operacion: Operacion) -> Option<ClaseError> {
+    use windows_sys::Win32::Foundation as f;
+    let Ok(codigo) = u32::try_from(codigo) else {
+        return None;
+    };
+    Some(match codigo {
+        f::ERROR_FILE_NOT_FOUND | f::ERROR_PATH_NOT_FOUND | f::ERROR_INVALID_DRIVE => {
+            ClaseError::NoExiste
+        }
+        f::ERROR_ACCESS_DENIED | f::ERROR_WRITE_PROTECT | f::ERROR_PRIVILEGE_NOT_HELD => {
+            ClaseError::SinPermiso
+        }
+        f::ERROR_DISK_FULL | f::ERROR_HANDLE_DISK_FULL => ClaseError::SinEspacio,
+        f::ERROR_DISK_QUOTA_EXCEEDED => ClaseError::CuotaExcedida,
+        f::ERROR_SHARING_VIOLATION | f::ERROR_LOCK_VIOLATION | f::ERROR_USER_MAPPED_FILE => {
+            ClaseError::EnUso
+        }
+        f::ERROR_CRC | f::ERROR_IO_DEVICE | f::ERROR_DEVICE_NOT_CONNECTED => {
+            ClaseError::Dispositivo
+        }
+        f::ERROR_NETNAME_DELETED | f::ERROR_UNEXP_NET_ERR | f::ERROR_SEM_TIMEOUT => ClaseError::Red,
+        f::ERROR_FILE_TOO_LARGE => ClaseError::DemasiadoGrande,
+        f::ERROR_INVALID_NAME | f::ERROR_FILENAME_EXCED_RANGE => ClaseError::NombreInvalido,
+        f::ERROR_NOT_SUPPORTED | f::ERROR_NOT_SAME_DEVICE => ClaseError::NoSoportado,
+        f::ERROR_INVALID_FUNCTION | f::ERROR_INVALID_PARAMETER if es_via_opcional(operacion) => {
+            ClaseError::NoSoportado
+        }
+        f::ERROR_ALREADY_EXISTS | f::ERROR_FILE_EXISTS => ClaseError::YaExiste,
+        f::ERROR_OPERATION_ABORTED => ClaseError::Interrumpido,
+        _ => return None,
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+fn clase_por_codigo(_codigo: i32, _operacion: Operacion) -> Option<ClaseError> {
+    None
 }

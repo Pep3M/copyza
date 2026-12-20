@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::ffi::OsString;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::{ErrorIo, EstadoEntrada, InfoVolumen, InformeMetadatos, OpcionesMetadatos};
+use crate::plataforma;
+use crate::{ErrorIo, EstadoEntrada, InfoVolumen, InformeMetadatos, OpcionesMetadatos, Operacion};
 
 /// Una entrada de una carpeta.
 #[derive(Debug, Clone)]
@@ -88,59 +91,60 @@ impl SistemaNativo {
     }
 }
 
+/// Atajo para convertir un `io::Error` en [`ErrorIo::Sistema`].
+fn con(operacion: Operacion, ruta: &Path) -> impl FnOnce(io::Error) -> ErrorIo + '_ {
+    move |e| ErrorIo::sistema(operacion, ruta, e)
+}
+
 impl SistemaFicheros for SistemaNativo {
     fn estado(&self, ruta: &Path) -> Result<EstadoEntrada, ErrorIo> {
-        let _ = ruta;
-        Err(ErrorIo::NoImplementado("SistemaNativo::estado"))
+        plataforma::estado(ruta).map_err(con(Operacion::Estado, ruta))
     }
 
     fn listar(&self, carpeta: &Path) -> Result<Vec<EntradaCarpeta>, ErrorIo> {
-        let _ = carpeta;
-        Err(ErrorIo::NoImplementado("SistemaNativo::listar"))
+        plataforma::listar(carpeta)
     }
 
     fn volumen(&self, ruta: &Path) -> Result<InfoVolumen, ErrorIo> {
-        let _ = ruta;
-        Err(ErrorIo::NoImplementado("SistemaNativo::volumen"))
+        plataforma::volumen(ruta).map_err(con(Operacion::Volumen, ruta))
     }
 
     fn crear_carpeta(&self, ruta: &Path) -> Result<(), ErrorIo> {
-        let _ = ruta;
-        Err(ErrorIo::NoImplementado("SistemaNativo::crear_carpeta"))
+        match fs::create_dir(ruta) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match fs::metadata(ruta) {
+                Ok(m) if m.is_dir() => Ok(()),
+                _ => Err(ErrorIo::sistema(Operacion::CrearCarpeta, ruta, e)),
+            },
+            r => r.map_err(con(Operacion::CrearCarpeta, ruta)),
+        }
     }
 
     fn leer_enlace(&self, ruta: &Path) -> Result<PathBuf, ErrorIo> {
-        let _ = ruta;
-        Err(ErrorIo::NoImplementado("SistemaNativo::leer_enlace"))
+        fs::read_link(ruta).map_err(con(Operacion::Enlace, ruta))
     }
 
     fn crear_enlace(&self, objetivo: &Path, ruta: &Path, es_carpeta: bool) -> Result<(), ErrorIo> {
-        let _ = (objetivo, ruta, es_carpeta);
-        Err(ErrorIo::NoImplementado("SistemaNativo::crear_enlace"))
+        plataforma::crear_enlace(objetivo, ruta, es_carpeta).map_err(con(Operacion::Enlace, ruta))
     }
 
     fn renombrar(&self, de: &Path, a: &Path, reemplazo: Reemplazo) -> Result<(), ErrorIo> {
-        let _ = (de, a, reemplazo);
-        Err(ErrorIo::NoImplementado("SistemaNativo::renombrar"))
+        match reemplazo {
+            Reemplazo::No => plataforma::renombrar_sin_reemplazo(de, a),
+            Reemplazo::Si => plataforma::renombrar_reemplazando(de, a),
+        }
+        .map_err(con(Operacion::Renombrar, a))
     }
 
     fn borrar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo> {
-        let _ = ruta;
-        Err(ErrorIo::NoImplementado("SistemaNativo::borrar_fichero"))
+        plataforma::borrar_fichero(ruta).map_err(con(Operacion::Borrar, ruta))
     }
 
     fn borrar_carpeta_vacia(&self, ruta: &Path) -> Result<(), ErrorIo> {
-        let _ = ruta;
-        Err(ErrorIo::NoImplementado(
-            "SistemaNativo::borrar_carpeta_vacia",
-        ))
+        fs::remove_dir(ruta).map_err(con(Operacion::Borrar, ruta))
     }
 
     fn sincronizar_carpeta(&self, carpeta: &Path) -> Result<(), ErrorIo> {
-        let _ = carpeta;
-        Err(ErrorIo::NoImplementado(
-            "SistemaNativo::sincronizar_carpeta",
-        ))
+        plataforma::sincronizar_carpeta(carpeta).map_err(con(Operacion::Sincronizar, carpeta))
     }
 
     fn copiar_metadatos(
@@ -149,7 +153,6 @@ impl SistemaFicheros for SistemaNativo {
         destino: &Path,
         opciones: &OpcionesMetadatos,
     ) -> Result<InformeMetadatos, ErrorIo> {
-        let _ = (origen, destino, opciones);
-        Err(ErrorIo::NoImplementado("SistemaNativo::copiar_metadatos"))
+        plataforma::copiar_metadatos(origen, destino, opciones)
     }
 }

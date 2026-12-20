@@ -6,3 +6,340 @@
 //! `statfs` (`f_type` → tipo de sistema de ficheros), xattrs con
 //! `llistxattr`/`lgetxattr`/`lsetxattr` (las ACL POSIX viajan como
 //! `system.posix_acl_access` y `system.posix_acl_default`).
+
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::Path;
+
+use rustix::fs::{Advice, AtFlags, CWD, FallocateFlags, StatVfsMountFlags, StatxFlags, XattrFlags};
+use rustix::io::Errno;
+
+use super::LecturaAbierta;
+use super::unix::{anotar, aplicar_fechas, aplicar_permisos, aplicar_propietario};
+pub(crate) use super::unix::{
+    borrar_fichero, crear_enlace, es_rechazo_sin_cache, escribir_en, estado, leer_en, listar,
+    marcar_disperso, regiones_datos, renombrar_reemplazando, renombrar_sin_reemplazo,
+    sincronizar_carpeta, sincronizar_ruta,
+};
+use crate::{
+    ErrorIo, IdVolumen, InfoVolumen, InformeMetadatos, OpcionesMetadatos, Operacion,
+    ParteMetadatos, ReglasNombres, TipoSistemaFicheros,
+};
+
+/// Crea (o trunca) un fichero para escribir.
+fn crear(ruta: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(ruta)
+}
+
+/// Clonado CoW con `ioctl(FICLONE)`: Btrfs, XFS con reflink, bcachefs, ZFS ≥ 2.2.
+pub(crate) fn clonar(origen: &File, _ruta_origen: &Path, destino: &Path) -> io::Result<()> {
+    let destino = crear(destino)?;
+    rustix::fs::ioctl_ficlone(&destino, origen).map_err(Into::into)
+}
+
+/// `copy_file_range` en bucle. Puede clonar en Btrfs y XFS; entre sistemas de
+/// ficheros distintos da EXDEV y el backend degrada a flujo.
+pub(crate) fn copiar_en_nucleo(
+    origen: &File,
+    _ruta_origen: &Path,
+    destino: &Path,
+    tamano: u64,
+) -> io::Result<()> {
+    let destino = crear(destino)?;
+    let mut desde = 0u64;
+    let mut hasta = 0u64;
+    while desde < tamano {
+        let pedir = usize::try_from((tamano - desde).min(1 << 30)).unwrap_or(1 << 30);
+        match rustix::fs::copy_file_range(
+            origen,
+            Some(&mut desde),
+            &destino,
+            Some(&mut hasta),
+            pedir,
+        ) {
+            // El origen encogió: lo detecta la comprobación final del backend.
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(Errno::INTR) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+/// Lectura secuencial: el núcleo lee por delante con más ganas.
+pub(crate) fn preparar_origen(origen: &File) {
+    let _ = rustix::fs::fadvise(origen, 0, None, Advice::Sequential);
+}
+
+/// `fallocate(KEEP_SIZE)` para reservar el espacio de una vez. En Btrfs no se
+/// usa: las extensiones reservadas no se comprimen y no ayudan a un sistema
+/// CoW. Solo importa ENOSPC/EDQUOT (avisa antes de escribir); lo demás se
+/// ignora.
+pub(crate) fn reservar(destino: &File, tamano: u64) -> io::Result<()> {
+    if tamano < (1 << 20) {
+        return Ok(());
+    }
+    if let Ok(sfs) = rustix::fs::fstatfs(destino)
+        && magia(&sfs) == BTRFS
+    {
+        return Ok(());
+    }
+    match rustix::fs::fallocate(destino, FallocateFlags::KEEP_SIZE, 0, tamano) {
+        Err(e @ (Errno::NOSPC | Errno::DQUOT)) => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Abre para leer. Sin caché: O_DIRECT con la alineación de `STATX_DIOALIGN`
+/// (4096 si el núcleo no la da). Si el sistema de ficheros no admite O_DIRECT
+/// (tmpfs: EINVAL al abrir, o alineación 0), lectura normal tras
+/// [`expulsar_cache`].
+pub(crate) fn abrir_lectura(ruta: &Path, sin_cache: bool) -> io::Result<LecturaAbierta> {
+    if sin_cache {
+        match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECT)
+            .open(ruta)
+        {
+            Ok(fichero) => {
+                // tmpfs admite O_DIRECT desde Linux 6.6, pero sus datos solo
+                // viven en la caché: no hay disco del que releer.
+                let en_memoria = rustix::fs::fstatfs(&fichero)
+                    .is_ok_and(|sfs| matches!(magia(&sfs), TMPFS | RAMFS));
+                let alineacion = alineacion_directa(&fichero);
+                if alineacion > 0 && !en_memoria {
+                    return Ok(LecturaAbierta {
+                        fichero,
+                        alineacion,
+                        sin_cache: true,
+                    });
+                }
+            }
+            Err(e) if es_rechazo_sin_cache(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let fichero = File::open(ruta)?;
+    if sin_cache {
+        expulsar_cache(&fichero);
+    }
+    Ok(LecturaAbierta {
+        fichero,
+        alineacion: 1,
+        sin_cache: false,
+    })
+}
+
+/// Mejor esfuerzo: vacía al disco y saca las páginas de la caché, para que la
+/// lectura siguiente venga del disco si el sistema de ficheros lo permite.
+pub(crate) fn expulsar_cache(fichero: &File) {
+    let _ = rustix::fs::fdatasync(fichero);
+    let _ = rustix::fs::fadvise(fichero, 0, None, Advice::DontNeed);
+}
+
+/// Alineación que exige O_DIRECT en este fichero: `STATX_DIOALIGN` (Linux ≥
+/// 6.1); 0 si el fichero no admite E/S directa; 4096 si el núcleo no lo dice.
+fn alineacion_directa(fichero: &File) -> usize {
+    match rustix::fs::statx(fichero, "", AtFlags::EMPTY_PATH, StatxFlags::DIOALIGN) {
+        Ok(st) if st.stx_mask & StatxFlags::DIOALIGN.bits() != 0 => {
+            if st.stx_dio_offset_align == 0 {
+                0
+            } else {
+                st.stx_dio_offset_align.max(st.stx_dio_mem_align).max(512) as usize
+            }
+        }
+        _ => 4096,
+    }
+}
+
+const BTRFS: u64 = 0x9123_683E;
+const TMPFS: u64 = 0x0102_1994;
+const RAMFS: u64 = 0x8584_58F6;
+
+#[allow(clippy::unnecessary_cast)]
+fn magia(sfs: &rustix::fs::StatFs) -> u64 {
+    // `f_type` es i64, u32 o i32 según la arquitectura.
+    (sfs.f_type as u64) & 0xFFFF_FFFF
+}
+
+fn tipo_por_magia(magia: u64) -> TipoSistemaFicheros {
+    match magia {
+        BTRFS => TipoSistemaFicheros::Btrfs,
+        0x5846_5342 => TipoSistemaFicheros::Xfs,
+        0xEF53 => TipoSistemaFicheros::Ext4,
+        0x2FC1_2FC1 => TipoSistemaFicheros::Zfs,
+        0xCA45_1A4E => TipoSistemaFicheros::Bcachefs,
+        TMPFS | RAMFS => TipoSistemaFicheros::Tmpfs,
+        0x4D44 => TipoSistemaFicheros::Fat32,
+        0x2011_BAB0 => TipoSistemaFicheros::Exfat,
+        0x5346_544E | 0x7366_746E => TipoSistemaFicheros::Ntfs,
+        0x4244 | 0x482B => TipoSistemaFicheros::Hfs,
+        0x517B | 0xFF53_4D42 | 0xFE53_4D42 => TipoSistemaFicheros::Smb,
+        0x6969 => TipoSistemaFicheros::Nfs,
+        0x6573_5546 => TipoSistemaFicheros::Fuse,
+        0x794C_7630 => TipoSistemaFicheros::Otro("overlayfs".into()),
+        0x9FA0 => TipoSistemaFicheros::Otro("proc".into()),
+        otro => TipoSistemaFicheros::Otro(format!("0x{otro:x}")),
+    }
+}
+
+/// `statfs` + `statvfs` + `stat` (para `st_dev`) + `statx` (alineación).
+pub(crate) fn volumen(ruta: &Path) -> io::Result<InfoVolumen> {
+    let sfs = rustix::fs::statfs(ruta)?;
+    let vfs = rustix::fs::statvfs(ruta)?;
+    let id = IdVolumen(fs::metadata(ruta)?.dev());
+    let tipo = tipo_por_magia(magia(&sfs));
+    let alineacion_directa =
+        match rustix::fs::statx(CWD, ruta, AtFlags::empty(), StatxFlags::DIOALIGN) {
+            Ok(st)
+                if st.stx_mask & StatxFlags::DIOALIGN.bits() != 0
+                    && st.stx_dio_offset_align > 0 =>
+            {
+                st.stx_dio_offset_align.max(st.stx_dio_mem_align) as usize
+            }
+            _ => 4096,
+        };
+    let max_fichero = (tipo == TipoSistemaFicheros::Fat32).then_some(u32::MAX as u64);
+    // Linux distingue mayúsculas salvo en FAT, exFAT, NTFS y HFS+ (las reglas
+    // de `para` ya lo dicen) o con `casefold` en ext4 (no se detecta aún).
+    let reglas = ReglasNombres::para(&tipo);
+    Ok(InfoVolumen {
+        id,
+        libre: vfs.f_bavail.saturating_mul(vfs.f_frsize),
+        total: vfs.f_blocks.saturating_mul(vfs.f_frsize),
+        max_fichero,
+        alineacion_directa,
+        reglas,
+        solo_lectura: vfs.f_flag.contains(StatVfsMountFlags::RDONLY),
+        tipo,
+    })
+}
+
+/// Lista de nombres de xattrs de `ruta` (sin seguir enlaces).
+fn nombres_xattr(ruta: &Path) -> io::Result<Vec<Vec<u8>>> {
+    let mut buffer = vec![0u8; 1024];
+    loop {
+        match rustix::fs::llistxattr(ruta, &mut buffer[..]) {
+            Ok(n) => {
+                return Ok(buffer[..n]
+                    .split(|b| *b == 0)
+                    .filter(|n| !n.is_empty())
+                    .map(<[u8]>::to_vec)
+                    .collect());
+            }
+            Err(Errno::RANGE) => buffer.resize(buffer.len() * 4, 0),
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+fn valor_xattr(ruta: &Path, nombre: &[u8]) -> io::Result<Vec<u8>> {
+    let mut buffer = vec![0u8; 4096];
+    loop {
+        match rustix::fs::lgetxattr(ruta, nombre, &mut buffer[..]) {
+            Ok(n) => {
+                buffer.truncate(n);
+                return Ok(buffer);
+            }
+            Err(Errno::RANGE) => buffer.resize(buffer.len() * 4, 0),
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+fn es_root() -> bool {
+    // SAFETY: `geteuid` no tiene precondiciones y no falla.
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// Copia xattrs y ACL POSIX (que son xattrs `system.posix_acl_*`). Sin ser
+/// root solo se copian los del espacio `user.`: los de `trusted.` no se ven y
+/// los de `security.` (SELinux, capacidades) no se pueden escribir.
+fn copiar_xattrs(
+    origen: &Path,
+    destino: &Path,
+    opciones: &OpcionesMetadatos,
+    informe: &mut InformeMetadatos,
+) {
+    let nombres = match nombres_xattr(origen) {
+        Ok(n) => n,
+        // El sistema de ficheros de origen no tiene xattrs: nada que copiar.
+        Err(e) if e.raw_os_error() == Some(libc::EOPNOTSUPP) => return,
+        Err(e) => {
+            if opciones.xattrs {
+                anotar(informe, ParteMetadatos::Xattrs, origen, e);
+            }
+            return;
+        }
+    };
+    let root = es_root();
+    let mut fallo_xattr = false;
+    let mut fallo_acl = false;
+    for nombre in nombres {
+        let es_acl = nombre.starts_with(b"system.posix_acl_");
+        let quiero = if es_acl {
+            opciones.acl
+        } else {
+            opciones.xattrs && (nombre.starts_with(b"user.") || root)
+        };
+        if !quiero {
+            continue;
+        }
+        let r = valor_xattr(origen, &nombre).and_then(|valor| {
+            rustix::fs::lsetxattr(destino, &nombre[..], &valor, XattrFlags::empty())
+                .map_err(Into::into)
+        });
+        if let Err(e) = r {
+            let (parte, ya) = if es_acl {
+                (ParteMetadatos::Acl, &mut fallo_acl)
+            } else {
+                (ParteMetadatos::Xattrs, &mut fallo_xattr)
+            };
+            // Un aviso por parte basta.
+            if !*ya {
+                *ya = true;
+                anotar(informe, parte, destino, e);
+            }
+        }
+    }
+}
+
+/// Orden: dueño (borra setuid), xattrs y ACL (necesitan permiso de escritura),
+/// permisos y, al final, fechas.
+pub(crate) fn copiar_metadatos(
+    origen: &Path,
+    destino: &Path,
+    opciones: &OpcionesMetadatos,
+) -> Result<InformeMetadatos, ErrorIo> {
+    let m = fs::symlink_metadata(origen)
+        .map_err(|e| ErrorIo::sistema(Operacion::Metadatos, origen, e))?;
+    let enlace = m.file_type().is_symlink();
+    let mut informe = InformeMetadatos::default();
+    if opciones.propietario
+        && let Err(e) = aplicar_propietario(&m, destino)
+    {
+        anotar(&mut informe, ParteMetadatos::Propietario, destino, e);
+    }
+    // Linux no admite xattrs de usuario ni permisos en enlaces simbólicos.
+    if !enlace && (opciones.xattrs || opciones.acl) {
+        copiar_xattrs(origen, destino, opciones, &mut informe);
+    }
+    if opciones.permisos
+        && !enlace
+        && let Err(e) = aplicar_permisos(&m, destino)
+    {
+        anotar(&mut informe, ParteMetadatos::Permisos, destino, e);
+    }
+    if opciones.fechas
+        && let Err(e) = aplicar_fechas(&m, destino)
+    {
+        anotar(&mut informe, ParteMetadatos::Fechas, destino, e);
+    }
+    Ok(informe)
+}
