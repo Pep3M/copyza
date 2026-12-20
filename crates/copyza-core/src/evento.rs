@@ -73,6 +73,10 @@ pub enum EstadoTarea {
     Terminada,
     /// Fallida por un error de la tarea entera.
     Fallida,
+    /// Esperando a que otra tarea suelte un disco HDD o USB que las dos usan
+    /// (Fase 2, §3.5). Solo antes de empezar a copiar; nunca se anota en el
+    /// diario.
+    EnCola,
 }
 
 /// Fase de la copia, para la barra de nivel 0-1.

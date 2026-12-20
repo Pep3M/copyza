@@ -16,13 +16,14 @@ use copyza_io::{
 };
 use crossbeam_channel::{bounded, unbounded};
 
+use crate::cola_discos::{BackendEnCola, Colas, Discos, con_grupo};
 use crate::contexto::{
-    Confirmacion, Contadores, Contexto, Emisor, Entrada, Escrito, Lote, lanzar as lanzar_hilo,
+    Confirmacion, Contadores, Contexto, Emisor, Entrada, Escrito, lanzar as lanzar_hilo,
 };
 use crate::ejecutor::{Salidas, ejecutor, verificador};
 use crate::escaner::escanear;
 use crate::hilo_diario::hilo_diario;
-use crate::planificador::{CarpetaPlan, Planificador};
+use crate::planificador::{CarpetaPlan, DiscosTarea, Planificador};
 use crate::sincronizador::sincronizador;
 use crate::util::{ahora_ms, bloquear};
 use crate::{
@@ -332,8 +333,23 @@ pub(crate) fn nuevo_contexto(
     reanudada: bool,
     destino_raiz: PathBuf,
 ) -> Contexto {
+    let peticion_hilos = peticion.opciones.hilos;
+    // Los ejecutores de cada grupo toman los permisos de sus discos dentro
+    // del backend (fase2 §3.5).
+    #[cfg(feature = "pruebas")]
+    let piezas = match crate::pruebas::latencia_forzada() {
+        Some(l) => Piezas {
+            backend: Arc::new(crate::pruebas::BackendConLatencia::nuevo(piezas.backend, l)),
+            ..piezas
+        },
+        None => piezas,
+    };
+    let backend: Arc<dyn Backend> = Arc::new(BackendEnCola::nuevo(
+        piezas.backend,
+        Arc::clone(&mando.interno),
+    ));
     Contexto {
-        backend: piezas.backend,
+        backend,
         sistema: piezas.sistema,
         id,
         peticion,
@@ -352,6 +368,8 @@ pub(crate) fn nuevo_contexto(
         destino_raiz,
         origenes_movidos: HashSet::new(),
         sinc: Default::default(),
+        discos: Arc::new(Discos::nuevo(peticion_hilos)),
+        verificadores: std::sync::atomic::AtomicU32::new(0),
         #[cfg(feature = "pruebas")]
         fallos: piezas.fallos,
     }
@@ -483,7 +501,11 @@ impl Muestreo {
             u32::try_from(a.load(Ordering::Relaxed)).unwrap_or(u32::MAX)
         };
         let op = &ctx.peticion.opciones;
-        let ejecutores = if op.hilos == 0 { 8 } else { op.hilos };
+        let ejecutores = match ctx.discos.ejecutores.load(Ordering::Relaxed) {
+            0 if op.hilos == 0 => 8,
+            0 => op.hilos,
+            n => u32::try_from(n).unwrap_or(u32::MAX),
+        };
         Progreso {
             fase,
             bytes_hechos: bytes,
@@ -505,7 +527,10 @@ impl Muestreo {
                 ejecutores_activos: n(&c.ejecutores_activos),
                 ejecutores,
                 verificadores_activos: n(&c.verificadores_activos),
-                verificadores: verificadores(op, ctx.sinc.agrupada()),
+                verificadores: match ctx.verificadores.load(Ordering::Relaxed) {
+                    0 => verificadores(op, ctx.sinc.agrupada(), ejecutores),
+                    m => m,
+                },
                 cola_sincronizacion: ctx.sinc.agrupada().then(|| cola(&c.cola_sincronizacion)),
             },
         }
@@ -516,8 +541,7 @@ impl Muestreo {
 /// con sincronización agrupada, tantos como ejecutores (sin `fsync` por
 /// fichero, verificar, aplicar metadatos y renombrar pasa a ser lo más
 /// lento de cada fichero).
-fn verificadores(op: &crate::Opciones, agrupada: bool) -> u32 {
-    let ejecutores = if op.hilos == 0 { 8 } else { op.hilos };
+fn verificadores(op: &crate::Opciones, agrupada: bool, ejecutores: u32) -> u32 {
     match op.hilos_verificacion {
         0 if agrupada => ejecutores,
         0 => (ejecutores / 2).max(1),
@@ -605,14 +629,51 @@ fn coordinar(
     let inicio = Instant::now();
     let op = ctx.peticion.opciones.clone();
     let simular = op.simular;
-    let n = if op.hilos == 0 { 8 } else { op.hilos } as usize;
+    // Discos físicos de los orígenes y del destino (fase2 §3.4, §3.5).
+    let destino_tarea = match &ctx.peticion.destino {
+        Destino::Carpeta(d) | Destino::Ruta(d) => d.clone(),
+    };
+    let discos_origenes: Vec<crate::DiscosRuta> = ctx
+        .peticion
+        .origenes
+        .iter()
+        .map(|o| crate::DiscosRuta::de(&*ctx.sistema, o))
+        .collect();
+    let discos_destino = crate::DiscosRuta::de(&*ctx.sistema, &destino_tarea);
+    let discos = DiscosTarea {
+        origenes: discos_origenes.iter().map(|d| d.discos.clone()).collect(),
+        destino: discos_destino.discos.clone(),
+    };
+    // Ejecutores previstos: los de cada clave de cola de las raíces de los
+    // orígenes (los grupos se crean al planificar el primer lote de cada
+    // clave; un punto de montaje dentro de un origen puede añadir otro).
+    let n = {
+        let mut claves = Vec::new();
+        let mut n = 0;
+        for o in &discos.origenes {
+            let clave = Discos::clave(o, &discos.destino);
+            if !claves.contains(&clave) {
+                let clase = o
+                    .iter()
+                    .chain(&discos.destino)
+                    .map(crate::cola_discos::clase_efectiva)
+                    .min_by_key(|c| crate::cola_discos::paralelismo(*c, false))
+                    .unwrap_or(copyza_io::ClaseDisco::Desconocido);
+                n += ctx.discos.paralelismo(clase, false);
+                claves.push(clave);
+            }
+        }
+        n.max(1)
+    };
     // Sincronización agrupada (fase2 §3.1): hay sincronizador entre
     // ejecutores y verificadores si se pide y el destino lo admite.
     let agrupada = !simular
         && op.sincronizacion == Sincronizacion::Agrupada
         && ctx.sistema.sincronizacion_volumen(&prep.base) != SincronizacionVolumen::No;
     ctx.sinc.activar(agrupada);
-    let m = verificadores(&op, agrupada) as usize;
+    let m = verificadores(&op, agrupada, u32::try_from(n).unwrap_or(u32::MAX)) as usize;
+    ctx.verificadores
+        .store(u32::try_from(m).unwrap_or(u32::MAX), Ordering::Relaxed);
     ctx.emitir(CuerpoEvento::Inicio {
         id_tarea: ctx.id.to_string(),
         operacion: ctx.peticion.operacion,
@@ -630,24 +691,27 @@ fn coordinar(
         backend: ctx.backend.nombre().to_owned(),
         hilos: u32::try_from(n).unwrap_or(u32::MAX),
         diario: diario.as_ref().map(|d| RutaEvento(d.ruta().to_path_buf())),
-        discos_origenes: ctx
-            .peticion
-            .origenes
-            .iter()
-            .map(|o| crate::DiscosRuta::de(&*ctx.sistema, o))
-            .collect(),
-        discos_destino: Some(crate::DiscosRuta::de(
-            &*ctx.sistema,
-            match &ctx.peticion.destino {
-                Destino::Carpeta(d) | Destino::Ruta(d) => d,
-            },
-        )),
+        discos_origenes,
+        discos_destino: Some(discos_destino),
     });
+
+    // Entre tareas (fase2 §3.5): en HDD y USB, una tarea por disco. Si otra
+    // lo tiene, esta espera en `en_cola` (Ctrl+C la cancela sin más).
+    let mut ultimo_estado = EstadoTarea::EnCurso;
+    let _cerrojos = if simular {
+        crate::cola_discos::Cerrojos::default()
+    } else {
+        let mut todos: Vec<copyza_io::DiscoFisico> = discos.destino.clone();
+        todos.extend(discos.origenes.iter().flatten().cloned());
+        let ids = crate::cola_discos::exclusivos(&todos);
+        crate::cola_discos::esperar_discos(&ids, &ctx.mando, || {
+            emitir_estados(&ctx, &mut ultimo_estado, diario.as_deref());
+        })
+    };
 
     // Canales (§2.1). Todos acotados salvo el de reinyección al planificador
     // (pocos mensajes; acotarlo podría interbloquear).
     let (tx_ent, rx_ent) = bounded::<Entrada>(65_536);
-    let (tx_lot, rx_lot) = bounded::<Lote>(4 * n);
     // Con sincronización agrupada, el sincronizador suelta un grupo entero
     // de una vez y se pone con el siguiente mientras los verificadores
     // trabajan: la cola tiene que caber al menos un grupo.
@@ -673,7 +737,8 @@ fn coordinar(
         }
         None => None,
     };
-    let tx_lotes = if simular {
+    let dinamicos: Arc<Mutex<Vec<JoinHandle<Option<()>>>>> = Arc::default();
+    let colas = if simular {
         None
     } else {
         let salidas = Salidas {
@@ -704,25 +769,30 @@ fn coordinar(
         } else {
             tx_ver.clone()
         };
-        for i in 0..n {
-            let (c, rx, tv, s) = (
-                Arc::clone(&ctx),
-                rx_lot.clone(),
-                tx_escritos.clone(),
-                salidas.clone(),
-            );
-            guardar(
-                lanzar_hilo(&format!("ejecutor-{i}"), &ctx, move || {
-                    ejecutor(&c, rx, tv, s)
-                }),
-                &mut otros,
-                &mut error_lanzar,
-            );
-        }
-        drop(tx_escritos);
-        Some(tx_lot)
+        // Los ejecutores de cada grupo se lanzan con su primer lote (los
+        // lanza el planificador a través de `Colas`).
+        let ctx_l = Arc::clone(&ctx);
+        let din = Arc::clone(&dinamicos);
+        Some(Colas::nuevas(Box::new(move |g, rx| {
+            for i in 0..g.hilos {
+                let (c, rx, tv, s, g) = (
+                    Arc::clone(&ctx_l),
+                    rx.clone(),
+                    tx_escritos.clone(),
+                    salidas.clone(),
+                    Arc::clone(&g),
+                );
+                let nombre = format!("ejecutor-{}-{i}", g.indice);
+                if let Ok(h) = lanzar_hilo(&nombre, &ctx_l, move || {
+                    con_grupo(g, || ejecutor(&c, rx, tv, s));
+                }) {
+                    ctx_l.discos.ejecutores.fetch_add(1, Ordering::Relaxed);
+                    bloquear(&din).push(h);
+                }
+            }
+        })))
     };
-    drop((rx_ver, rx_lot, tx_rei, tx_ver));
+    drop((rx_ver, tx_rei, tx_ver));
     let mut planificador = Vec::new();
     {
         let c = Arc::clone(&ctx);
@@ -731,7 +801,7 @@ fn coordinar(
         let tx_d = tx_dia.clone();
         guardar(
             lanzar_hilo("planificador", &ctx, move || {
-                Planificador::nuevo(&c, raices, info, tx_lotes, tx_d).ejecutar(rx_ent, rx_rei)
+                Planificador::nuevo(&c, raices, info, colas, discos, tx_d).ejecutar(rx_ent, rx_rei)
             }),
             &mut planificador,
             &mut error_lanzar,
@@ -752,34 +822,20 @@ fn coordinar(
 
     // Progreso y estado hasta que terminen todos.
     let mut muestreo = Muestreo::nuevo();
-    let mut ultimo_estado = EstadoTarea::EnCurso;
+    let mut ritmo = crate::ritmo::Ritmo::nuevo(&ctx);
     let intervalo = Duration::from_millis(op.intervalo_progreso_ms.max(10));
     let mut proximo = Instant::now() + intervalo;
     loop {
+        // Los ejecutores solo los lanza el planificador: cuando él termina,
+        // la lista ya no crece.
         let terminado = planificador.iter().all(JoinHandle::is_finished)
-            && otros.iter().all(JoinHandle::is_finished);
-        // Primero cada transición del mando, en orden y sin muestrear (una
-        // pausa por falta de espacio que dure menos que una vuelta también
-        // tiene su `estado`); después el estado de ahora, que además cubre
-        // `esperando_decisiones` (lo decide el planificador).
-        let mut estados = ctx.mando.tomar_transiciones();
-        estados.push(ctx.mando.estado());
-        for estado in estados {
-            let estado = efectivo(&ctx, estado);
-            if estado != ultimo_estado {
-                ultimo_estado = estado;
-                ctx.emitir(CuerpoEvento::Estado { estado });
-                if let Some(d) = &diario
-                    && !ctx.abortado()
-                    && let Err(e) = d.registrar(&[Registro::Estado(estado)])
-                {
-                    ctx.error_fatal(e);
-                }
-            }
-        }
+            && otros.iter().all(JoinHandle::is_finished)
+            && bloquear(&dinamicos).iter().all(JoinHandle::is_finished);
+        emitir_estados(&ctx, &mut ultimo_estado, diario.as_deref());
         if terminado {
             break;
         }
+        ritmo.muestrear(&ctx);
         if Instant::now() >= proximo {
             proximo = Instant::now() + intervalo;
             emisor.emitir_progreso(CuerpoEvento::Progreso(
@@ -796,6 +852,7 @@ fn coordinar(
             _ => ctx.abortar(),
         }
     }
+    otros.append(&mut bloquear(&dinamicos));
     for h in otros {
         if !matches!(h.join(), Ok(Some(()))) {
             ctx.abortar();
@@ -865,6 +922,30 @@ fn coordinar(
     match fatal {
         Some(e) => Err(e),
         None => Ok(informe),
+    }
+}
+
+/// Emite cada cambio de estado del mando, en orden y sin muestrear (una
+/// pausa por falta de espacio que dure menos que una vuelta también tiene su
+/// `estado`), y después el estado de ahora, que además cubre
+/// `esperando_decisiones` (lo decide el planificador). Lo anota en el diario,
+/// salvo `en_cola`, que no es un estado de la tarea guardada.
+fn emitir_estados(ctx: &Contexto, ultimo_estado: &mut EstadoTarea, diario: Option<&Diario>) {
+    let mut estados = ctx.mando.tomar_transiciones();
+    estados.push(ctx.mando.estado());
+    for estado in estados {
+        let estado = efectivo(ctx, estado);
+        if estado != *ultimo_estado {
+            *ultimo_estado = estado;
+            ctx.emitir(CuerpoEvento::Estado { estado });
+            if estado != EstadoTarea::EnCola
+                && let Some(d) = diario
+                && !ctx.abortado()
+                && let Err(e) = d.registrar(&[Registro::Estado(estado)])
+            {
+                ctx.error_fatal(e);
+            }
+        }
     }
 }
 
