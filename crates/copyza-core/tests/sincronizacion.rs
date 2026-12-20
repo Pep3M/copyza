@@ -30,6 +30,8 @@ struct Cuentas {
     /// Trabajos de menos de 64 MiB que piden `fsync` al backend.
     fsync_pequenos: AtomicU64,
     trabajos: AtomicU64,
+    /// Duración de la copia en milisegundos.
+    ms: AtomicU64,
 }
 
 impl Cuentas {
@@ -168,7 +170,9 @@ fn copiar(
     let m = Motor::con(Arc::new(backend), Arc::new(sistema));
     let mut op = opciones(&j);
     op.sincronizacion = sincronizacion;
+    let t0 = std::time::Instant::now();
     let (_, r) = ejecutar(m.iniciar(peticion(&o, &d, op)).expect("inicia"));
+    c.ms.store(t0.elapsed().as_millis() as u64, Ordering::SeqCst);
     let inf = r.expect("informe");
     assert_eq!(inf.resultado, Resultado::Completada, "{:#?}", inf.errores);
     assert_eq!(mapa(&o, false), mapa(&d.join("o"), false));
@@ -176,9 +180,9 @@ fn copiar(
     c
 }
 
-fn comprobar_agrupada(c: &Cuentas) {
+fn comprobar_agrupada(c: &Cuentas, maximo: u64) {
     let v = c.volumen.load(Ordering::SeqCst);
-    assert!((1..=10).contains(&v), "{}", c.ver());
+    assert!((1..=maximo).contains(&v), "{}", c.ver());
     assert_eq!(c.fichero.load(Ordering::SeqCst), 0, "{}", c.ver());
     assert_eq!(c.carpeta.load(Ordering::SeqCst), 0, "{}", c.ver());
     assert_eq!(c.fsync_pequenos.load(Ordering::SeqCst), 0, "{}", c.ver());
@@ -194,11 +198,18 @@ fn diez_mil_ficheros_pocas_sincronizaciones_de_volumen() {
         Sincronizacion::Agrupada,
         10_000,
     );
-    eprintln!("{}", c.ver());
-    comprobar_agrupada(&c);
+    eprintln!("{} en {} ms", c.ver(), c.ms.load(Ordering::SeqCst));
+    // Los grupos se cierran también por tiempo (250 ms): en las máquinas
+    // lentas de la CI (Windows, macOS en depuración) la copia tarda decenas
+    // de segundos y hay más grupos. Lo que se comprueba aquí es que no
+    // dependen del número de ficheros: como mucho uno del sincronizador y
+    // otro del diario por cada 250 ms, y 10 si la copia es rápida.
+    let ms = c.ms.load(Ordering::SeqCst);
+    comprobar_agrupada(&c, 10.max(2 * ms.div_ceil(250) + 2));
 }
 
-/// Con el sistema nativo: en Linux, `syncfs`.
+/// Con el sistema nativo: en Linux, `syncfs`. Aquí sí: ≤ 10 (criterio de
+/// aceptación de §5.A).
 #[cfg(target_os = "linux")]
 #[test]
 fn diez_mil_ficheros_nativo_linux() {
@@ -208,8 +219,8 @@ fn diez_mil_ficheros_nativo_linux() {
         Sincronizacion::Agrupada,
         10_000,
     );
-    eprintln!("{}", c.ver());
-    comprobar_agrupada(&c);
+    eprintln!("{} en {} ms", c.ver(), c.ms.load(Ordering::SeqCst));
+    comprobar_agrupada(&c, 10);
 }
 
 /// Con el sistema nativo de macOS: `fsync` normal por fichero y un
