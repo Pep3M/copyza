@@ -45,13 +45,15 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Tests de integridad con fuzzing de rutas raras, cortes simulados y discos llenos.
 
 ### Fase 2: rendimiento local (4 semanas)
-- [ ] Detectar el disco físico de cada volumen (LVM, LUKS, RAID, particiones) y si es HDD, SSD, NVMe o USB.
+- [x] Detectar el disco físico de cada volumen (LVM, LUKS, RAID, particiones) y si es HDD, SSD, NVMe o USB.
 - [ ] Cola automática por disco físico: encadenar en el mismo disco y paralelizar entre discos distintos.
-- [ ] Ficheros pequeños en lote con io_uring, IOCP o IoRing y paralelismo ajustado al dispositivo.
+- [x] Camino rápido por fichero: caché de carpetas abiertas y metadatos por descriptor (io_uring medido y descartado, menos del 5 % de mejora).
+- [ ] Quitar las comprobaciones statx repetidas para llegar a 20 000 ficheros pequeños/s y 12 llamadas al sistema por fichero.
 - [ ] Orden físico de lectura en HDD (FIEMAP y FSCTL_GET_RETRIEVAL_POINTERS).
-- [ ] Reserva previa del tamaño y fsync agrupados con el diario como garantía.
+- [x] Reserva previa del tamaño y fsync agrupados con el diario como garantía.
 - [ ] Tamaño de bloque y buffers adaptativos, con detección de la caída de velocidad de los USB (caché SLC).
 - [ ] Modo discreto con prioridad de E/S y CPU baja.
+- [x] Estrategia y sincronización elegibles a mano (--estrategia, --sincronizacion) y medida de CPU en las comparativas.
 - [ ] Comparativas contra la línea base de la Fase 0 publicadas en docs/benchmarks.md.
 
 ### Fase 3: interfaz y comodidad (5 semanas)
