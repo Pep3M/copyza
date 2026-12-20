@@ -25,6 +25,10 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+# Pruebas de integridad (`tests/integridad_*.rs`): con la feature `pruebas`,
+# el binario que compilan los tests obedece a `COPYZA_PUNTO_DE_FALLO` para
+# abortar en un punto concreto. No cambia el binario publicado.
+copyza-core = { workspace = true, features = ["pruebas"] }
 serde_json.workspace = true
 tempfile.workspace = true
 
