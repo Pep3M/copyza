@@ -919,10 +919,14 @@ fn fase_final(
             registros.push(Registro::CarpetaTerminada(c.clave.clone()));
         }
         // Mover: las carpetas de origen se borran solo si quedaron vacías
-        // (lo que falló o se saltó sigue en el origen).
+        // (lo que falló o se saltó sigue en el origen). Antes del `rmdir` se
+        // comprueba que está vacía: en macOS, `rmdir` de una carpeta en la
+        // que solo quedan ficheros «._*» los borra sin avisar (los toma por
+        // AppleDouble huérfanos) y se perdería lo que no se pudo mover.
         if ctx.peticion.operacion == Operacion::Mover {
             for c in &orden {
                 if ctx.origen_con_enlace(&c.clave, &c.origen).is_none()
+                    && ctx.sistema.listar(&c.origen).is_ok_and(|l| l.is_empty())
                     && ctx.sistema.borrar_carpeta_vacia(&c.origen).is_ok()
                 {
                     registros.push(Registro::CarpetaOrigenBorrada(c.clave.clone()));

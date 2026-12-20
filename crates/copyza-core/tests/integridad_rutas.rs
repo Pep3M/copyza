@@ -378,6 +378,76 @@ fn todos_los_nombres_dificiles_juntos() {
     }
 }
 
+/// Ficheros «._*» que no se mueven y se quedan solos en su carpeta de origen.
+/// El `rmdir` de macOS los toma por AppleDouble huérfanos y los borra con la
+/// carpeta: la proptest `mover_hacia_ntfs_simulado` lo encontró con un único
+/// fichero «._ » (el espacio final no vale en NTFS). Tienen que seguir en el
+/// origen con su error. Fuera de Windows: allí el origen no puede tener esos
+/// nombres.
+#[cfg(unix)]
+#[test]
+fn mover_no_pierde_los_appledouble_que_quedan_en_el_origen() {
+    let fichero = |carpetas: &[&str], nombre: &str, tamano| Fichero {
+        carpetas: carpetas.iter().map(OsString::from).collect(),
+        nombre: OsString::from(nombre),
+        tamano,
+    };
+    let casos = [
+        // El caso mínimo de la CI (macos-arm64).
+        vec![fichero(&[], "._ ", 0)],
+        // Con hermanos que sí se mueven y en subcarpetas.
+        vec![
+            fichero(&[], "._fin.", 10),
+            fichero(&[], "bien", 5),
+            fichero(&["sub"], "._dos:puntos", 70),
+            fichero(&["sub"], "fin", 3),
+            fichero(&["sub", "honda"], "._CON", 1),
+            fichero(&["sub", "honda"], "._ ", 2),
+        ],
+    ];
+    for ficheros in casos {
+        let a = Arbol {
+            ficheros,
+            profunda: None,
+        };
+        if let Err(e) = comprobar(&a, Destino::NtfsSimulado, Operacion::Mover) {
+            panic!("{a:?}: {e}");
+        }
+    }
+}
+
+/// Lo mismo con el motor nativo: un «._x» que se salta por conflicto se queda
+/// solo en su carpeta de origen y no se puede borrar con ella.
+#[test]
+fn mover_nativo_no_pierde_un_appledouble_saltado() {
+    let t = tempfile::tempdir().expect("tmp");
+    let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+    escribir(&o.join("sub").join("._x"), b"del usuario");
+    escribir(&o.join("sub").join("x"), b"se mueve");
+    escribir(&d.join("o").join("sub").join("._x"), b"otro distinto");
+    let mut op = opciones(&j);
+    op.conflictos.si_difieren = Resolucion::Saltar;
+    let (_, r) = ejecutar(
+        Motor::nuevo()
+            .iniciar(peticion(Operacion::Mover, &o, &d, op))
+            .expect("inicia"),
+    );
+    r.expect("informe");
+    assert_eq!(
+        std::fs::read(o.join("sub").join("._x")).expect("el saltado sigue en el origen"),
+        b"del usuario"
+    );
+    assert_eq!(
+        std::fs::read(d.join("o").join("sub").join("._x")).expect("destino"),
+        b"otro distinto"
+    );
+    assert_eq!(
+        std::fs::read(d.join("o").join("sub").join("x")).expect("movido"),
+        b"se mueve"
+    );
+    assert!(!o.join("sub").join("x").exists());
+}
+
 /// Hacia NTFS, los nombres inválidos dan un error `nombre_invalido` y las
 /// colisiones de mayúsculas `colision_mayusculas`: no se copian a medias.
 /// Solo en Unix con un origen que distingue mayúsculas: un origen de

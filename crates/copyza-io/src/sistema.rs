@@ -62,7 +62,8 @@ pub trait SistemaFicheros: Send + Sync {
     /// Borra un fichero o un enlace (no sigue enlaces).
     fn borrar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo>;
 
-    /// Borra una carpeta solo si está vacía.
+    /// Borra una carpeta solo si está vacía. Nunca borra nada de dentro
+    /// (el `rmdir` de macOS borraría los «._*»: se comprueba antes).
     fn borrar_carpeta_vacia(&self, ruta: &Path) -> Result<(), ErrorIo>;
 
     /// Hace duraderas las entradas de una carpeta (creaciones y renombrados):
@@ -161,7 +162,12 @@ impl SistemaFicheros for SistemaNativo {
     }
 
     fn borrar_carpeta_vacia(&self, ruta: &Path) -> Result<(), ErrorIo> {
-        fs::remove_dir(ruta).map_err(con(Operacion::Borrar, ruta))
+        // macOS: `rmdir` borra los «._*» que encuentre (ver `plataforma`).
+        #[cfg(target_os = "macos")]
+        let r = plataforma::borrar_carpeta_vacia(ruta);
+        #[cfg(not(target_os = "macos"))]
+        let r = fs::remove_dir(ruta);
+        r.map_err(con(Operacion::Borrar, ruta))
     }
 
     fn sincronizar_carpeta(&self, carpeta: &Path) -> Result<(), ErrorIo> {

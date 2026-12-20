@@ -120,6 +120,19 @@ pub(crate) fn abrir_lectura(ruta: &Path, sin_cache: bool) -> io::Result<LecturaA
     })
 }
 
+/// `rmdir` solo si la carpeta está vacía. El de macOS, si la carpeta solo
+/// tiene ficheros «._*», los toma por AppleDouble huérfanos, los borra y
+/// borra la carpeta (`rmdir_remove_orphaned_appleDouble` en XNU, en cualquier
+/// sistema de ficheros, APFS incluido): un fichero del usuario que se llame
+/// así se perdería. Se mira antes que no quede nada; la ventana entre mirar y
+/// borrar es la de cualquier escritura ajena concurrente.
+pub(crate) fn borrar_carpeta_vacia(ruta: &Path) -> io::Result<()> {
+    if fs::read_dir(ruta)?.next().is_some() {
+        return Err(io::Error::from_raw_os_error(libc::ENOTEMPTY));
+    }
+    fs::remove_dir(ruta)
+}
+
 pub(crate) fn expulsar_cache(fichero: &File) {
     let _ = invalidar_cache(fichero);
 }

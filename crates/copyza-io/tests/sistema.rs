@@ -132,6 +132,21 @@ fn carpetas_y_borrados() {
     assert!(!carpeta.exists());
 }
 
+/// El `rmdir` de macOS borra una carpeta en la que solo hay ficheros «._*»
+/// (y los ficheros con ella). `borrar_carpeta_vacia` no puede.
+#[test]
+fn borrar_carpeta_vacia_no_borra_ficheros_appledouble() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = sistema();
+    let carpeta = dir.path().join("c");
+    s.crear_carpeta(&carpeta).unwrap();
+    fs::write(carpeta.join("._x"), b"del usuario").unwrap();
+    fs::write(carpeta.join("._y"), b"").unwrap();
+    assert!(s.borrar_carpeta_vacia(&carpeta).is_err(), "no está vacía");
+    assert_eq!(fs::read(carpeta.join("._x")).unwrap(), b"del usuario");
+    assert!(carpeta.join("._y").exists());
+}
+
 #[test]
 fn borrar_un_fichero_de_solo_lectura() {
     let dir = tempfile::tempdir().unwrap();
