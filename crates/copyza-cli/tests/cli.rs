@@ -712,3 +712,243 @@ fn ctrl_c_cancela_y_resume_termina() {
     let lista = copyza(&["list", "--diarios", &e.diarios()]);
     assert!(texto(&lista.stdout).contains("No hay tareas pendientes"));
 }
+
+// ---- opciones avanzadas (Fase 2, paquete B) ----
+
+#[test]
+fn opciones_avanzadas_en_la_ayuda_y_valores_no_validos() {
+    let out = copyza(&["cp", "--help"]);
+    esperar_codigo(&out, EXITO);
+    let t = texto(&out.stdout);
+    for clave in [
+        "Opciones avanzadas:",
+        "--estrategia",
+        "--sincronizacion",
+        "--orden-fisico",
+        "--discreto",
+    ] {
+        assert!(t.contains(clave), "falta «{clave}» en la ayuda de cp:\n{t}");
+    }
+    let e = Entorno::nuevo();
+    e.arbol("origen");
+    for (opcion, valor) in [
+        ("--estrategia", "teletransporte"),
+        ("--sincronizacion", "nunca"),
+        ("--orden-fisico", "quizas"),
+    ] {
+        let out = copyza(&["cp", opcion, valor, &e.s("origen"), &e.s("destino")]);
+        esperar_codigo(&out, USO);
+        assert!(texto(&out.stderr).contains(valor), "{opcion} {valor}");
+    }
+    assert!(!e.ruta("destino").exists());
+}
+
+/// Eventos `estrategia` como `(accion, motivo)`.
+fn estrategias(ev: &[serde_json::Value]) -> Vec<(String, String)> {
+    ev.iter()
+        .filter(|v| v["tipo"] == "estrategia")
+        .map(|v| {
+            (
+                v["accion"].as_str().unwrap_or_default().to_owned(),
+                v["motivo"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn par(accion: &str, motivo: &str) -> (String, String) {
+    (accion.to_owned(), motivo.to_owned())
+}
+
+/// Acciones de los `fichero_terminado`.
+fn acciones_terminadas(ev: &[serde_json::Value]) -> Vec<String> {
+    ev.iter()
+        .filter(|v| v["tipo"] == "fichero_terminado")
+        .map(|v| v["accion"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// Tipo de sistema de ficheros de una ruta según `stat -f` (Linux).
+#[cfg(target_os = "linux")]
+fn tipo_fs(p: &Path) -> Option<String> {
+    let out = Command::new("stat")
+        .args(["-f", "-c", "%T"])
+        .arg(p)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| texto(&out.stdout).trim().to_owned())
+}
+
+/// `true` si `filefrag -v` dice que algún extent del fichero está compartido
+/// (clonado). `None` si no hay `filefrag`.
+#[cfg(target_os = "linux")]
+fn extents_compartidos(p: &Path) -> Option<bool> {
+    let out = Command::new("filefrag").arg("-v").arg(p).output().ok()?;
+    out.status
+        .success()
+        .then(|| texto(&out.stdout).contains("shared"))
+}
+
+#[test]
+fn estrategia_flujo_nunca_clona() {
+    let e = Entorno::nuevo();
+    e.arbol("origen");
+    let out = copyza(&[
+        "cp",
+        "--estrategia",
+        "flujo",
+        "--json",
+        "--detalle",
+        "--diarios",
+        &e.diarios(),
+        &e.s("origen"),
+        &e.s("copia"),
+    ]);
+    esperar_codigo(&out, EXITO);
+    let ev = eventos(&out);
+    assert_eq!(estrategias(&ev), vec![par("flujo", "forzada")]);
+    let acciones = acciones_terminadas(&ev);
+    assert_eq!(acciones.len(), 4);
+    assert!(acciones.iter().all(|a| a == "flujo"), "{acciones:?}");
+    assert_eq!(contenido(&e.ruta("origen")), contenido(&e.ruta("copia")));
+    sin_temporales(&e.ruta("copia"));
+
+    // En Btrfs, además, el destino no comparte extents con el origen. Para
+    // que la comprobación valga, la copia automática sí tiene que compartirlos.
+    #[cfg(target_os = "linux")]
+    if tipo_fs(&e.raiz).as_deref() == Some("btrfs") {
+        let grande = "sub/profunda/grande.bin";
+        if let Some(compartido) = extents_compartidos(&e.ruta("copia").join(grande)) {
+            assert!(!compartido, "--estrategia flujo dejó extents compartidos");
+            let out = copyza(&[
+                "cp",
+                "--diarios",
+                &e.diarios(),
+                &e.s("origen"),
+                &e.s("clonada"),
+            ]);
+            esperar_codigo(&out, EXITO);
+            assert_eq!(
+                extents_compartidos(&e.ruta("clonada").join(grande)),
+                Some(true),
+                "la copia automática en Btrfs debería clonar"
+            );
+        }
+    }
+}
+
+#[test]
+fn estrategia_clonar_clona_o_cae_a_flujo() {
+    let e = Entorno::nuevo();
+    e.arbol("origen");
+    let out = copyza(&[
+        "cp",
+        "--estrategia",
+        "clonar",
+        "--json",
+        "--detalle",
+        "--diarios",
+        &e.diarios(),
+        &e.s("origen"),
+        &e.s("copia"),
+    ]);
+    esperar_codigo(&out, EXITO);
+    let est = estrategias(&eventos(&out));
+    // Según el sistema de ficheros del temporal: Btrfs y APFS clonan; ext4 y
+    // NTFS no saben, y XFS lo prueba con el primer fichero.
+    let clona = est == [par("clonar", "forzada")];
+    let no_puede = est.last() == Some(&par("flujo", "forzada_no_posible"));
+    assert!(clona || no_puede, "{est:?}");
+    assert_eq!(contenido(&e.ruta("origen")), contenido(&e.ruta("copia")));
+}
+
+/// En tmpfs no hay clonado: `--estrategia clonar` copia con flujo y lo avisa
+/// también sin `--detalle`.
+#[cfg(target_os = "linux")]
+#[test]
+fn estrategia_clonar_sin_clonado_avisa_y_copia() {
+    let shm = Path::new("/dev/shm");
+    if tipo_fs(shm).as_deref() != Some("tmpfs") {
+        eprintln!("sin /dev/shm en tmpfs: se omite");
+        return;
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("copyza-cli-")
+        .tempdir_in(shm)
+        .expect("temporal en /dev/shm");
+    let (o, d, d2) = (
+        dir.path().join("o"),
+        dir.path().join("d"),
+        dir.path().join("d2"),
+    );
+    fs::create_dir_all(o.join("sub")).expect("origen");
+    fs::write(o.join("a.txt"), b"uno").expect("a");
+    fs::write(o.join("sub/b.txt"), b"dos").expect("b");
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let diarios = s(&dir.path().join("diarios"));
+
+    let out = copyza(&[
+        "cp",
+        "--estrategia",
+        "clonar",
+        "--json",
+        "--detalle",
+        "--diarios",
+        &diarios,
+        &s(&o),
+        &s(&d),
+    ]);
+    esperar_codigo(&out, EXITO);
+    let ev = eventos(&out);
+    assert_eq!(estrategias(&ev), vec![par("flujo", "forzada_no_posible")]);
+    assert!(acciones_terminadas(&ev).iter().all(|a| a == "flujo"));
+    assert_eq!(contenido(&o), contenido(&d));
+
+    // Salida humana: el aviso sale sin --detalle.
+    let out = copyza(&[
+        "cp",
+        "--estrategia",
+        "clonar",
+        "--diarios",
+        &diarios,
+        &s(&o),
+        &s(&d2),
+    ]);
+    esperar_codigo(&out, EXITO);
+    let err = texto(&out.stderr);
+    assert!(
+        err.contains("aviso") && err.contains("estrategia forzada no es posible"),
+        "{err}"
+    );
+    assert_eq!(contenido(&o), contenido(&d2));
+}
+
+#[test]
+fn sincronizacion_discreto_y_orden_fisico_se_aceptan() {
+    let e = Entorno::nuevo();
+    e.arbol("origen");
+    let (diarios, origen) = (e.diarios(), e.s("origen"));
+    let casos: [&[&str]; 5] = [
+        &["--sincronizacion", "agrupada"],
+        &["--sincronizacion", "fichero"],
+        &["--discreto", "--orden-fisico", "si"],
+        &["--orden-fisico", "no", "--estrategia", "nucleo"],
+        &["--estrategia", "auto", "--orden-fisico", "auto"],
+    ];
+    for (i, extra) in casos.into_iter().enumerate() {
+        let destino = format!("copia{i}");
+        let ruta_destino = e.s(&destino);
+        let mut args = vec!["cp", "--diarios", &diarios];
+        args.extend_from_slice(extra);
+        args.extend([origen.as_str(), ruta_destino.as_str()]);
+        esperar_codigo(&copyza(&args), EXITO);
+        assert_eq!(
+            contenido(&e.ruta("origen")),
+            contenido(&e.ruta(&destino)),
+            "{extra:?}"
+        );
+        sin_temporales(&e.ruta(&destino));
+    }
+}

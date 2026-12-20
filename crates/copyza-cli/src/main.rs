@@ -19,9 +19,9 @@ use std::process::ExitCode;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use copyza_core::{
-    Algoritmo, Destino, Enlaces, Motor, OpcionesMetadatos, Operacion, Peticion,
-    PeticionVerificacion, PoliticaConflictos, Referencia, Resolucion, ResumenDiario, RutaEvento,
-    Verificacion,
+    Algoritmo, Destino, Enlaces, EstrategiaPedida, Motor, OpcionesMetadatos, Operacion,
+    OrdenFisico, Peticion, PeticionVerificacion, PoliticaConflictos, Referencia, Resolucion,
+    ResumenDiario, RutaEvento, Sincronizacion, Verificacion,
 };
 use serde::Serialize;
 
@@ -188,6 +188,66 @@ enum AlgoritmoCli {
     Sha256,
 }
 
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum EstrategiaCli {
+    /// Clonar si se puede; si no, copia del sistema o flujo propio (por defecto)
+    Auto,
+    /// Clonar siempre (CoW)
+    Clonar,
+    /// Copia del sistema (copy_file_range, fcopyfile, CopyFile2)
+    Nucleo,
+    /// Lectura única con hash propia: nunca clona
+    Flujo,
+}
+
+impl From<EstrategiaCli> for EstrategiaPedida {
+    fn from(e: EstrategiaCli) -> Self {
+        match e {
+            EstrategiaCli::Auto => EstrategiaPedida::Auto,
+            EstrategiaCli::Clonar => EstrategiaPedida::Clonar,
+            EstrategiaCli::Nucleo => EstrategiaPedida::EnNucleo,
+            EstrategiaCli::Flujo => EstrategiaPedida::Flujo,
+        }
+    }
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum SincronizacionCli {
+    /// Por grupos de ficheros
+    Agrupada,
+    /// Un fsync por fichero y por carpeta
+    Fichero,
+}
+
+impl From<SincronizacionCli> for Sincronizacion {
+    fn from(s: SincronizacionCli) -> Self {
+        match s {
+            SincronizacionCli::Agrupada => Sincronizacion::Agrupada,
+            SincronizacionCli::Fichero => Sincronizacion::PorFichero,
+        }
+    }
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum OrdenFisicoCli {
+    /// Solo si el origen es un disco duro giratorio (por defecto)
+    Auto,
+    /// Siempre
+    Si,
+    /// Nunca
+    No,
+}
+
+impl From<OrdenFisicoCli> for OrdenFisico {
+    fn from(o: OrdenFisicoCli) -> Self {
+        match o {
+            OrdenFisicoCli::Auto => OrdenFisico::Auto,
+            OrdenFisicoCli::Si => OrdenFisico::Si,
+            OrdenFisicoCli::No => OrdenFisico::No,
+        }
+    }
+}
+
 impl From<AlgoritmoCli> for Algoritmo {
     fn from(a: AlgoritmoCli) -> Self {
         match a {
@@ -291,7 +351,51 @@ struct ArgsCopia {
     detalle: bool,
 
     #[command(flatten)]
+    avanzadas: ArgsAvanzadas,
+
+    #[command(flatten)]
     salida: ArgsSalida,
+}
+
+/// Opciones avanzadas de copia: sobre todo para medir y comparar. Sin ellas,
+/// el motor elige solo.
+#[derive(Args, Debug)]
+#[command(next_help_heading = "Opciones avanzadas")]
+struct ArgsAvanzadas {
+    /// Cómo copiar los datos: auto (por defecto), clonar, nucleo (copia del sistema) o
+    /// flujo (lectura única con hash propia, nunca clona). Si la pedida no es posible
+    /// (clonar entre discos o en un sistema de ficheros sin clonado), se copia con flujo
+    /// y se avisa. Mover en el mismo volumen siempre renombra
+    #[arg(
+        long,
+        value_enum,
+        value_name = "ESTRATEGIA",
+        default_value = "auto",
+        hide_possible_values = true,
+        hide_default_value = true
+    )]
+    estrategia: EstrategiaCli,
+
+    /// Cuándo hacer fsync: agrupada (por grupos de ficheros) o fichero (uno por fichero y
+    /// carpeta). Por defecto, la del motor
+    #[arg(long, value_enum, value_name = "MODO", hide_possible_values = true)]
+    sincronizacion: Option<SincronizacionCli>,
+
+    /// Leer el origen en el orden físico del disco: auto (por defecto, solo desde un disco
+    /// duro giratorio), si o no. Aún sin efecto
+    #[arg(
+        long,
+        value_enum,
+        value_name = "MODO",
+        default_value = "auto",
+        hide_possible_values = true,
+        hide_default_value = true
+    )]
+    orden_fisico: OrdenFisicoCli,
+
+    /// Prioridad baja de disco y CPU para no molestar a otros programas. Aún sin efecto
+    #[arg(long)]
+    discreto: bool,
 }
 
 #[derive(Args, Debug)]
@@ -520,8 +624,14 @@ fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
         calcular_huellas: a.manifiesto.is_some() && !a.simular,
         simular: a.simular,
         carpeta_diarios: a.diarios.clone(),
+        estrategia: a.avanzadas.estrategia.into(),
+        orden_fisico: a.avanzadas.orden_fisico.into(),
+        discreto: a.avanzadas.discreto,
         ..copyza_core::Opciones::default()
     };
+    if let Some(s) = a.avanzadas.sincronizacion {
+        opciones.sincronizacion = s.into();
+    }
     if a.sin_metadatos {
         opciones.metadatos = OpcionesMetadatos {
             fechas: false,

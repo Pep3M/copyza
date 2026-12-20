@@ -124,7 +124,7 @@ fn principal() -> Result<(), String> {
                         None => "no instalada".to_string(),
                     }
                 };
-                println!("{:<16} {:<40} {}", h.nombre, estado, h.descripcion);
+                println!("{:<26} {:<40} {}", h.nombre, estado, h.descripcion);
             }
         }
         Orden::Run {

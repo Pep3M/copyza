@@ -47,6 +47,11 @@ pub enum MotivoEstrategia {
     HaceFaltaHash,
     /// Volúmenes distintos.
     VolumenesDistintos,
+    /// La estrategia la forzó el usuario (`Opciones::estrategia`).
+    Forzada,
+    /// La estrategia forzada no es posible para esta pareja de volúmenes: se
+    /// copian los datos con flujo propio.
+    ForzadaNoPosible,
 }
 
 impl MotivoEstrategia {
@@ -63,6 +68,10 @@ impl MotivoEstrategia {
             Self::SinVerificacion => "Sin verificación: copia en el núcleo del sistema.",
             Self::HaceFaltaHash => "Lectura única con hash BLAKE3 para verificar.",
             Self::VolumenesDistintos => "Volúmenes distintos: se copian los datos.",
+            Self::Forzada => "Estrategia elegida por el usuario.",
+            Self::ForzadaNoPosible => {
+                "La estrategia forzada no es posible aquí: se copian los datos con flujo propio."
+            }
         }
     }
 }

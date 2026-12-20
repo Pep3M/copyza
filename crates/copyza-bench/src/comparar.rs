@@ -85,8 +85,52 @@ pub struct Medida {
     pub conjunto: Conjunto,
     pub repeticion: u32,
     pub segundos: f64,
+    /// CPU de usuario de la copia (el proceso y los hijos a los que esperó),
+    /// en segundos. `None` donde no se mide (Windows) o si falló.
+    pub cpu_usuario_s: Option<f64>,
+    /// CPU de sistema (núcleo) de la copia, en segundos.
+    pub cpu_sistema_s: Option<f64>,
     pub ok: bool,
     pub error: Option<String>,
+}
+
+/// CPU consumida por un proceso hijo: usuario y sistema, en segundos.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cpu {
+    pub usuario: f64,
+    pub sistema: f64,
+}
+
+impl Cpu {
+    fn menos(self, antes: Self) -> Self {
+        Self {
+            usuario: (self.usuario - antes.usuario).max(0.0),
+            sistema: (self.sistema - antes.sistema).max(0.0),
+        }
+    }
+}
+
+/// CPU acumulada de los hijos ya esperados de este proceso
+/// (`getrusage(RUSAGE_CHILDREN)`). La diferencia entre antes y después de
+/// esperar a un hijo es lo que gastó él (y sus descendientes esperados): es
+/// el perfil mínimo sin `perf`.
+#[cfg(unix)]
+fn cpu_hijos() -> Option<Cpu> {
+    use nix::sys::resource::{UsageWho, getrusage};
+    use nix::sys::time::TimeVal;
+    let u = getrusage(UsageWho::RUSAGE_CHILDREN).ok()?;
+    let s = |t: TimeVal| t.tv_sec() as f64 + t.tv_usec() as f64 / 1e6;
+    Some(Cpu {
+        usuario: s(u.user_time()),
+        sistema: s(u.system_time()),
+    })
+}
+
+/// En Windows no se mide: haría falta `GetProcessTimes` sobre el hijo, con
+/// `unsafe` fuera de copyza-io.
+#[cfg(not(unix))]
+fn cpu_hijos() -> Option<Cpu> {
+    None
 }
 
 #[derive(Debug, Serialize)]
@@ -238,7 +282,14 @@ fn texto_ruta(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-fn medir(h: &Herramienta, origen: &Path, destino: &Path, sync: bool) -> Result<f64, String> {
+/// Ejecuta la herramienta y devuelve el tiempo (con el `sync` final si se
+/// pide) y la CPU del hijo (sin la del `sync`).
+fn medir(
+    h: &Herramienta,
+    origen: &Path,
+    destino: &Path,
+    sync: bool,
+) -> Result<(f64, Option<Cpu>), String> {
     let padre = destino.parent().unwrap_or(destino);
     let args: Vec<String> = h
         .comando
@@ -249,6 +300,7 @@ fn medir(h: &Herramienta, origen: &Path, destino: &Path, sync: bool) -> Result<f
                 .replace("{padre_destino}", &texto_ruta(padre))
         })
         .collect();
+    let cpu_antes = cpu_hijos();
     let inicio = Instant::now();
     let salida = Command::new(&args[0])
         .args(&args[1..])
@@ -257,6 +309,10 @@ fn medir(h: &Herramienta, origen: &Path, destino: &Path, sync: bool) -> Result<f
         .stderr(Stdio::piped())
         .output()
         .map_err(|e| format!("no se pudo lanzar {}: {e}", args[0]))?;
+    // Antes del `sync`, que también es un hijo.
+    let cpu = cpu_hijos()
+        .zip(cpu_antes)
+        .map(|(despues, antes)| despues.menos(antes));
     // Sin el sync, una herramienta que deja los datos en la caché parecería más rápida.
     if sync {
         sincronizar();
@@ -268,7 +324,7 @@ fn medir(h: &Herramienta, origen: &Path, destino: &Path, sync: bool) -> Result<f
         None => codigo == 0,
     };
     if ok {
-        Ok(segundos)
+        Ok((segundos, cpu))
     } else {
         let err = String::from_utf8_lossy(&salida.stderr);
         Err(format!(
@@ -368,6 +424,13 @@ fn comprobar(origen: &Path, destino: &Path, contenido: bool) -> Result<(), Strin
     }
 }
 
+fn texto_cpu(cpu: Option<Cpu>) -> String {
+    match cpu {
+        Some(c) => format!("usr {:.2} s  sys {:.2} s", c.usuario, c.sistema),
+        None => "sin medir".to_owned(),
+    }
+}
+
 fn borrar(p: &Path) {
     if p.exists() {
         let _ = fs::remove_dir_all(p);
@@ -435,25 +498,28 @@ pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
                 vaciar_cache(metodo_cache, origen);
                 let r = medir(h, origen, &destino, o.sync)
                     .and_then(|s| comprobar(origen, &destino, o.verificar).map(|()| s));
-                let (segundos, ok, error) = match r {
-                    Ok(s) => (s, true, None),
-                    Err(e) => (0.0, false, Some(e)),
+                let (segundos, cpu, ok, error) = match r {
+                    Ok((s, cpu)) => (s, cpu, true, None),
+                    Err(e) => (0.0, None, false, Some(e)),
                 };
                 match &error {
                     None => eprintln!(
-                        "  {:<16} #{rep}  {:>8.2} s  {:>9.1} MB/s  {:>9.0} ficheros/s",
+                        "  {:<26} #{rep}  {:>8.2} s  {:>9.1} MB/s  {:>9.0} ficheros/s  CPU {}",
                         h.nombre,
                         segundos,
                         m.bytes as f64 / 1e6 / segundos,
-                        m.ficheros as f64 / segundos
+                        m.ficheros as f64 / segundos,
+                        texto_cpu(cpu)
                     ),
-                    Some(e) => eprintln!("  {:<16} #{rep}  FALLO: {e}", h.nombre),
+                    Some(e) => eprintln!("  {:<26} #{rep}  FALLO: {e}", h.nombre),
                 }
                 medidas.push(Medida {
                     herramienta: h.nombre.clone(),
                     conjunto: m.conjunto,
                     repeticion: rep,
                     segundos,
+                    cpu_usuario_s: cpu.map(|c| c.usuario),
+                    cpu_sistema_s: cpu.map(|c| c.sistema),
                     ok,
                     error,
                 });
@@ -489,27 +555,40 @@ pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
     fs::write(&fichero, serde_json::to_string_pretty(&informe)?)?;
 
     // Resumen en Markdown, listo para pegar en docs/benchmarks.md.
-    println!("\n| Conjunto | Herramienta | Mediana (s) | MB/s | Ficheros/s |");
-    println!("|---|---|---:|---:|---:|");
+    // La CPU es la mediana de cada columna por separado.
+    println!(
+        "\n| Conjunto | Herramienta | Mediana (s) | MB/s | Ficheros/s | CPU usr (s) | CPU sys (s) |"
+    );
+    println!("|---|---|---:|---:|---:|---:|---:|");
     for m in &manifiestos {
         for h in &o.herramientas {
-            let mut t: Vec<f64> = medidas
+            let buenas: Vec<&Medida> = medidas
                 .iter()
                 .filter(|x| x.conjunto == m.conjunto && x.herramienta == h.nombre && x.ok)
-                .map(|x| x.segundos)
                 .collect();
-            if t.is_empty() {
-                println!("| {} | {} | fallo | | |", m.conjunto.nombre(), h.nombre);
+            if buenas.is_empty() {
+                println!("| {} | {} | fallo | | | | |", m.conjunto.nombre(), h.nombre);
                 continue;
             }
+            let mut t: Vec<f64> = buenas.iter().map(|x| x.segundos).collect();
             let s = mediana(&mut t);
+            let cpu = |f: fn(&Medida) -> Option<f64>| {
+                let mut v: Vec<f64> = buenas.iter().filter_map(|x| f(x)).collect();
+                if v.is_empty() {
+                    "—".to_owned()
+                } else {
+                    format!("{:.2}", mediana(&mut v))
+                }
+            };
             println!(
-                "| {} | {} | {:.2} | {:.0} | {:.0} |",
+                "| {} | {} | {:.2} | {:.0} | {:.0} | {} | {} |",
                 m.conjunto.nombre(),
                 h.nombre,
                 s,
                 m.bytes as f64 / 1e6 / s,
-                m.ficheros as f64 / s
+                m.ficheros as f64 / s,
+                cpu(|x| x.cpu_usuario_s),
+                cpu(|x| x.cpu_sistema_s)
             );
         }
     }
@@ -533,6 +612,64 @@ mod tests {
                 h.nombre
             );
         }
+    }
+
+    #[test]
+    fn el_catalogo_tiene_las_variantes_de_copyza() {
+        let c: Catalogo = toml::from_str(CATALOGO).unwrap();
+        let comando = |nombre: &str| {
+            c.herramienta
+                .iter()
+                .find(|h| h.nombre == nombre)
+                .unwrap_or_else(|| panic!("falta {nombre}"))
+                .comando
+                .join(" ")
+        };
+        assert!(comando("copyza-sin-clonar").contains("--estrategia flujo"));
+        let sin_verificar = comando("copyza-flujo-sin-verificar");
+        assert!(sin_verificar.contains("--estrategia flujo"));
+        assert!(sin_verificar.contains("--verificar=ninguna"));
+        assert!(comando("copyza-fichero").contains("--sincronizacion fichero"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mide_la_cpu_del_hijo() {
+        // Un hijo que gasta CPU de usuario a propósito.
+        let h = Herramienta {
+            nombre: "gastar".into(),
+            descripcion: String::new(),
+            sistemas: vec![sistema_actual().into()],
+            comando: vec![
+                "sh".into(),
+                "-c".into(),
+                "i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done".into(),
+            ],
+            codigos_ok: None,
+            manual: false,
+        };
+        let base = std::env::temp_dir();
+        let (s, cpu) = medir(&h, &base, &base.join("no-existe"), false).unwrap();
+        let cpu = cpu.expect("CPU medida en Unix");
+        assert!(cpu.usuario + cpu.sistema > 0.0, "{cpu:?}");
+        assert!(cpu.usuario <= s * 1.5 + 0.05, "{cpu:?} en {s} s");
+    }
+
+    #[test]
+    fn el_json_lleva_la_cpu() {
+        let m = Medida {
+            herramienta: "x".into(),
+            conjunto: Conjunto::Pequenos,
+            repeticion: 1,
+            segundos: 1.0,
+            cpu_usuario_s: Some(0.5),
+            cpu_sistema_s: None,
+            ok: true,
+            error: None,
+        };
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v["cpu_usuario_s"], 0.5);
+        assert!(v["cpu_sistema_s"].is_null());
     }
 
     #[test]

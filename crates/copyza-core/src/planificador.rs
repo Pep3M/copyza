@@ -25,9 +25,9 @@ use crate::contexto::{
 use crate::ejecutor::confirmacion_identico;
 use crate::util::ms_de;
 use crate::{
-    Accion, ClaveRuta, CuerpoEvento, DatosLado, Decision, ErrorCopia, EstadoFichero, Etapa,
-    IdConflicto, MotivoEstrategia, Operacion, Registro, Resolucion, RutaEvento, TipoAviso,
-    TipoError, Verificacion, nombre_alternativo, nombre_temporal,
+    Accion, ClaveRuta, CuerpoEvento, DatosLado, Decision, ErrorCopia, EstadoFichero,
+    EstrategiaPedida, Etapa, IdConflicto, MotivoEstrategia, Operacion, Registro, Resolucion,
+    RutaEvento, TipoAviso, TipoError, Verificacion, nombre_alternativo, nombre_temporal,
 };
 
 /// Ficheros de menos de 1 MiB van en lotes; los demás, de uno en uno.
@@ -1165,7 +1165,8 @@ impl<'a> Planificador<'a> {
         i
     }
 
-    /// Elección de acción (§2.4).
+    /// Elección de acción (§2.4 de fase1), respetando la estrategia forzada
+    /// de las opciones salvo al mover en el mismo volumen.
     fn elegir(&mut self, e: &Entrada) -> (Accion, Estrategia, (IdVolumen, IdVolumen)) {
         let par = (e.estado.volumen, self.info_destino.id);
         let mismo = par.0 == par.1;
@@ -1179,18 +1180,45 @@ impl<'a> Planificador<'a> {
             let clonar = caps.is_some_and(|c| c.clonar != Soporte::No);
             let nucleo = caps.is_some_and(|c| c.en_nucleo != Soporte::No);
             let no_clona = crate::util::bloquear(&self.ctx.no_clona).contains(&par);
-            if mismo && clonar && !no_clona {
-                (Accion::Clonar, MotivoEstrategia::ClonadoDisponible)
-            } else if self.ctx.peticion.opciones.verificacion == Verificacion::Ninguna && nucleo {
-                (Accion::EnNucleo, MotivoEstrategia::SinVerificacion)
-            } else if mismo && no_clona {
-                (Accion::Flujo, MotivoEstrategia::ClonadoNoSoportado)
-            } else if mismo {
-                (Accion::Flujo, MotivoEstrategia::HaceFaltaHash)
-            } else {
-                (Accion::Flujo, MotivoEstrategia::VolumenesDistintos)
+            let puede_clonar = mismo && clonar && !no_clona;
+            let auto = || {
+                if puede_clonar {
+                    (Accion::Clonar, MotivoEstrategia::ClonadoDisponible)
+                } else if self.ctx.peticion.opciones.verificacion == Verificacion::Ninguna && nucleo
+                {
+                    (Accion::EnNucleo, MotivoEstrategia::SinVerificacion)
+                } else if mismo && no_clona {
+                    (Accion::Flujo, MotivoEstrategia::ClonadoNoSoportado)
+                } else if mismo {
+                    (Accion::Flujo, MotivoEstrategia::HaceFaltaHash)
+                } else {
+                    (Accion::Flujo, MotivoEstrategia::VolumenesDistintos)
+                }
+            };
+            match self.ctx.peticion.opciones.estrategia {
+                EstrategiaPedida::Auto => auto(),
+                EstrategiaPedida::Clonar if puede_clonar => {
+                    (Accion::Clonar, MotivoEstrategia::Forzada)
+                }
+                EstrategiaPedida::EnNucleo if nucleo => {
+                    (Accion::EnNucleo, MotivoEstrategia::Forzada)
+                }
+                EstrategiaPedida::Flujo => (Accion::Flujo, MotivoEstrategia::Forzada),
+                // La forzada no es posible aquí: flujo propio, y el evento lo dice.
+                _ => (Accion::Flujo, MotivoEstrategia::ForzadaNoPosible),
             }
         };
+        self.fijar(par, accion, motivo)
+    }
+
+    /// Anota la acción elegida para la pareja de volúmenes, emite el evento
+    /// `estrategia` si cambió y la traduce a la del backend.
+    fn fijar(
+        &mut self,
+        par: (IdVolumen, IdVolumen),
+        accion: Accion,
+        motivo: MotivoEstrategia,
+    ) -> (Accion, Estrategia, (IdVolumen, IdVolumen)) {
         if self.estrategias.get(&par) != Some(&(accion, motivo)) {
             self.estrategias.insert(par, (accion, motivo));
             // El de clonado no soportado ya lo emitió el ejecutor que lo vio.

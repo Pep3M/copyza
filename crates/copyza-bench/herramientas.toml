@@ -28,7 +28,23 @@ descripcion = "Copyza con --verificar (completa): relee sin caché también orig
 sistemas = ["linux", "macos", "windows"]
 comando = ["copyza", "cp", "--verificar", "{origen}", "{destino}"]
 
-# Falta «copyza-sin-clonar»: la CLI no tiene una opción para no clonar (Fase 2).
+[[herramienta]]
+nombre = "copyza-sin-clonar"
+descripcion = "Copyza obligado a copiar los datos con su flujo propio (--estrategia flujo): lectura única con hash y relectura sin caché"
+sistemas = ["linux", "macos", "windows"]
+comando = ["copyza", "cp", "--estrategia", "flujo", "{origen}", "{destino}"]
+
+[[herramienta]]
+nombre = "copyza-flujo-sin-verificar"
+descripcion = "Copyza con flujo propio y sin relectura del destino (--estrategia flujo --verificar=ninguna): el coste de la verificación por diferencia con copyza-sin-clonar"
+sistemas = ["linux", "macos", "windows"]
+comando = ["copyza", "cp", "--estrategia", "flujo", "--verificar=ninguna", "{origen}", "{destino}"]
+
+[[herramienta]]
+nombre = "copyza-fichero"
+descripcion = "Copyza con fsync de cada fichero y carpeta (--sincronizacion fichero), el comportamiento de la Fase 1"
+sistemas = ["linux", "macos", "windows"]
+comando = ["copyza", "cp", "--sincronizacion", "fichero", "{origen}", "{destino}"]
 
 [[herramienta]]
 nombre = "cp"

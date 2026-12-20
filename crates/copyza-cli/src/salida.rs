@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use anstyle::{AnsiColor, Style};
 use copyza_core::{
-    Accion, CuerpoEvento, ErrorCopia, EstadoTarea, Evento, Fase, Informe, Operacion, Progreso,
-    Resultado, Tarea, TipoAviso,
+    Accion, CuerpoEvento, ErrorCopia, EstadoTarea, Evento, Fase, Informe, MotivoEstrategia,
+    Operacion, Progreso, Resultado, Tarea, TipoAviso,
 };
 
 use crate::codigos;
@@ -306,8 +306,28 @@ impl Humano {
                     ));
                 }
             }
-            CuerpoEvento::Estrategia { texto, .. } => {
-                if self.detalle {
+            CuerpoEvento::Estrategia {
+                texto,
+                motivo,
+                accion,
+                ..
+            } => {
+                if *motivo == MotivoEstrategia::Forzada && self.detalle {
+                    let gris = estilo(AnsiColor::BrightBlack);
+                    let como = match accion {
+                        Accion::Clonar => "clonado",
+                        Accion::EnNucleo => "copia del sistema",
+                        Accion::Flujo => "flujo propio con hash",
+                        _ => "otra",
+                    };
+                    self.linea(&format!(
+                        "{gris}estrategia:{gris:#} {como} (forzada con --estrategia)."
+                    ));
+                } else if *motivo == MotivoEstrategia::ForzadaNoPosible {
+                    // Se pidió con --estrategia: se avisa aunque no haya --detalle.
+                    let amarillo = estilo(AnsiColor::Yellow);
+                    self.linea(&format!("{amarillo}aviso{amarillo:#} {texto}"));
+                } else if self.detalle {
                     let gris = estilo(AnsiColor::BrightBlack);
                     self.linea(&format!("{gris}estrategia:{gris:#} {texto}"));
                 }

@@ -55,8 +55,8 @@ pub use motor::{
     nombre_temporal, pendientes,
 };
 pub use opciones::{
-    Destino, Enlaces, Opciones, Operacion, Peticion, PeticionVerificacion, PoliticaReintentos,
-    Referencia, Sincronizacion, Verificacion,
+    Destino, Enlaces, EstrategiaPedida, Opciones, Operacion, OrdenFisico, Peticion,
+    PeticionVerificacion, PoliticaReintentos, Referencia, Sincronizacion, Verificacion,
 };
 pub use plan::{Accion, MotivoEstrategia};
 pub use ruta::RutaEvento;

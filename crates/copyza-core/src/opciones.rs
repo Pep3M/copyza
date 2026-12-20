@@ -62,6 +62,50 @@ pub enum Sincronizacion {
     Agrupada,
 }
 
+/// Cómo copiar los datos de cada fichero (`--estrategia`). Es una opción
+/// avanzada, sobre todo para medir: con [`Self::Auto`] el planificador elige
+/// según §2.4 de `docs/diseno/fase1.md`.
+///
+/// Una estrategia forzada se respeta para todo fichero que se copia, salvo al
+/// mover dentro del mismo volumen, que siempre es un renombrado. Si la forzada
+/// no es posible para una pareja de volúmenes (clonar entre volúmenes
+/// distintos o en un sistema de ficheros sin clonado; copia en el núcleo no
+/// disponible), esos ficheros se copian con flujo propio y el evento
+/// `estrategia` lo dice con el motivo `forzada_no_posible`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EstrategiaPedida {
+    /// Por defecto: clonar si se puede; si no, copia en el núcleo sin
+    /// verificación o flujo propio.
+    #[default]
+    Auto,
+    /// Siempre clonar (CoW).
+    Clonar,
+    /// Siempre copia en el núcleo (`copy_file_range`, `fcopyfile`,
+    /// `CopyFile2`). Ojo: en el mismo Btrfs o XFS el núcleo puede convertirla
+    /// en un clonado.
+    EnNucleo,
+    /// Siempre flujo propio (lectura única con hash): nunca clona ni usa la
+    /// copia en el núcleo.
+    Flujo,
+}
+
+/// Leer el origen en el orden físico de sus datos en el disco (Fase 2, §3.7
+/// de `docs/diseno/fase2.md`). Aún sin efecto: se acepta y se guarda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum OrdenFisico {
+    /// Por defecto: solo si el origen es un disco giratorio (HDD).
+    #[default]
+    Auto,
+    /// Siempre.
+    Si,
+    /// Nunca.
+    No,
+}
+
 /// Qué hacer con los enlaces simbólicos del origen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -115,6 +159,17 @@ pub struct Opciones {
     pub hilos_verificacion: u32,
     /// Cuándo hacer `fsync`.
     pub sincronizacion: Sincronizacion,
+    /// Cómo copiar los datos: automático o una estrategia forzada.
+    pub estrategia: EstrategiaPedida,
+    /// Orden físico de lectura (Fase 2; aún sin efecto).
+    pub orden_fisico: OrdenFisico,
+    /// Modo discreto: prioridad baja de E/S y de CPU para convivir con otros
+    /// programas (Fase 2, §3.8 de `docs/diseno/fase2.md`; aún sin efecto).
+    pub discreto: bool,
+    /// Límite de velocidad de escritura en bytes por segundo; `None` = sin
+    /// límite (Fase 2, lo usa el limitador del modo discreto; aún sin
+    /// efecto).
+    pub limite_bytes_s: Option<u64>,
     /// Reintentos.
     pub reintentos: PoliticaReintentos,
     /// Emitir `plan` y `fichero_terminado` por cada fichero (para
@@ -153,6 +208,10 @@ impl Default for Opciones {
             hilos: 0,
             hilos_verificacion: 0,
             sincronizacion: Sincronizacion::default(),
+            estrategia: EstrategiaPedida::default(),
+            orden_fisico: OrdenFisico::default(),
+            discreto: false,
+            limite_bytes_s: None,
             reintentos: PoliticaReintentos::default(),
             eventos_por_fichero: false,
             calcular_huellas: false,
