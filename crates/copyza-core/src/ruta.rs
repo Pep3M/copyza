@@ -88,13 +88,11 @@ fn ruta_desde_bytes(b: Vec<u8>) -> Option<PathBuf> {
 #[cfg(windows)]
 fn ruta_desde_bytes(b: Vec<u8>) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
-    if !b.len().is_multiple_of(2) {
+    let (pares, resto) = b.as_chunks::<2>();
+    if !resto.is_empty() {
         return None;
     }
-    let u: Vec<u16> = b
-        .chunks_exact(2)
-        .map(|c| u16::from_be_bytes([c[0], c[1]]))
-        .collect();
+    let u: Vec<u16> = pares.iter().map(|&c| u16::from_be_bytes(c)).collect();
     Some(PathBuf::from(std::ffi::OsString::from_wide(&u)))
 }
 
