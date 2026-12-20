@@ -136,9 +136,13 @@ pub fn arbol(raiz: &Path) {
     }
     fijar_fecha(&raiz.join("a.txt"), 1_000_000_000);
     fijar_fecha(&raiz.join("sub/grande.bin"), 1_100_000_000);
-    fijar_fecha(&raiz.join("sub/profunda"), 1_200_000_000);
-    fijar_fecha(&raiz.join("sub"), 1_300_000_000);
-    fijar_fecha(raiz, 1_400_000_000);
+    // En Windows, `File::open` no abre carpetas: sus fechas solo se fijan en Unix.
+    #[cfg(unix)]
+    {
+        fijar_fecha(&raiz.join("sub/profunda"), 1_200_000_000);
+        fijar_fecha(&raiz.join("sub"), 1_300_000_000);
+        fijar_fecha(raiz, 1_400_000_000);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

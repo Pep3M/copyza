@@ -84,13 +84,8 @@ pub(crate) struct Planificador<'a> {
     simular: bool,
 }
 
-fn no_implementado(e: &ErrorIo) -> bool {
-    e.clase() == ClaseError::NoImplementado
-}
-
-/// Clave para colisiones de mayúsculas. PENDIENTE (integración con el
-/// paquete B): mientras `copyza_io::clave_sin_mayusculas` devuelva
-/// `NoImplementado`, se usa el plegado simple de Unicode.
+/// Clave para colisiones de mayúsculas. Si copyza-io no puede plegar el
+/// nombre, se usa el plegado simple de Unicode (mejor detectar de más).
 fn clave_mayusculas(nombre: &OsStr) -> String {
     copyza_io::clave_sin_mayusculas(nombre)
         .unwrap_or_else(|_| nombre.to_string_lossy().to_lowercase())
@@ -375,17 +370,12 @@ impl<'a> Planificador<'a> {
             ))
         };
         let nombre = destino.file_name();
-        // PENDIENTE (paquete B): `validar_nombre` y `validar_ruta` devuelven
-        // `NoImplementado` en el esqueleto; mientras tanto no se valida.
         if let Some(n) = nombre
             && let Err(io) = copyza_io::validar_nombre(n, reglas)
-            && !no_implementado(&io)
         {
             return Err(error(&io));
         }
-        if let Err(io) = copyza_io::validar_ruta(destino, reglas)
-            && !no_implementado(&io)
-        {
+        if let Err(io) = copyza_io::validar_ruta(destino, reglas) {
             return Err(error(&io));
         }
         if reglas.distingue_mayusculas == Some(false)

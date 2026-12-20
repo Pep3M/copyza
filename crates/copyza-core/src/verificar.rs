@@ -5,7 +5,6 @@
 //! diario. Usa los mismos eventos que una copia; cada fichero distinto o
 //! ausente es un error `verificacion_fallida` o `no_existe`.
 
-use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -19,7 +18,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use crate::contexto::{Contexto, Emisor, lanzar as lanzar_hilo, sumar};
 use crate::coordinador::{Muestreo, Piezas, absoluta, informe, io_motor, nuevo_contexto};
 use crate::lectura::huella_de;
-use crate::util::{ahora_ms, bloquear, huella_desde_hex};
+use crate::util::{ahora_ms, bloquear};
 use crate::{
     CuerpoEvento, Destino, ErrorCopia, ErrorMotor, EstadoTarea, Etapa, Fase, IdTarea, Informe,
     Mando, Opciones, Operacion, Peticion, PeticionVerificacion, Referencia, Resultado, RutaEvento,
@@ -47,74 +46,20 @@ fn ruta_de_bytes(b: Vec<u8>) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(&b).into_owned())
 }
 
-/// Lee un manifiesto con copyza-hash.
-///
-/// PENDIENTE (integración con el paquete A): mientras
-/// `copyza_hash::manifiesto::leer` devuelva `NoImplementado`, se usa un lector
-/// mínimo del formato de `b3sum`/`sha256sum` (con el escape de `\` y `\n`).
-/// Se puede borrar en cuanto A lo tenga.
+/// Lee un manifiesto (formato de `b3sum`/`sha256sum`) con copyza-hash.
 fn leer_manifiesto(ruta: &Path, alg: Algoritmo) -> Result<Vec<(Vec<u8>, Huella)>, ErrorMotor> {
-    let abrir = || {
-        std::fs::File::open(ruta)
-            .map(std::io::BufReader::new)
-            .map_err(|e| {
-                ErrorMotor::Io(copyza_io::ErrorIo::sistema(
-                    copyza_io::Operacion::Abrir,
-                    ruta,
-                    e,
-                ))
-            })
-    };
-    match copyza_hash::manifiesto::leer(&mut abrir()?, alg) {
-        Ok(v) => Ok(v.into_iter().map(|e| (e.ruta, e.huella)).collect()),
-        Err(copyza_hash::ErrorHash::NoImplementado(_)) => leer_manifiesto_basico(abrir()?, alg),
-        Err(e) => Err(ErrorMotor::PeticionInvalida(e.to_string())),
-    }
-}
-
-fn leer_manifiesto_basico(
-    lector: impl BufRead,
-    alg: Algoritmo,
-) -> Result<Vec<(Vec<u8>, Huella)>, ErrorMotor> {
-    let mut v = Vec::new();
-    for (i, linea) in lector.split(b'\n').enumerate() {
-        let mal =
-            || ErrorMotor::PeticionInvalida(format!("manifiesto, línea {}: mal formada", i + 1));
-        let linea = linea.map_err(|e| ErrorMotor::PeticionInvalida(e.to_string()))?;
-        let mut linea = linea.as_slice();
-        if let Some(sin_cr) = linea.strip_suffix(b"\r") {
-            linea = sin_cr;
-        }
-        if linea.is_empty() {
-            continue;
-        }
-        let escapada = linea.first() == Some(&b'\\');
-        if escapada {
-            linea = &linea[1..];
-        }
-        let espacio = linea.iter().position(|&b| b == b' ').ok_or_else(mal)?;
-        let hex = std::str::from_utf8(&linea[..espacio]).map_err(|_| mal())?;
-        let resto = &linea[espacio + 1..];
-        let resto = match resto.first() {
-            Some(b' ' | b'*') => &resto[1..],
-            _ => return Err(mal()),
-        };
-        let mut ruta = Vec::with_capacity(resto.len());
-        let mut it = resto.iter();
-        while let Some(&b) = it.next() {
-            if escapada && b == b'\\' {
-                match it.next() {
-                    Some(b'n') => ruta.push(b'\n'),
-                    Some(b'\\') => ruta.push(b'\\'),
-                    _ => return Err(mal()),
-                }
-            } else {
-                ruta.push(b);
-            }
-        }
-        v.push((ruta, huella_desde_hex(alg, hex).ok_or_else(mal)?));
-    }
-    Ok(v)
+    let mut lector = std::fs::File::open(ruta)
+        .map(std::io::BufReader::new)
+        .map_err(|e| {
+            ErrorMotor::Io(copyza_io::ErrorIo::sistema(
+                copyza_io::Operacion::Abrir,
+                ruta,
+                e,
+            ))
+        })?;
+    copyza_hash::manifiesto::leer(&mut lector, alg)
+        .map(|v| v.into_iter().map(|e| (e.ruta, e.huella)).collect())
+        .map_err(|e| ErrorMotor::PeticionInvalida(e.to_string()))
 }
 
 pub(crate) fn lanzar(piezas: Piezas, p: PeticionVerificacion) -> Result<Tarea, ErrorMotor> {

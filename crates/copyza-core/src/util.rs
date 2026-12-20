@@ -29,27 +29,9 @@ pub(crate) fn ms_de(t: Option<std::time::SystemTime>) -> Option<i64> {
     })
 }
 
-/// Lee `"<algoritmo>:<hex>"`.
-///
-/// PENDIENTE (integración con el paquete A): sustituir por
-/// `texto.parse::<Huella>()` cuando `Huella::desde_hex` esté implementado. Se
-/// hace aquí para que el diario se pueda leer sin esperar a copyza-hash.
+/// Lee `"<algoritmo>:<hex>"` (formato de `Huella` en el diario).
 pub(crate) fn huella_desde_texto(texto: &str) -> Option<Huella> {
-    let (alg, hex) = texto.split_once(':')?;
-    let alg: Algoritmo = alg.parse().ok()?;
-    huella_desde_hex(alg, hex)
-}
-
-/// Huella a partir de su hexadecimal (mayúsculas o minúsculas).
-pub(crate) fn huella_desde_hex(alg: Algoritmo, hex: &str) -> Option<Huella> {
-    if !hex.len().is_multiple_of(2) {
-        return None;
-    }
-    let bytes: Option<Vec<u8>> = (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
-        .collect();
-    Huella::nueva(alg, &bytes?).ok()
+    texto.parse().ok()
 }
 
 /// Hash en flujo del algoritmo pedido. Es la única puerta del motor a

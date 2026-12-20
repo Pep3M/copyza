@@ -7,12 +7,12 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
+#[cfg(unix)]
+use copyza_core::RutaEvento;
 use copyza_core::{
     CuerpoEvento, Destino, ErrorCopia, Etapa, Evento, Motor, Opciones, Operacion, Peticion,
     VERSION_EVENTOS, nombre_alternativo,
 };
-#[cfg(unix)]
-use copyza_core::RutaEvento;
 
 fn json(cuerpo: CuerpoEvento) -> serde_json::Value {
     let e = Evento {

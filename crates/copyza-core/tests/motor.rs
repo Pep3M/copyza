@@ -780,3 +780,33 @@ fn fallo_al_listar_no_detiene_el_resto() {
     assert_eq!(inf.errores.len(), 1);
     assert_eq!(fs::read(d.join("o/bien/a")).expect("leer"), b"a");
 }
+
+// ---- con el backend y el sistema nativos (paquete B) ----
+
+#[test]
+fn nativo_copia_y_mueve_un_arbol() {
+    let t = tempfile::tempdir().expect("tmp");
+    let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+    arbol(&o);
+    let antes = mapa(&o, true);
+    let (ev, r) = ejecutar(
+        Motor::nuevo()
+            .iniciar(peticion(&o, &d, opciones(&j)))
+            .expect("inicia"),
+    );
+    sobre_correcto(&ev);
+    let inf = r.expect("informe");
+    assert_eq!(inf.resultado, Resultado::Completada, "{:?}", inf.errores);
+    assert_eq!(antes, mapa(&d.join("o"), true));
+    assert!(temporales(&d).is_empty());
+
+    let m = t.path().join("m");
+    let mut p = peticion(&d.join("o"), &m, opciones(&j));
+    p.operacion = Operacion::Mover;
+    let (_, r) = ejecutar(Motor::nuevo().iniciar(p).expect("inicia"));
+    let inf = r.expect("informe");
+    assert_eq!(inf.resultado, Resultado::Completada, "{:?}", inf.errores);
+    assert!(!d.join("o").exists());
+    assert_eq!(mapa(&o, false), mapa(&m.join("o"), false));
+    assert!(diarios(&j).is_empty());
+}
