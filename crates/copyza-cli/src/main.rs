@@ -235,12 +235,17 @@ struct ArgsCopia {
     no_saltar_identicos: bool,
 
     /// Verificación: normal (por defecto; relee sin caché y compara con el hash del
-    /// origen), completa (relee también los clonados) o ninguna (más rápida)
+    /// origen), completa (relee también los clonados) o ninguna (más rápida).
+    /// Con valor, se escribe con signo igual: --verificar=normal. Sin valor
+    /// (--verificar) equivale a --verificar=completa
     #[arg(
         long,
         value_enum,
         value_name = "NIVEL",
+        num_args = 0..=1,
+        require_equals = true,
         default_value = "normal",
+        default_missing_value = "completa",
         hide_possible_values = true,
         hide_default_value = true
     )]
@@ -596,6 +601,16 @@ fn verificar(a: ArgsVerificar) -> u8 {
             return error_uso("indica ORIGEN y DESTINO, o --manifiesto FICHERO y la CARPETA");
         }
     };
+    if let Referencia::Ruta(origen) = &referencia {
+        if !origen.exists() {
+            salida::error_general(&format!("el origen no existe: «{}»", origen.display()));
+            return codigos::FALLIDA;
+        }
+        if !objetivo.exists() {
+            salida::error_general(&format!("el destino no existe: «{}»", objetivo.display()));
+            return codigos::FALLIDA;
+        }
+    }
     let peticion = PeticionVerificacion {
         referencia,
         objetivo,
