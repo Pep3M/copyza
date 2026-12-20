@@ -430,3 +430,19 @@ fn metadatos_de_un_origen_que_no_existe() {
         .unwrap_err();
     assert_eq!(e.clase(), ClaseError::NoExiste);
 }
+
+/// Un enlace a una carpeta no es una carpeta: `crear_carpeta` no lo acepta
+/// como «ya existe» (escribir dentro sería escribir donde apunta).
+#[cfg(unix)]
+#[test]
+fn crear_carpeta_no_acepta_un_enlace_a_carpeta() {
+    let dir = tempfile::tempdir().unwrap();
+    let ajena = dir.path().join("ajena");
+    fs::create_dir(&ajena).unwrap();
+    let enlace = dir.path().join("enlace");
+    std::os::unix::fs::symlink(&ajena, &enlace).unwrap();
+    let e = sistema().crear_carpeta(&enlace).unwrap_err();
+    assert_eq!(e.clase(), ClaseError::YaExiste, "{e}");
+    // Una carpeta de verdad que ya existe, sí.
+    sistema().crear_carpeta(&ajena).unwrap();
+}

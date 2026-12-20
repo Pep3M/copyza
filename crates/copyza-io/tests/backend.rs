@@ -501,3 +501,33 @@ fn capacidades_segun_el_volumen() {
     otro.id = copyza_io::IdVolumen(vol.id.0.wrapping_add(1));
     assert_eq!(backend.capacidades(&vol, &otro).clonar, Soporte::No);
 }
+
+/// Si en el nombre del temporal hay un enlace simbólico (a un fichero ajeno),
+/// la copia quita el enlace y escribe un fichero nuevo: el fichero ajeno no se
+/// trunca ni se sobrescribe.
+#[cfg(unix)]
+#[test]
+fn el_temporal_nunca_se_escribe_a_traves_de_un_enlace() {
+    let dir = tempfile::tempdir().unwrap();
+    let origen = dir.path().join("origen");
+    let contenido = fichero(&origen, 70_000, 5);
+    let ajeno = dir.path().join("ajeno");
+    fs::write(&ajeno, b"no me toques").unwrap();
+    for estrategia in [FLUJO, Estrategia::Clonar, Estrategia::EnNucleo] {
+        let temporal = dir.path().join("x.tmp");
+        let _ = fs::remove_file(&temporal);
+        std::os::unix::fs::symlink(&ajeno, &temporal).unwrap();
+        let mut obs = Registro::con_contenido();
+        copiar(trabajo(&origen, &temporal, 70_000, estrategia), &mut obs)
+            .unwrap_or_else(|e| panic!("{estrategia:?}: {e}"));
+        assert_eq!(fs::read(&ajeno).unwrap(), b"no me toques", "{estrategia:?}");
+        assert!(
+            !fs::symlink_metadata(&temporal)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "{estrategia:?}"
+        );
+        assert_eq!(fs::read(&temporal).unwrap(), contenido, "{estrategia:?}");
+    }
+}

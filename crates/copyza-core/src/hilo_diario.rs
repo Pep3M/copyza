@@ -13,15 +13,16 @@
 //! se borra sin que su destino esté confirmado.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use copyza_io::ClaseError;
 use crossbeam_channel::{Receiver, RecvTimeoutError};
 
-use crate::contexto::{Confirmacion, Contexto, punto_de_fallo};
-use crate::{Diario, ErrorCopia, ErrorMotor, Etapa, Registro};
+use crate::contexto::{BorrarOrigen, Confirmacion, Contexto, punto_de_fallo};
+use crate::seguridad::madre;
+use crate::{ClaveRuta, Diario, ErrorCopia, ErrorMotor, Etapa, Registro, TipoError};
 
 const VENTANA: Duration = Duration::from_millis(50);
 const MAX_GRUPO: usize = 256;
@@ -102,12 +103,34 @@ fn confirmar_grupo(
     // Confirmado: ya cuenta como hecho.
     for c in grupo {
         ctx.aplicar_cuenta(c.cuenta);
-        let Some((clave, origen, estado)) = c.borrar_origen else {
+        let Some(BorrarOrigen {
+            clave,
+            origen,
+            destino,
+            estado,
+        }) = c.borrar_origen
+        else {
             continue;
         };
         // INVARIANTE: el destino de este origen ya está confirmado en el
-        // diario (la transacción de arriba). Solo ahora se borra el origen.
+        // diario (la transacción de arriba). Solo ahora se borra el origen,
+        // y solo si el destino es de verdad otro fichero.
         punto_de_fallo!(ctx, AntesDeBorrarOrigen);
+        if let Err(causa) = se_puede_borrar(ctx, &clave, &origen, &destino) {
+            let conf = ctx.fallo(
+                ErrorCopia::nuevo(
+                    Etapa::BorradoOrigen,
+                    TipoError::Otro,
+                    origen,
+                    Some(destino),
+                    format!("no se borra el origen: {causa}"),
+                    1,
+                ),
+                None,
+            );
+            posteriores.extend(conf.registros);
+            continue;
+        }
         match ctx.sistema.borrar_fichero(&origen) {
             Ok(()) => {}
             Err(e) if e.clase() == ClaseError::NoExiste => {}
@@ -125,4 +148,46 @@ fn confirmar_grupo(
         posteriores.push(Registro::Fichero { clave, estado });
     }
     true
+}
+
+/// Última comprobación antes de borrar un origen al mover (§6.3): el destino
+/// confirmado existe, es del mismo tipo que el origen y **no es el mismo
+/// fichero** (mismo volumen e identificador: un enlace duro, o el origen visto
+/// a través de un enlace en el destino), y no hay enlaces en la ruta del
+/// origen. Si el origen ya no existe, no hay nada que comprobar (el borrado
+/// es idempotente).
+fn se_puede_borrar(
+    ctx: &Contexto,
+    clave: &ClaveRuta,
+    origen: &Path,
+    destino: &Path,
+) -> Result<(), String> {
+    let o = match ctx.sistema.estado(origen) {
+        Ok(o) => o,
+        Err(e) if e.clase() == ClaseError::NoExiste => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    if let Some(x) = ctx.origen_con_enlace(clave, origen) {
+        return Err(format!(
+            "en su ruta, «{}» no es una carpeta de verdad",
+            x.ruta.display()
+        ));
+    }
+    if let Some(x) = ctx.destino_con_enlace(&madre(destino)) {
+        return Err(format!(
+            "en la ruta del destino, «{}» no es una carpeta de verdad",
+            x.ruta.display()
+        ));
+    }
+    let d = ctx
+        .sistema
+        .estado(destino)
+        .map_err(|e| format!("su destino no está: {e}"))?;
+    if d.tipo != o.tipo {
+        return Err("su destino no es del mismo tipo".to_owned());
+    }
+    if o.id_fichero != 0 && o.volumen == d.volumen && o.id_fichero == d.id_fichero {
+        return Err("su destino es el mismo fichero que el origen".to_owned());
+    }
+    Ok(())
 }

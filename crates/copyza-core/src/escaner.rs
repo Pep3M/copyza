@@ -86,6 +86,9 @@ pub(crate) fn escanear(
     };
     for (i, raiz) in ctx.peticion.origenes.iter().enumerate() {
         let indice = u16::try_from(i).unwrap_or(u16::MAX);
+        if ctx.origenes_movidos.contains(&indice) {
+            continue;
+        }
         let estado = match ctx.sistema.estado(raiz) {
             Ok(e) => e,
             Err(e) => {

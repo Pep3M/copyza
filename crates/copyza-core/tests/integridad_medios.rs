@@ -574,12 +574,6 @@ fn con_disco_lleno(
 /// al reanudar uno `en_curso`. Una interfaz que espere el `estado` para
 /// mostrar «sin espacio» y el botón de reanudar se queda colgada si no llega.
 #[test]
-#[ignore = "fallo: el coordinador muestrea el estado del mando cada 5 ms \
-            (coordinador.rs, bucle de progreso); si `Mando::reanudar` y el siguiente ENOSPC \
-            ocurren dentro de esa ventana, no se emite ni `estado: en_curso` ni el segundo \
-            `estado: sin_espacio` (ni se anotan en el diario): la tarea queda pausada sin \
-            evento de estado. Reproducción: ENOSPC dos veces seguidas en el mismo fichero \
-            y `reanudar()` al recibir `estado: sin_espacio`"]
 fn cada_pausa_por_espacio_emite_su_estado() {
     let e = Escenario::nuevo();
     let b = backend(
@@ -741,11 +735,8 @@ fn fallo_al_renombrar_una_vez() {
         if falta {
             let err = error_de(&inf, "p03.txt");
             assert!(!err.causa.is_empty(), "{err:?}");
-            // `Otro` (sin errno conocido) no trae sugerencia; el resto, sí.
-            assert!(
-                err.tipo == TipoError::Otro || !err.sugerencia.texto.is_empty(),
-                "{err:?}"
-            );
+            // Todos traen sugerencia, también `Otro` (sin errno conocido).
+            assert!(!err.sugerencia.texto.is_empty(), "{err:?}");
             assert!(
                 matches!(
                     err.etapa,

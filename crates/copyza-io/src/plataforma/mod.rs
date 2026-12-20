@@ -14,7 +14,9 @@
 //!   `renombrar_sin_reemplazo`, `renombrar_reemplazando`, `borrar_fichero`,
 //!   `sincronizar_carpeta`, `copiar_metadatos`.
 
-use std::fs::File;
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::path::Path;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -41,4 +43,35 @@ pub(crate) struct LecturaAbierta {
     pub(crate) alineacion: usize,
     /// `true` si la lectura no pasa por la caché del sistema.
     pub(crate) sin_cache: bool,
+}
+
+/// Si en `ruta` hay un enlace simbólico (o una unión de Windows), lo quita:
+/// un fichero que se va a crear o truncar nunca se abre a través de un
+/// enlace, que podría apuntar fuera del destino o al propio origen.
+pub(crate) fn quitar_enlace(ruta: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(ruta) {
+        Ok(m) if m.file_type().is_symlink() => borrar_fichero(ruta),
+        _ => Ok(()),
+    }
+}
+
+/// Abrir sin seguir un enlace en el último componente: `O_NOFOLLOW` en Unix
+/// (falla con `ELOOP`), `FILE_FLAG_OPEN_REPARSE_POINT` en Windows (abre el
+/// propio punto de análisis, nunca su objetivo). Defensa para la carrera
+/// entre [`quitar_enlace`] y la apertura.
+pub(crate) fn sin_seguir_enlaces(o: &mut OpenOptions) -> &mut OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        o.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        o
+    }
 }

@@ -43,11 +43,7 @@ fn comprobar(r: libc::c_int) -> io::Result<()> {
 }
 
 fn crear(ruta: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(ruta)
+    super::sin_seguir_enlaces(OpenOptions::new().write(true).create(true).truncate(true)).open(ruta)
 }
 
 /// `fclonefileat` desde el descriptor ya abierto (sin carrera con la ruta

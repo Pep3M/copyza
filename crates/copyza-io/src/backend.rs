@@ -208,13 +208,16 @@ fn origen_cambiado(ruta: &Path) -> ErrorIo {
 /// (resto de un corte con los permisos ya aplicados), se borra y se vuelve a
 /// crear: el temporal es de la tarea.
 fn crear_temporal(ruta: &Path) -> io::Result<File> {
+    plataforma::quitar_enlace(ruta)?;
     let abrir = || {
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(ruta)
+        plataforma::sin_seguir_enlaces(
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(true),
+        )
+        .open(ruta)
     };
     match abrir() {
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
@@ -256,6 +259,9 @@ fn copiar_uno(
     if inicial.tamano != t.tamano {
         return Err(origen_cambiado(&t.origen));
     }
+    // El temporal nunca se escribe a través de un enlace (todas las vías).
+    plataforma::quitar_enlace(&t.destino)
+        .map_err(|e| ErrorIo::sistema(Operacion::Crear, &t.destino, e))?;
     let via = match t.estrategia {
         Estrategia::Clonar => intentar(
             Operacion::Clonar,

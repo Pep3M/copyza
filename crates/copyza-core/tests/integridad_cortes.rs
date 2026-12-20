@@ -422,11 +422,6 @@ fn terminar_a_mano(de: &Path, a: &Path) {
 /// mano. El `kill -9` real de `copyza-cli/tests/integridad_kill.rs` llega a
 /// él solo.
 #[test]
-#[ignore = "fallo: reanudar un `mover` cuyo origen raíz ya no existe falla con \
-            ErrorMotor::OrigenNoExiste (la comprobación previa de `iniciar` se repite al \
-            reanudar), así que la tarea queda pendiente para siempre y `copyza resume` sale \
-            con 4. Reproducción: mover, cortar tras borrar las carpetas de origen y antes de \
-            cerrar el diario (o fabricarlo: corte + terminar a mano), y `Motor::reanudar`"]
 fn mover_sin_origen_raiz_se_puede_reanudar() {
     for caso in [Caso::MoverMismoVolumen, Caso::MoverOtroVolumen] {
         let e = Escenario::nuevo(caso);

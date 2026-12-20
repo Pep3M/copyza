@@ -359,10 +359,14 @@ fn coordinar(
     let mut proximo = Instant::now() + intervalo;
     let mut ultimo_estado = EstadoTarea::EnCurso;
     loop {
-        let estado = ctx.mando.estado();
-        if estado != ultimo_estado {
-            ultimo_estado = estado;
-            ctx.emitir(CuerpoEvento::Estado { estado });
+        // Cada transición del mando, sin muestrear (ver el coordinador).
+        let mut estados = ctx.mando.tomar_transiciones();
+        estados.push(ctx.mando.estado());
+        for estado in estados {
+            if estado != ultimo_estado {
+                ultimo_estado = estado;
+                ctx.emitir(CuerpoEvento::Estado { estado });
+            }
         }
         if hs.iter().all(JoinHandle::is_finished) {
             break;

@@ -620,12 +620,14 @@ pub(crate) fn abrir_lectura(ruta: &Path, sin_cache: bool) -> io::Result<LecturaA
 /// rangos alineados al clúster (el último se redondea hacia arriba).
 pub(crate) fn clonar(origen: &File, _ruta_origen: &Path, destino: &Path) -> io::Result<()> {
     let tamano = origen.metadata()?.len();
-    let destino = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(destino)?;
+    let destino = super::sin_seguir_enlaces(
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true),
+    )
+    .open(destino)?;
     let (_, _, banderas, _) = info_volumen(&destino)?;
     if banderas & FILE_SUPPORTS_BLOCK_REFCOUNTING == 0 {
         return Err(io::Error::new(

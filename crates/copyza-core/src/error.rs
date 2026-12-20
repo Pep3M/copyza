@@ -184,7 +184,24 @@ impl Sugerencia {
                 CodigoSugerencia::Ninguna,
                 "El fichero desapareció durante la copia.",
             ),
-            _ => (CodigoSugerencia::Ninguna, ""),
+            TipoError::TipoNoSoportado => (
+                CodigoSugerencia::Ninguna,
+                "Los FIFO, sockets y dispositivos no se copian: si hace falta, créalos a mano en el destino.",
+            ),
+            TipoError::Cancelado => (
+                CodigoSugerencia::Ninguna,
+                "Se canceló a petición del usuario: «copyza resume» sigue donde se quedó.",
+            ),
+            TipoError::NoImplementado => (
+                CodigoSugerencia::Ninguna,
+                "Esta versión de Copyza aún no sabe hacer esta operación.",
+            ),
+            // `Otro` y los que vengan: lo fallido se vuelve a intentar al
+            // reanudar, así que eso es lo útil que se puede decir siempre.
+            _ => (
+                CodigoSugerencia::ReintentarMasTarde,
+                "Revisa la causa del error; cuando esté resuelta, «copyza resume» vuelve a intentar lo que falló.",
+            ),
         };
         Self {
             codigo,
@@ -354,4 +371,40 @@ pub enum ErrorMotor {
     /// Un hilo del motor entró en pánico.
     #[error("fallo interno del motor: {0}")]
     Interno(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Todo tipo de error trae una sugerencia con texto, también `Otro`.
+    #[test]
+    fn toda_sugerencia_tiene_texto() {
+        for tipo in [
+            TipoError::NoExiste,
+            TipoError::SinPermiso,
+            TipoError::SinEspacio,
+            TipoError::CuotaExcedida,
+            TipoError::EnUso,
+            TipoError::Dispositivo,
+            TipoError::Red,
+            TipoError::DemasiadoGrande,
+            TipoError::NombreInvalido,
+            TipoError::ColisionMayusculas,
+            TipoError::OrigenCambiado,
+            TipoError::VerificacionFallida,
+            TipoError::TipoNoSoportado,
+            TipoError::NoSoportado,
+            TipoError::YaExiste,
+            TipoError::Cancelado,
+            TipoError::NoImplementado,
+            TipoError::Otro,
+        ] {
+            assert!(!Sugerencia::para(tipo).texto.is_empty(), "{tipo:?}");
+        }
+        assert_eq!(
+            Sugerencia::para(TipoError::Otro).codigo,
+            CodigoSugerencia::ReintentarMasTarde
+        );
+    }
 }

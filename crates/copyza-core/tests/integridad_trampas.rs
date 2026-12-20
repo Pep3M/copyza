@@ -18,7 +18,9 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use apoyo_integridad::*;
-use copyza_core::{Motor, Operacion, Resolucion};
+use copyza_core::{
+    Destino, ErrorMotor, Etapa, Informe, Motor, Operacion, Resolucion, Resultado, TipoError,
+};
 
 /// El contenido `contenido` se puede leer en `o/rel`, en `d/rel` o (por
 /// «conservar ambos») en `d/<rel con «(n)»>`.
@@ -73,12 +75,6 @@ fn fichero_del_destino_es_un_enlace_al_origen() {
 /// En el destino ya hay `d/o/sub` como enlace simbólico a la carpeta
 /// `o/sub`: escribir en `d/o/sub/x` es escribir en el origen.
 #[test]
-#[ignore = "fallo: PÉRDIDA DE DATOS. Si en el destino hay un enlace simbólico donde va una \
-            carpeta, el planificador da el error `ya_existe` de la carpeta pero sigue con su \
-            contenido a través del enlace. Si el enlace apunta a la carpeta de origen, cada \
-            fichero se compara consigo mismo («idéntico»), se salta y, al mover, se BORRA el \
-            origen. Reproducción: mkdir -p o/sub d/o; echo aaa > o/sub/a.txt; \
-            ln -s $PWD/o/sub d/o/sub; copyza mv o d  → a.txt desaparece"]
 fn carpeta_del_destino_es_un_enlace_al_origen() {
     for operacion in [Operacion::Copiar, Operacion::Mover] {
         for res in RESOLUCIONES {
@@ -109,11 +105,6 @@ fn carpeta_del_destino_es_un_enlace_al_origen() {
 /// En el destino ya hay `d/o/sub` como enlace simbólico a una carpeta
 /// ajena `x`: nada se puede escribir fuera del destino a través del enlace.
 #[test]
-#[ignore = "fallo: tras el error `ya_existe` de una carpeta que en el destino es un enlace \
-            simbólico, el motor escribe su contenido A TRAVÉS del enlace, fuera del destino \
-            (con --si-existe reemplazar, sobrescribe ficheros ajenos). Reproducción: \
-            mkdir -p o/sub d/o x; echo nuevo > o/sub/a.txt; echo ajeno > x/a.txt; \
-            ln -s $PWD/x d/o/sub; copyza cp --si-existe reemplazar o d  → x/a.txt = nuevo"]
 fn carpeta_del_destino_es_un_enlace_a_otra_parte() {
     for operacion in [Operacion::Copiar, Operacion::Mover] {
         for res in RESOLUCIONES {
@@ -200,5 +191,185 @@ fn fichero_del_destino_es_un_enlace_duro_al_origen() {
             );
             assert!(temporales(&d).is_empty());
         }
+    }
+}
+
+fn ejecutar_informe(
+    operacion: Operacion,
+    o: &Path,
+    d: &Path,
+    j: &Path,
+    si_difieren: Resolucion,
+) -> Informe {
+    let mut op = opciones(j);
+    op.conflictos.si_difieren = si_difieren;
+    let t = Motor::nuevo()
+        .iniciar(peticion(operacion, o, d, op))
+        .expect("inicia");
+    ejecutar(t).1.expect("informe")
+}
+
+/// `d/o/sub` es un enlace a una carpeta ajena `x` y se pide reemplazar: la
+/// carpeta se omite con todo su contenido (también lo que hay más abajo), se
+/// informa de cada cosa y, al mover, su origen se queda donde estaba. Lo de
+/// fuera de esa carpeta se copia o se mueve con normalidad.
+#[test]
+fn enlace_a_carpeta_ajena_con_reemplazar_omite_su_contenido() {
+    for operacion in [Operacion::Copiar, Operacion::Mover] {
+        let t = tempfile::tempdir().expect("tmp");
+        let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+        let x = t.path().join("x");
+        escribir(&o.join("sub/a.txt"), b"nuevo");
+        escribir(&o.join("sub/hondo/b.txt"), b"hondo");
+        fs::create_dir_all(o.join("sub/vacia")).expect("vacia");
+        escribir(&o.join("raiz.txt"), b"raiz");
+        escribir(&x.join("a.txt"), b"ajeno");
+        fs::create_dir_all(d.join("o")).expect("d/o");
+        symlink(&x, d.join("o/sub")).expect("enlace");
+        let inf = ejecutar_informe(operacion, &o, &d, &j, Resolucion::Reemplazar);
+        let caso = format!("{operacion:?}");
+        assert_eq!(inf.resultado, Resultado::CompletadaConErrores, "{caso}");
+        // La carpeta ajena, intacta y sin nada nuevo (ni temporales).
+        let ajena: Vec<_> = fs::read_dir(&x)
+            .expect("x")
+            .map(|e| e.expect("e").file_name())
+            .collect();
+        assert_eq!(ajena, ["a.txt"], "{caso}");
+        assert_eq!(
+            fs::read(x.join("a.txt")).expect("x/a.txt"),
+            b"ajeno",
+            "{caso}"
+        );
+        // El subárbol entero sigue en el origen (también al mover).
+        assert_eq!(
+            fs::read(o.join("sub/a.txt")).expect("a"),
+            b"nuevo",
+            "{caso}"
+        );
+        assert_eq!(
+            fs::read(o.join("sub/hondo/b.txt")).expect("b"),
+            b"hondo",
+            "{caso}"
+        );
+        assert!(o.join("sub/vacia").is_dir(), "{caso}");
+        // Lo de fuera, en el destino.
+        assert_eq!(
+            fs::read(d.join("o/raiz.txt")).expect("raiz"),
+            b"raiz",
+            "{caso}"
+        );
+        assert_eq!(
+            o.join("raiz.txt").exists(),
+            operacion == Operacion::Copiar,
+            "{caso}"
+        );
+        // El enlace sigue siendo un enlace.
+        assert!(
+            fs::symlink_metadata(d.join("o/sub"))
+                .expect("enlace")
+                .file_type()
+                .is_symlink(),
+            "{caso}"
+        );
+        // Se informa de la carpeta y de cada fichero omitido.
+        let con = |nombre: &str| {
+            inf.errores.iter().any(|e| {
+                e.ruta.0.ends_with(nombre)
+                    && e.etapa == Etapa::Plan
+                    && e.tipo == TipoError::YaExiste
+            })
+        };
+        assert!(con("sub"), "{caso}: {:?}", inf.errores);
+        assert!(con("sub/a.txt"), "{caso}: {:?}", inf.errores);
+        assert!(con("sub/hondo/b.txt"), "{caso}: {:?}", inf.errores);
+        assert!(temporales(&d).is_empty(), "{caso}");
+        assert!(temporales(&x).is_empty(), "{caso}");
+    }
+}
+
+/// Copiar o mover una carpeta dentro de sí misma (`cp a a/b`, `cp a a`) se
+/// rechaza en las comprobaciones previas, sin crear nada.
+#[test]
+fn copiar_una_carpeta_dentro_de_si_misma() {
+    for operacion in [Operacion::Copiar, Operacion::Mover] {
+        for sufijo in ["b", "", "b/c"] {
+            let t = tempfile::tempdir().expect("tmp");
+            let (a, j) = (t.path().join("a"), t.path().join("j"));
+            escribir(&a.join("f.txt"), b"f");
+            let antes = arbol(&a);
+            let destino = if sufijo.is_empty() {
+                a.clone()
+            } else {
+                a.join(sufijo)
+            };
+            let r = Motor::nuevo().iniciar(peticion(operacion, &a, &destino, opciones(&j)));
+            let caso = format!("{operacion:?} a → a/{sufijo}");
+            assert!(
+                matches!(
+                    r,
+                    Err(ErrorMotor::DestinoDentroDeOrigen { .. } | ErrorMotor::PeticionInvalida(_))
+                ),
+                "{caso}: {:?}",
+                r.err()
+            );
+            assert_eq!(arbol(&a), antes, "{caso}: se tocó el origen");
+        }
+        // También a través de un enlace: `d` apunta a `a/sub`.
+        let t = tempfile::tempdir().expect("tmp");
+        let (a, j) = (t.path().join("a"), t.path().join("j"));
+        escribir(&a.join("sub/f.txt"), b"f");
+        let d = t.path().join("d");
+        symlink(a.join("sub"), &d).expect("enlace");
+        let antes = arbol(&a);
+        let r = Motor::nuevo().iniciar(peticion(operacion, &a, &d, opciones(&j)));
+        assert!(
+            matches!(r, Err(ErrorMotor::DestinoDentroDeOrigen { .. })),
+            "{operacion:?} por enlace: {:?}",
+            r.err()
+        );
+        assert_eq!(arbol(&a), antes, "{operacion:?} por enlace");
+    }
+}
+
+/// Al mover, si el destino resulta ser el mismo fichero que el origen (un
+/// enlace duro), el origen no se borra: se informa y se queda.
+#[test]
+fn mover_no_borra_el_origen_si_el_destino_es_el_mismo_fichero() {
+    let t = tempfile::tempdir().expect("tmp");
+    let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+    escribir(&o.join("f.bin"), &datos(50_000, 2));
+    fs::create_dir_all(d.join("o")).expect("d/o");
+    fs::hard_link(o.join("f.bin"), d.join("o/f.bin")).expect("enlace duro");
+    let inf = ejecutar_informe(Operacion::Mover, &o, &d, &j, Resolucion::Saltar);
+    assert_eq!(fs::read(o.join("f.bin")).expect("origen"), datos(50_000, 2));
+    assert!(
+        inf.errores
+            .iter()
+            .any(|e| e.etapa == Etapa::BorradoOrigen && e.causa.contains("mismo fichero")),
+        "{:?}",
+        inf.errores
+    );
+}
+
+/// Un destino que es un enlace a la carpeta de origen con `Destino::Ruta`
+/// tampoco hace nada.
+#[test]
+fn destino_ruta_que_es_un_enlace_al_origen() {
+    for operacion in [Operacion::Copiar, Operacion::Mover] {
+        let t = tempfile::tempdir().expect("tmp");
+        let (o, j) = (t.path().join("o"), t.path().join("j"));
+        escribir(&o.join("f.txt"), b"unico");
+        let d = t.path().join("d");
+        symlink(&o, &d).expect("enlace");
+        let mut p = peticion(operacion, &o, &d, opciones(&j));
+        p.destino = Destino::Ruta(d.clone());
+        if let Ok(tarea) = Motor::nuevo().iniciar(p) {
+            let _ = ejecutar(tarea);
+        }
+        assert_eq!(
+            fs::read(o.join("f.txt")).ok().as_deref(),
+            Some(&b"unico"[..]),
+            "{operacion:?}"
+        );
     }
 }

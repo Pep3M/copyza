@@ -77,6 +77,14 @@ impl ClaveRuta {
     pub fn como_bytes(&self) -> &[u8] {
         &self.0
     }
+
+    /// Índice del origen al que pertenece.
+    pub fn indice_origen(&self) -> u16 {
+        match self.0.as_slice() {
+            [a, b, ..] => u16::from_be_bytes([*a, *b]),
+            _ => 0,
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -532,6 +540,41 @@ impl Diario {
         }
     }
 
+    /// Ficheros (con su estado) y carpetas creadas anotados del origen número
+    /// `indice`.
+    pub(crate) fn anotado_de_origen(
+        &self,
+        indice: u16,
+    ) -> Result<AnotadoDeOrigen, ErrorMotor> {
+        let prefijo = indice.to_be_bytes();
+        let tx = self.bd.begin_read().map_err(bd)?;
+        let mut ficheros = Vec::new();
+        for fila in tx
+            .open_table(tablas::FICHEROS)
+            .map_err(bd)?
+            .iter()
+            .map_err(bd)?
+        {
+            let (k, v) = fila.map_err(bd)?;
+            if k.value().starts_with(&prefijo) {
+                ficheros.push((ClaveRuta(k.value().to_vec()), leer_estado(v.value())?));
+            }
+        }
+        let mut carpetas = Vec::new();
+        for fila in tx
+            .open_table(tablas::CARPETAS)
+            .map_err(bd)?
+            .iter()
+            .map_err(bd)?
+        {
+            let (k, _) = fila.map_err(bd)?;
+            if k.value().starts_with(&prefijo) {
+                carpetas.push(ClaveRuta(k.value().to_vec()));
+            }
+        }
+        Ok((ficheros, carpetas))
+    }
+
     /// Errores anotados, en orden.
     pub fn errores(&self) -> Result<Vec<ErrorCopia>, ErrorMotor> {
         let tx = self.bd.begin_read().map_err(bd)?;
@@ -565,6 +608,9 @@ impl Diario {
         Ok((global, por_clave))
     }
 }
+
+/// Lo anotado de un origen: sus ficheros con su estado y sus carpetas.
+pub(crate) type AnotadoDeOrigen = (Vec<(ClaveRuta, EstadoFichero)>, Vec<ClaveRuta>);
 
 /// Las carpetas solo avanzan de estado (creada → metadatos → origen borrado).
 fn subir_carpeta(
