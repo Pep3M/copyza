@@ -21,6 +21,7 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, Timespec, Timestamps, XattrFlags};
@@ -42,7 +43,15 @@ static GENERACION: AtomicU64 = AtomicU64::new(0);
 struct CacheCarpetas {
     generacion: u64,
     /// La más reciente, al final.
-    entradas: Vec<(PathBuf, OwnedFd)>,
+    entradas: Vec<Carpeta>,
+}
+
+struct Carpeta {
+    ruta: PathBuf,
+    fd: OwnedFd,
+    /// Si un fichero creado aquí con `modo` queda con `modo & !umask` (ver
+    /// [`modo_fiable`]). Se calcula la primera vez que hace falta.
+    modo_fiable: Option<bool>,
 }
 
 thread_local! {
@@ -69,7 +78,17 @@ impl CacheCarpetas {
             self.generacion = generacion;
             return None;
         }
-        self.entradas.iter().rposition(|(r, _)| r == ruta)
+        self.entradas.iter().rposition(|c| c.ruta == ruta)
+    }
+
+    /// [`modo_fiable`] de una carpeta que esté en la caché (`false` si no).
+    fn modo_fiable(&mut self, ruta: &Path) -> bool {
+        let Some(i) = self.buscar(ruta) else {
+            return false;
+        };
+        let c = &mut self.entradas[i];
+        *c.modo_fiable
+            .get_or_insert_with(|| modo_fiable(c.fd.as_fd(), &c.ruta))
     }
 
     /// Descriptor (`O_PATH`) de la carpeta `ruta`, abriéndola si hace falta.
@@ -90,7 +109,7 @@ impl CacheCarpetas {
                 let relativa = match (ruta.parent(), ruta.file_name()) {
                     (Some(madre), Some(nombre)) => self.buscar(madre).and_then(|j| {
                         rustix::fs::openat(
-                            &self.entradas[j].1,
+                            &self.entradas[j].fd,
                             nombre,
                             banderas | OFlags::NOFOLLOW,
                             Mode::empty(),
@@ -106,7 +125,11 @@ impl CacheCarpetas {
                 if self.entradas.len() >= CARPETAS_EN_CACHE {
                     self.entradas.remove(0);
                 }
-                self.entradas.push((ruta.to_path_buf(), fd));
+                self.entradas.push(Carpeta {
+                    ruta: ruta.to_path_buf(),
+                    fd,
+                    modo_fiable: None,
+                });
                 self.entradas.len() - 1
             }
         };
@@ -114,7 +137,7 @@ impl CacheCarpetas {
             let e = self.entradas.remove(i);
             self.entradas.push(e);
         }
-        self.entradas.last().map(|(_, fd)| fd.as_fd())
+        self.entradas.last().map(|c| c.fd.as_fd())
     }
 }
 
@@ -172,8 +195,11 @@ pub(crate) fn abrir_lectura_con(ruta: &Path, extra: OFlags) -> io::Result<File> 
 /// con `unlinkat` y se crea otra vez: el temporal es de la tarea. Con
 /// `O_EXCL` nunca se sigue un enlace ni se trunca un fichero ajeno: un enlace
 /// duro con el nombre del temporal se desengancha, no se pisa.
-pub(crate) fn crear_temporal(ruta: &Path, modo: u32) -> io::Result<File> {
-    en_carpeta(ruta, |dir, nombre| {
+///
+/// Devuelve también si el modo con el que nace es seguro `modo & !umask`
+/// (ver [`modo_fiable`]): entonces no hace falta un `fchmod` para dejarlo así.
+pub(crate) fn crear_temporal(ruta: &Path, modo: u32) -> io::Result<(File, bool)> {
+    let fichero = en_carpeta(ruta, |dir, nombre| {
         let banderas =
             OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let modo = Mode::from_raw_mode(modo);
@@ -185,7 +211,44 @@ pub(crate) fn crear_temporal(ruta: &Path, modo: u32) -> io::Result<File> {
             r => r,
         }
     })
-    .map(File::from)
+    .map(File::from)?;
+    let fiable = ruta
+        .parent()
+        .is_some_and(|m| CARPETAS.with(|c| c.borrow_mut().modo_fiable(m)));
+    Ok((fichero, fiable))
+}
+
+/// Si en la carpeta `dir` (en `ruta`) un fichero creado con `modo` queda con
+/// `modo & !umask`: sistema de ficheros con permisos POSIX de verdad (no FAT,
+/// NTFS, red ni FUSE, que los fijan con opciones de montaje o el servidor) y
+/// sin ACL por defecto en la carpeta (que sustituye a la `umask`). Una vez
+/// por carpeta y hilo: `fstatfs` y `getxattr`.
+fn modo_fiable(dir: BorrowedFd<'_>, ruta: &Path) -> bool {
+    use crate::TipoSistemaFicheros as T;
+    let posix = rustix::fs::fstatfs(dir).is_ok_and(|s| {
+        matches!(
+            super::tipo_por_magia(super::magia(&s)),
+            T::Btrfs | T::Xfs | T::Ext4 | T::Tmpfs | T::Bcachefs | T::Zfs
+        )
+    });
+    posix
+        && matches!(
+            rustix::fs::getxattr(ruta, "system.posix_acl_default", &mut [0u8; 0][..]),
+            Err(Errno::NODATA | Errno::OPNOTSUPP)
+        )
+}
+
+/// `umask` del proceso, leída una vez de `/proc/self/status` (leerla con
+/// `umask(2)` la cambiaría un instante para todos los hilos). El motor no la
+/// cambia mientras copia. `None` si no se sabe: entonces el modo se fija
+/// siempre con `fchmod`.
+fn umask() -> Option<u32> {
+    static UMASK: OnceLock<Option<u32>> = OnceLock::new();
+    *UMASK.get_or_init(|| {
+        let estado = std::fs::read_to_string("/proc/self/status").ok()?;
+        let linea = estado.lines().find_map(|l| l.strip_prefix("Umask:"))?;
+        u32::from_str_radix(linea.trim(), 8).ok()
+    })
 }
 
 /// Borra un temporal (`unlinkat` relativo a su carpeta; no sigue enlaces).
@@ -277,15 +340,17 @@ pub(crate) fn planear_metadatos(
     } else {
         (Vec::new(), None)
     };
-    // Con permisos, el temporal nace 0600 (solo el dueño: nadie más lo ve a
-    // medias, se pueden escribir xattrs y setuid no se pierde al escribir) y
-    // el modo de verdad llega al final con `fchmod`. Saltarse ese `fchmod`
-    // cuando el modo de creación ya coincide no es seguro: una ACL por
-    // defecto en la carpeta sustituye a la `umask` y el modo saldría otro.
-    let modo_creacion = if opciones.permisos {
-        0o600
-    } else {
+    // Con permisos, el temporal nace con el modo del origen si así basta
+    // (sin xattrs que escribir, que piden permiso de escritura del dueño, ni
+    // setuid/setgid/sticky, que se perderían al escribir); si no, 0600, y el
+    // modo de verdad llega al final con `fchmod`, que también se salta si el
+    // temporal ya nació con él (ver [`aplicar_metadatos`]).
+    let modo_creacion = if !opciones.permisos {
         MODO_POR_DEFECTO
+    } else if xattrs.is_empty() && modo & 0o7000 == 0 {
+        modo
+    } else {
+        0o600
     };
     PlanMetadatos {
         modo_creacion,
@@ -349,12 +414,17 @@ fn valor_xattr(fichero: &File, nombre: &[u8]) -> io::Result<Vec<u8>> {
 /// [`super::copiar_metadatos`]: dueño, xattrs y ACL, permisos y, al final,
 /// fechas. `None` si
 /// el plan no aplica nada.
+///
+/// `modo_fiable` es lo que devolvió [`crear_temporal`]: si el temporal nació
+/// con `modo_creacion & !umask` y eso ya es el modo del origen, no hay
+/// `fchmod`.
 pub(crate) fn aplicar_metadatos(
     plan: PlanMetadatos,
     origen: &File,
     m: &Metadata,
     destino: &File,
     ruta_destino: &Path,
+    modo_fiable: bool,
 ) -> Option<InformeMetadatos> {
     let o = plan.opciones?;
     let mut informe = InformeMetadatos::default();
@@ -401,7 +471,12 @@ pub(crate) fn aplicar_metadatos(
     }
     if o.permisos {
         let quiero = m.mode() & 0o7777;
-        if let Err(e) = rustix::fs::fchmod(destino, Mode::from_raw_mode(quiero)) {
+        // Con el dueño cambiado, el núcleo pudo quitar setuid/setgid.
+        let ya_esta = modo_fiable
+            && !o.propietario
+            && plan.xattrs.is_empty()
+            && umask().is_some_and(|u| plan.modo_creacion & !u == quiero);
+        if !ya_esta && let Err(e) = rustix::fs::fchmod(destino, Mode::from_raw_mode(quiero)) {
             anotar(
                 &mut informe,
                 ParteMetadatos::Permisos,

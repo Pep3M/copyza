@@ -724,3 +724,26 @@ fn muchas_carpetas_y_una_renombrada() {
     assert!(destino.exists());
     assert!(!dir.path().join("vieja").join("otra.tmp").exists());
 }
+
+/// El modo final es el del origen también cuando el temporal nace ya con él
+/// (sin `fchmod`) y cuando la `umask` le quitaría bits (0666, 0777).
+#[cfg(unix)]
+#[test]
+fn el_modo_final_es_el_del_origen() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    for (i, m) in [0o600u32, 0o644, 0o755, 0o444, 0o666, 0o777, 0o640]
+        .into_iter()
+        .enumerate()
+    {
+        let origen = dir.path().join(format!("o{i}"));
+        fichero(&origen, 100, i as u64);
+        fs::set_permissions(&origen, fs::Permissions::from_mode(m)).unwrap();
+        let temporal = dir.path().join(format!("t{i}.tmp"));
+        let mut obs = Registro::default();
+        copiar(con_metadatos(&origen, &temporal, 100, FLUJO), &mut obs).unwrap();
+        if cfg!(target_os = "linux") {
+            assert_eq!(modo(&temporal), m, "{m:o}");
+        }
+    }
+}

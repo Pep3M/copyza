@@ -280,8 +280,8 @@ fn intentar(
 /// se abren relativos a su carpeta; el clonado, la copia en el núcleo, el
 /// flujo, los metadatos y el `fsync` van sobre el temporal abierto. Por
 /// fichero clonado: `openat`, `statx` y `flistxattr` del origen, `openat` del
-/// temporal, `FICLONE`, `statx` final del origen, `fchmod`, `futimens` y los
-/// dos `close`.
+/// temporal, `FICLONE`, `statx` final del origen, `futimens` y los dos
+/// `close` (y `fchmod` solo si el temporal no pudo nacer ya con su modo).
 #[cfg(target_os = "linux")]
 fn copiar_uno(
     t: &Trabajo,
@@ -299,7 +299,7 @@ fn copiar_uno(
     }
     let plan = plataforma::planear_metadatos(&origen, &m, t.metadatos.as_ref());
     // El temporal nunca se escribe a través de un enlace (O_EXCL | O_NOFOLLOW).
-    let destino = plataforma::crear_temporal(&t.destino, plan.modo_creacion)
+    let (destino, modo_fiable) = plataforma::crear_temporal(&t.destino, plan.modo_creacion)
         .map_err(|e| ErrorIo::sistema(Operacion::Crear, &t.destino, e))?;
     let via = match t.estrategia {
         Estrategia::Clonar => intentar(
@@ -345,7 +345,8 @@ fn copiar_uno(
             return Err(origen_cambiado(&t.origen));
         }
     }
-    let metadatos = plataforma::aplicar_metadatos(plan, &origen, &m, &destino, &t.destino);
+    let metadatos =
+        plataforma::aplicar_metadatos(plan, &origen, &m, &destino, &t.destino, modo_fiable);
     if t.sincronizar {
         destino
             .sync_all()
