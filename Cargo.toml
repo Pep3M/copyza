@@ -14,7 +14,36 @@ authors = ["Pep3 Marquez"]
 publish = false
 
 [workspace.dependencies]
-# Los crates internos se añaden aquí cuando un crate empiece a usar otro.
+# Crates internos. Grafo de la Fase 1 (ver docs/diseno/fase1.md):
+# copyza-cli → copyza-core → {copyza-io, copyza-hash}; copyza-io y copyza-hash no dependen de nadie.
+copyza-core = { path = "crates/copyza-core" }
+copyza-hash = { path = "crates/copyza-hash" }
+copyza-io = { path = "crates/copyza-io" }
+
+# Externos. Se declaran todos aquí, también los de los paquetes de trabajo que
+# aún no los usan, para que los worktrees paralelos no choquen en Cargo.lock.
+blake3 = "1.8.9"
+crossbeam-channel = "0.5.17"
+libc = "0.2.191"
+redb = "5.0.1"
+rustix = { version = "1.1.6", features = ["fs"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+windows-sys = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+] }
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+
+# Solo para pruebas.
+proptest = "1.12.0"
+tempfile = "3.27.0"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

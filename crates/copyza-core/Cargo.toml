@@ -9,7 +9,24 @@ repository.workspace = true
 authors.workspace = true
 publish.workspace = true
 
+[features]
+# Dobles de prueba e inyección de fallos (`copyza_core::pruebas`) para los tests
+# de integridad. No se activa en el binario publicado.
+pruebas = []
+
 [dependencies]
+copyza-hash.workspace = true
+copyza-io.workspace = true
+crossbeam-channel.workspace = true
+redb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+xxhash-rust.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

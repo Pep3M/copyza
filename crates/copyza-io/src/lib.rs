@@ -1,5 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Backends de E/S por sistema: clonado, offload, E/S directa y detección de discos.
+//! Backends de E/S por sistema: clonado, copia en el núcleo, flujo propio,
+//! lectura sin caché, metadatos y datos del volumen.
 //!
-//! Vacío por ahora: se llena a partir de la Fase 1 (ver `docs/PLAN.md`).
+//! Dos traits separan el motor (copyza-core) del sistema operativo:
+//!
+//! - [`Backend`]: mueve **datos** por lotes y de forma síncrona. Lo llama cada
+//!   hilo del pool del motor. Entrega cada trozo leído a un [`Observador`]
+//!   antes de reutilizar el buffer (lectura única: el hash se calcula fuera).
+//! - [`SistemaFicheros`]: todo lo demás (listar, `lstat`, renombrar, borrar,
+//!   `fsync` de carpetas, metadatos, volumen). Llamadas cortas y bloqueantes.
+//!
+//! Los dos son objetos (`dyn`) para que los tests de integridad puedan envolver
+//! la implementación real con inyección de fallos (disco lleno, EIO, cortes).
+//! Este crate no conoce el diario, los eventos ni el hash. Contrato completo en
+//! `docs/diseno/fase1.md` (§9.B).
+
+mod backend;
+mod buffer;
+mod error;
+mod metadatos;
+mod nombres;
+mod plataforma;
+mod sistema;
+mod trabajo;
+mod volumen;
+
+use std::sync::Arc;
+
+pub use backend::{Backend, BackendBloqueante, Capacidades, Soporte};
+pub use buffer::{BufferAlineado, PoolDeBuffers, TAMANO_BUFFER};
+pub use error::{ClaseError, ErrorIo, MotivoNombre, Operacion};
+pub use metadatos::{
+    EstadoEntrada, InformeMetadatos, OpcionesMetadatos, ParteMetadatos, TipoEntrada,
+};
+pub use nombres::{clave_sin_mayusculas, validar_nombre, validar_ruta};
+pub use sistema::{EntradaCarpeta, Reemplazo, SistemaFicheros, SistemaNativo};
+pub use trabajo::{Control, Estrategia, Hecho, IdTrabajo, Lectura, Observador, Trabajo, Via};
+pub use volumen::{IdVolumen, InfoVolumen, ReglasNombres, TipoSistemaFicheros};
+
+/// Backend por defecto de esta plataforma (pool de hilos con llamadas
+/// bloqueantes; ver `docs/investigacion/06-spike-io.md`).
+pub fn backend_por_defecto() -> Arc<dyn Backend> {
+    Arc::new(BackendBloqueante::nuevo())
+}
+
+/// Sistema de ficheros nativo de esta plataforma.
+pub fn sistema_por_defecto() -> Arc<dyn SistemaFicheros> {
+    Arc::new(SistemaNativo::nuevo())
+}

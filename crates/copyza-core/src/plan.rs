@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use serde::{Deserialize, Serialize};
+
+/// Qué hace el motor con una entrada del origen. La decide el planificador y
+/// sale en los eventos `plan`, `estrategia` y `fichero_terminado`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Accion {
+    /// Mover dentro del mismo volumen: un `rename`.
+    Renombrar,
+    /// Clonado CoW.
+    Clonar,
+    /// Copia en el núcleo (solo sin verificación).
+    EnNucleo,
+    /// Flujo propio con lectura única y hash.
+    Flujo,
+    /// Crear una carpeta.
+    CrearCarpeta,
+    /// Recrear un enlace simbólico.
+    CrearEnlace,
+    /// Comparar con el destino existente para saber si son idénticos.
+    Comparar,
+    /// Saltado: el destino es idéntico.
+    SaltarIdentico,
+    /// Saltado por la política de conflictos.
+    SaltarExistente,
+    /// Saltado: FIFO, socket o dispositivo.
+    SaltarEspecial,
+}
+
+/// Por qué se eligió una estrategia (nivel 2: «clonado instantáneo»…).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum MotivoEstrategia {
+    /// Mover en el mismo volumen.
+    MismoVolumen,
+    /// Origen y destino en el mismo volumen con clonado.
+    ClonadoDisponible,
+    /// El clonado se intentó y el sistema no lo admite: flujo propio.
+    ClonadoNoSoportado,
+    /// Sin verificación y sin clonado: el núcleo copia mejor.
+    SinVerificacion,
+    /// Hace falta el hash del origen (verificación o conflictos): flujo propio.
+    HaceFaltaHash,
+    /// Volúmenes distintos.
+    VolumenesDistintos,
+}
+
+impl MotivoEstrategia {
+    /// Frase para la interfaz (nivel 2), en español.
+    pub fn texto(self) -> &'static str {
+        match self {
+            Self::MismoVolumen => "Mismo volumen: se renombra al instante.",
+            Self::ClonadoDisponible => {
+                "Clonado instantáneo: el sistema de ficheros comparte los datos."
+            }
+            Self::ClonadoNoSoportado => {
+                "El sistema de ficheros no admite clonado: se copian los datos."
+            }
+            Self::SinVerificacion => "Sin verificación: copia en el núcleo del sistema.",
+            Self::HaceFaltaHash => "Lectura única con hash BLAKE3 para verificar.",
+            Self::VolumenesDistintos => "Volúmenes distintos: se copian los datos.",
+        }
+    }
+}

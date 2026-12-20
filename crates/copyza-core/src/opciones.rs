@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::path::PathBuf;
+
+use copyza_hash::Algoritmo;
+use copyza_io::OpcionesMetadatos;
+use serde::{Deserialize, Serialize};
+
+use crate::PoliticaConflictos;
+
+/// Copiar o mover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operacion {
+    /// Copiar.
+    #[default]
+    Copiar,
+    /// Mover: renombrar en el mismo volumen; copiar, verificar y borrar el
+    /// origen entre volúmenes.
+    Mover,
+}
+
+/// Dónde acaba lo copiado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destino {
+    /// Cada origen se copia **dentro** de esta carpeta con su nombre
+    /// (`cp -t carpeta a b c`). Se crea si no existe.
+    Carpeta(PathBuf),
+    /// Un único origen se copia **como** esta ruta (`cp a b`). Con más de un
+    /// origen es `PeticionInvalida`.
+    Ruta(PathBuf),
+}
+
+/// Qué comprobar del destino.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verificacion {
+    /// No releer nada. Permite la copia en el núcleo.
+    Ninguna,
+    /// Por defecto. Flujo propio: hash del origen al leer y relectura sin
+    /// caché del destino. Clonados y renombrados: solo tamaño (el sistema de
+    /// ficheros garantiza el contenido).
+    #[default]
+    Normal,
+    /// Como `Normal`, pero también relee clonados (origen y destino).
+    Completa,
+}
+
+/// Cuándo hacer `fsync`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sincronizacion {
+    /// Por defecto en la Fase 1: `fsync` de cada fichero antes de verificarlo
+    /// y renombrarlo, y de cada carpeta antes de anotar en el diario.
+    #[default]
+    PorFichero,
+    /// Fase 2: `syncfs` por grupos con el diario como garantía. No se
+    /// implementa en la Fase 1 (se trata como `PorFichero`).
+    Agrupada,
+}
+
+/// Qué hacer con los enlaces simbólicos del origen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Enlaces {
+    /// Por defecto: copiarlos como enlaces, con el mismo objetivo.
+    #[default]
+    Copiar,
+    /// Seguirlos y copiar a lo que apuntan (con detección de bucles).
+    Seguir,
+}
+
+/// Reintentos de errores reintentables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoliticaReintentos {
+    /// Intentos totales, contando el primero.
+    pub intentos: u32,
+    /// Espera antes del segundo intento; se multiplica por 4 en cada uno
+    /// (500 ms, 2 s, 8 s).
+    pub espera_inicial_ms: u64,
+}
+
+impl Default for PoliticaReintentos {
+    fn default() -> Self {
+        Self {
+            intentos: 3,
+            espera_inicial_ms: 500,
+        }
+    }
+}
+
+/// Opciones de una copia. Se guardan en el diario (JSON) para reanudar con
+/// las mismas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Opciones {
+    /// Qué verificar.
+    pub verificacion: Verificacion,
+    /// Algoritmo de hash de la verificación.
+    pub algoritmo: Algoritmo,
+    /// Qué hacer si el destino ya existe.
+    pub conflictos: PoliticaConflictos,
+    /// Qué metadatos copiar.
+    pub metadatos: OpcionesMetadatos,
+    /// Enlaces simbólicos.
+    pub enlaces: Enlaces,
+    /// Hilos ejecutores; 0 = automático (8 en la Fase 1).
+    pub hilos: u32,
+    /// Hilos verificadores; 0 = automático (la mitad de los ejecutores, al
+    /// menos 1).
+    pub hilos_verificacion: u32,
+    /// Cuándo hacer `fsync`.
+    pub sincronizacion: Sincronizacion,
+    /// Reintentos.
+    pub reintentos: PoliticaReintentos,
+    /// Emitir `plan` y `fichero_terminado` por cada fichero (para
+    /// `--json --detalle`, manifiestos e interfaces de nivel 3). Por defecto
+    /// solo hay progreso agregado.
+    pub eventos_por_fichero: bool,
+    /// Cada cuánto se emite `progreso`, en milisegundos.
+    pub intervalo_progreso_ms: u64,
+    /// Solo escanear y planificar (vista previa): no escribe nada en el
+    /// destino ni crea diario.
+    pub simular: bool,
+    /// Carpeta de los diarios; `None` = [`crate::carpeta_diarios_por_defecto`].
+    /// No se guarda en el diario.
+    #[serde(skip)]
+    pub carpeta_diarios: Option<PathBuf>,
+}
+
+impl Default for Opciones {
+    fn default() -> Self {
+        Self {
+            verificacion: Verificacion::default(),
+            algoritmo: Algoritmo::default(),
+            conflictos: PoliticaConflictos::default(),
+            metadatos: OpcionesMetadatos::default(),
+            enlaces: Enlaces::default(),
+            hilos: 0,
+            hilos_verificacion: 0,
+            sincronizacion: Sincronizacion::default(),
+            reintentos: PoliticaReintentos::default(),
+            eventos_por_fichero: false,
+            intervalo_progreso_ms: 100,
+            simular: false,
+            carpeta_diarios: None,
+        }
+    }
+}
+
+/// Una copia o un movimiento. El diario la guarda con las rutas en bytes
+/// nativos (ver `docs/diseno/fase1.md`, §4), no como JSON de `PathBuf`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peticion {
+    /// Copiar o mover.
+    pub operacion: Operacion,
+    /// Ficheros o carpetas de origen.
+    pub origenes: Vec<PathBuf>,
+    /// Destino.
+    pub destino: Destino,
+    /// Opciones.
+    pub opciones: Opciones,
+}
+
+/// Contra qué se verifica en `copyza verify`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Referencia {
+    /// Otra carpeta o fichero: se comparan los hashes de los dos lados.
+    Ruta(PathBuf),
+    /// Un manifiesto `.blake3` o `.sha256`.
+    Manifiesto(PathBuf),
+}
+
+/// Verificación sin copia (`copyza verify`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeticionVerificacion {
+    /// Referencia.
+    pub referencia: Referencia,
+    /// Qué se verifica.
+    pub objetivo: PathBuf,
+    /// Algoritmo (con manifiesto, el del manifiesto).
+    pub algoritmo: Algoritmo,
+    /// Hilos lectores; 0 = automático.
+    pub hilos: u32,
+}

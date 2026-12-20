@@ -1,5 +1,56 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Motor de Copyza: escaneo, plan, cola, ejecución, verificación, diario e informe.
+//! Motor de Copyza: escaneo, plan, cola, ejecución, verificación, diario e
+//! informe.
 //!
-//! Vacío por ahora: se llena a partir de la Fase 1 (ver `docs/PLAN.md`).
+//! El núcleo no sabe nada de la interfaz. Quien lo usa (CLI o GUI):
+//!
+//! 1. Construye una [`Peticion`] con sus [`Opciones`].
+//! 2. Llama a [`Motor::iniciar`] (o [`Motor::reanudar`] con un diario) y recibe
+//!    una [`Tarea`].
+//! 3. Lee los [`Evento`]s de [`Tarea::eventos`] hasta el evento `fin`. Todos
+//!    se pueden serializar a JSON estable ([`Evento::a_json`],
+//!    [`VERSION_EVENTOS`]).
+//! 4. Pausa, reanuda, cancela o responde conflictos con el [`Mando`].
+//! 5. Recoge el [`Informe`] con [`Tarea::esperar`].
+//!
+//! Diseño completo, hilos, ciclo de vida de un fichero y formato del diario en
+//! `docs/diseno/fase1.md`.
+
+mod conflicto;
+mod diario;
+mod error;
+mod evento;
+mod informe;
+mod mando;
+mod motor;
+mod opciones;
+mod plan;
+mod ruta;
+
+#[cfg(feature = "pruebas")]
+pub mod pruebas;
+
+pub use conflicto::{Decision, IdConflicto, PoliticaConflictos, Resolucion, nombre_alternativo};
+pub use diario::{ClaveRuta, Diario, EstadoFichero, Registro, ResumenDiario, VERSION_DIARIO};
+pub use error::{CodigoSugerencia, ErrorCopia, ErrorMotor, Etapa, Sugerencia, TipoError};
+pub use evento::{
+    CuerpoEvento, DatosLado, EstadoTarea, Evento, Fase, MetricasMotor, Progreso, TipoAviso,
+    VERSION_EVENTOS,
+};
+pub use informe::{Informe, Resultado, ResumenAcciones};
+pub use mando::Mando;
+pub use motor::{
+    IdTarea, Motor, PREFIJO_TEMPORAL, Tarea, carpeta_diarios_por_defecto, es_temporal,
+    nombre_temporal, pendientes,
+};
+pub use opciones::{
+    Destino, Enlaces, Opciones, Operacion, Peticion, PeticionVerificacion, PoliticaReintentos,
+    Referencia, Sincronizacion, Verificacion,
+};
+pub use plan::{Accion, MotivoEstrategia};
+pub use ruta::RutaEvento;
+
+// Tipos de los crates de abajo que aparecen en la API pública.
+pub use copyza_hash::{Algoritmo, Huella};
+pub use copyza_io::{OpcionesMetadatos, Operacion as OperacionIo};

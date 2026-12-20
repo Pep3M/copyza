@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::io::Read;
+use std::path::Path;
+
+use sha2::Digest;
+
+use crate::{Algoritmo, ErrorHash, Huella};
+
+/// Hash incremental: se le dan los trozos en orden y al final devuelve la
+/// huella. Es lo que copyza-core usa en el observador de lectura única.
+///
+/// No es `Clone` a propósito: cada fichero tiene el suyo.
+pub struct HashEnFlujo {
+    estado: Estado,
+    bytes: u64,
+}
+
+enum Estado {
+    Blake3(Box<blake3::Hasher>),
+    Xxh3(Box<xxhash_rust::xxh3::Xxh3>),
+    Sha256(Box<sha2::Sha256>),
+}
+
+impl HashEnFlujo {
+    /// Hash vacío del algoritmo dado.
+    pub fn nuevo(algoritmo: Algoritmo) -> Self {
+        let estado = match algoritmo {
+            Algoritmo::Blake3 => Estado::Blake3(Box::default()),
+            Algoritmo::Xxh3_128 => Estado::Xxh3(Box::default()),
+            Algoritmo::Sha256 => Estado::Sha256(Box::default()),
+        };
+        Self { estado, bytes: 0 }
+    }
+
+    /// Algoritmo de este hash.
+    pub fn algoritmo(&self) -> Algoritmo {
+        match self.estado {
+            Estado::Blake3(_) => Algoritmo::Blake3,
+            Estado::Xxh3(_) => Algoritmo::Xxh3_128,
+            Estado::Sha256(_) => Algoritmo::Sha256,
+        }
+    }
+
+    /// Añade el siguiente trozo. Los trozos tienen que llegar en orden.
+    pub fn actualizar(&mut self, datos: &[u8]) {
+        match &mut self.estado {
+            Estado::Blake3(h) => {
+                h.update(datos);
+            }
+            Estado::Xxh3(h) => h.update(datos),
+            Estado::Sha256(h) => h.update(datos),
+        }
+        self.bytes += datos.len() as u64;
+    }
+
+    /// Añade `longitud` ceros (un hueco de un fichero disperso) sin que el
+    /// llamante tenga que reservar un buffer de ceros.
+    pub fn actualizar_ceros(&mut self, longitud: u64) {
+        static CEROS: [u8; 64 * 1024] = [0; 64 * 1024];
+        let mut quedan = longitud;
+        while quedan > 0 {
+            let n = quedan.min(CEROS.len() as u64) as usize;
+            self.actualizar(&CEROS[..n]);
+            quedan -= n as u64;
+        }
+    }
+
+    /// Bytes procesados hasta ahora.
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    /// Termina y devuelve la huella.
+    pub fn finalizar(self) -> Huella {
+        let (alg, bytes): (Algoritmo, Vec<u8>) = match self.estado {
+            Estado::Blake3(h) => (Algoritmo::Blake3, h.finalize().as_bytes().to_vec()),
+            Estado::Xxh3(h) => (Algoritmo::Xxh3_128, h.digest128().to_be_bytes().to_vec()),
+            Estado::Sha256(h) => (Algoritmo::Sha256, h.finalize().to_vec()),
+        };
+        // La longitud la fija cada algoritmo, así que no puede fallar.
+        match Huella::nueva(alg, &bytes) {
+            Ok(h) => h,
+            Err(e) => unreachable!("longitud de huella fija por algoritmo: {e}"),
+        }
+    }
+}
+
+/// Huella de un buffer en memoria.
+pub fn hash_bytes(algoritmo: Algoritmo, datos: &[u8]) -> Huella {
+    let mut h = HashEnFlujo::nuevo(algoritmo);
+    h.actualizar(datos);
+    h.finalizar()
+}
+
+/// Huella de todo lo que dé un lector, con un buffer propio de 1 MiB.
+/// Devuelve también los bytes leídos.
+pub fn hash_lector(
+    algoritmo: Algoritmo,
+    lector: &mut dyn Read,
+) -> Result<(Huella, u64), ErrorHash> {
+    let _ = (algoritmo, lector);
+    Err(ErrorHash::NoImplementado("hash_lector"))
+}
+
+/// Huella de un fichero leído **con** caché del sistema. Para herramientas y
+/// tests; la verificación de copias usa la lectura sin caché de copyza-io.
+pub fn hash_fichero(algoritmo: Algoritmo, ruta: &Path) -> Result<(Huella, u64), ErrorHash> {
+    let _ = (algoritmo, ruta);
+    Err(ErrorHash::NoImplementado("hash_fichero"))
+}

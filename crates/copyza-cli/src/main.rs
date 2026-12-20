@@ -20,7 +20,12 @@ fn main() -> ExitCode {
     let arg = std::env::args().nth(1);
     match arg.as_deref() {
         Some("-V" | "--version") => {
-            println!("copyza {}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "copyza {} (eventos v{}, diario v{})",
+                env!("CARGO_PKG_VERSION"),
+                copyza_core::VERSION_EVENTOS,
+                copyza_core::VERSION_DIARIO
+            );
             ExitCode::SUCCESS
         }
         Some("-h" | "--help") | None => {
