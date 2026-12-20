@@ -4,16 +4,42 @@
 //! progreso, pausa) y escribirlo; y la lectura de un fichero entero para
 //! verificar o comparar. `backend.rs` abre los ficheros y decide la vía; aquí
 //! solo se mueven bytes (Fase 2, paquete G).
+//!
+//! **Doble buffer** (§3.6 de `docs/diseno/fase2.md`): desde
+//! [`UMBRAL_DOBLE_BUFFER`], un hilo lector auxiliar lee el trozo i+1 mientras
+//! el hilo del backend entrega el i al observador y lo escribe. El observador
+//! se sigue llamando solo desde el hilo que llamó al backend, en orden de
+//! desplazamiento, y antes de que el buffer vuelva a usarse. La pausa
+//! (el observador bloquea en `trozo`) para también al lector en cuanto se le
+//! acaban los buffers libres; al cancelar o fallar, el lector se para al
+//! terminar la lectura en curso.
 
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use crate::plataforma;
 use crate::{
     BufferAlineado, Control, ErrorIo, IdTrabajo, Lectura, Observador, Operacion, PoolDeBuffers,
-    TAMANO_BUFFER, Trabajo,
+    Trabajo,
 };
+
+/// Desde este tamaño (8 MiB) se lee con un hilo auxiliar por delante del que
+/// hashea y escribe. Por debajo, crear el hilo cuesta más de lo que se gana.
+pub const UMBRAL_DOBLE_BUFFER: u64 = 8 << 20;
+
+/// Buffers en circulación con el doble buffer: uno que se lee mientras el
+/// otro se entrega y se escribe.
+const BUFFERS_DOBLE: usize = 2;
+
+/// Lee en el buffer a partir de un desplazamiento, sin pasar de `resto`
+/// bytes; devuelve cuántos leyó (nunca 0: eso es un error).
+type Leer<'a> = dyn Fn(&mut [u8], u64, u64) -> Result<usize, ErrorIo> + Sync + 'a;
+
+/// Entrega un trozo leído (observador y, al copiar, escritura).
+type Entregar<'a> = dyn FnMut(u64, &[u8]) -> Result<(), ErrorIo> + 'a;
 
 fn origen_cambiado(ruta: &Path) -> ErrorIo {
     ErrorIo::OrigenCambiado {
@@ -50,49 +76,40 @@ pub(crate) fn copiar_en_flujo(
         None => reservar(plataforma::reservar(destino, t.tamano))?,
     }
     let regiones = regiones.unwrap_or_else(|| vec![(0, t.tamano)]);
-    let mut buffer = buffers.tomar();
-    if buffer.is_empty() {
-        buffer = BufferAlineado::nuevo(TAMANO_BUFFER, buffers.alineacion());
-    }
-    let r = copiar_regiones(origen, destino, t, &regiones, &mut buffer, obs);
-    buffers.devolver(buffer);
-    r
-}
+    let tramos: Vec<(u64, u64)> = regiones.iter().map(|&(i, l)| (i, i + l)).collect();
+    let datos: u64 = regiones.iter().map(|&(_, l)| l).sum();
 
-fn copiar_regiones(
-    origen: &File,
-    destino: &File,
-    t: &Trabajo,
-    regiones: &[(u64, u64)],
-    buffer: &mut BufferAlineado,
-    obs: &mut dyn Observador,
-) -> Result<(), ErrorIo> {
-    let buffer = buffer.como_slice_mut();
+    // Lee como mucho lo que queda del tramo; 0 bytes = el origen encogió.
+    let leer = |buffer: &mut [u8], desplazamiento: u64, resto: u64| -> Result<usize, ErrorIo> {
+        let pedir = usize::try_from(resto).map_or(buffer.len(), |r| r.min(buffer.len()));
+        let n = plataforma::leer_en(origen, &mut buffer[..pedir], desplazamiento)
+            .map_err(|e| ErrorIo::sistema(Operacion::Leer, &t.origen, e))?;
+        if n == 0 {
+            return Err(origen_cambiado(&t.origen));
+        }
+        Ok(n)
+    };
+    // Entrega en orden: el hueco que haya antes, el trozo y la escritura.
     let mut pos = 0u64;
-    for &(inicio, longitud) in regiones {
-        if inicio > pos {
-            avisar_hueco(obs, t.id, pos, inicio - pos)?;
+    let mut entregar = |desplazamiento: u64, datos: &[u8]| -> Result<(), ErrorIo> {
+        if desplazamiento > pos {
+            avisar_hueco(obs, t.id, pos, desplazamiento - pos)?;
         }
-        let fin = inicio + longitud;
-        let mut desplazamiento = inicio;
-        while desplazamiento < fin {
-            let pedir =
-                usize::try_from(fin - desplazamiento).map_or(buffer.len(), |r| r.min(buffer.len()));
-            let n = plataforma::leer_en(origen, &mut buffer[..pedir], desplazamiento)
-                .map_err(|e| ErrorIo::sistema(Operacion::Leer, &t.origen, e))?;
-            if n == 0 {
-                // El origen encogió.
-                return Err(origen_cambiado(&t.origen));
-            }
-            let datos = &buffer[..n];
-            if obs.trozo(t.id, desplazamiento, datos) == Control::Cancelar {
-                return Err(ErrorIo::Cancelado);
-            }
-            plataforma::escribir_en(destino, datos, desplazamiento)
-                .map_err(|e| ErrorIo::sistema(Operacion::Escribir, &t.destino, e))?;
-            desplazamiento += n as u64;
+        if obs.trozo(t.id, desplazamiento, datos) == Control::Cancelar {
+            return Err(ErrorIo::Cancelado);
         }
-        pos = fin;
+        plataforma::escribir_en(destino, datos, desplazamiento)
+            .map_err(|e| ErrorIo::sistema(Operacion::Escribir, &t.destino, e))?;
+        pos = desplazamiento + datos.len() as u64;
+        Ok(())
+    };
+    if datos >= UMBRAL_DOBLE_BUFFER {
+        recorrer_adelantado(buffers, &tramos, &leer, &mut entregar)?;
+    } else {
+        let mut buffer = buffers.tomar();
+        let r = recorrer_en_serie(&mut buffer, &tramos, &leer, &mut entregar);
+        buffers.devolver(buffer);
+        r?;
     }
     if pos < t.tamano {
         avisar_hueco(obs, t.id, pos, t.tamano - pos)?;
@@ -112,60 +129,279 @@ fn avisar_hueco(
     }
 }
 
-/// Un buffer del pool si cumple la alineación; si no, uno propio.
-pub(crate) fn buffer_para(buffers: &mut PoolDeBuffers, alineacion: usize) -> BufferAlineado {
-    let alineacion = alineacion.max(1);
-    let valido = buffers.alineacion() >= alineacion
+/// Lee los tramos `[inicio, fin)` trozo a trozo con un solo buffer y entrega
+/// cada uno antes de leer el siguiente.
+fn recorrer_en_serie(
+    buffer: &mut BufferAlineado,
+    tramos: &[(u64, u64)],
+    leer: &Leer<'_>,
+    entregar: &mut Entregar<'_>,
+) -> Result<(), ErrorIo> {
+    let buffer = buffer.como_slice_mut();
+    for &(inicio, fin) in tramos {
+        let mut desplazamiento = inicio;
+        while desplazamiento < fin {
+            let n = leer(buffer, desplazamiento, fin - desplazamiento)?;
+            entregar(desplazamiento, &buffer[..n])?;
+            desplazamiento += n as u64;
+        }
+    }
+    Ok(())
+}
+
+/// Lo que el lector auxiliar manda al hilo que entrega.
+enum Leido {
+    Trozo {
+        desplazamiento: u64,
+        buffer: BufferAlineado,
+        n: usize,
+    },
+    Error(ErrorIo),
+    Fin,
+}
+
+/// Como [`recorrer_en_serie`], pero con un hilo lector que va por delante
+/// con [`BUFFERS_DOBLE`] buffers. `entregar` se llama en este hilo y en
+/// orden; los buffers vuelven al pool al terminar.
+fn recorrer_adelantado(
+    buffers: &mut PoolDeBuffers,
+    tramos: &[(u64, u64)],
+    leer: &Leer<'_>,
+    entregar: &mut Entregar<'_>,
+) -> Result<(), ErrorIo> {
+    // Capacidad de sobra para que nadie se bloquee al enviar: hay
+    // BUFFERS_DOBLE buffers y un mensaje final.
+    let (tx_llenos, rx_llenos) = sync_channel::<Leido>(BUFFERS_DOBLE + 1);
+    let (tx_libres, rx_libres) = sync_channel::<BufferAlineado>(BUFFERS_DOBLE);
+    for _ in 0..BUFFERS_DOBLE {
+        let _ = tx_libres.send(buffers.tomar());
+    }
+    let parar = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let lector = std::thread::Builder::new()
+            .name("copyza-lector".into())
+            .spawn_scoped(s, || {
+                leer_por_delante(tramos, leer, &rx_libres, &tx_llenos, &parar);
+                drop(tx_llenos);
+                rx_libres
+            });
+        let lector = match lector {
+            Ok(h) => h,
+            Err(_) => {
+                // Sin hilo (límite de hilos): en serie. Los buffers que
+                // tenía el lector se pierden; el pool crea otros.
+                let mut buffer = buffers.tomar();
+                let r = recorrer_en_serie(&mut buffer, tramos, leer, entregar);
+                buffers.devolver(buffer);
+                return r;
+            }
+        };
+        let r = entregar_en_orden(&rx_llenos, &tx_libres, entregar);
+        // Fallo o cancelación: el lector para tras la lectura en curso.
+        parar.store(true, Ordering::Relaxed);
+        drop(tx_libres);
+        let rx_libres = match lector.join() {
+            Ok(rx) => rx,
+            Err(panico) => std::panic::resume_unwind(panico),
+        };
+        for b in rx_libres.try_iter() {
+            buffers.devolver(b);
+        }
+        for m in rx_llenos.try_iter() {
+            if let Leido::Trozo { buffer, .. } = m {
+                buffers.devolver(buffer);
+            }
+        }
+        r
+    })
+}
+
+/// Hilo lector: toma un buffer libre, lee el trozo siguiente y lo manda.
+fn leer_por_delante(
+    tramos: &[(u64, u64)],
+    leer: &Leer<'_>,
+    libres: &Receiver<BufferAlineado>,
+    llenos: &SyncSender<Leido>,
+    parar: &AtomicBool,
+) {
+    for &(inicio, fin) in tramos {
+        let mut desplazamiento = inicio;
+        while desplazamiento < fin {
+            let Ok(mut buffer) = libres.recv() else {
+                return;
+            };
+            if parar.load(Ordering::Relaxed) {
+                let _ = llenos.send(Leido::Trozo {
+                    desplazamiento,
+                    buffer,
+                    n: 0,
+                });
+                return;
+            }
+            match leer(
+                buffer.como_slice_mut(),
+                desplazamiento,
+                fin - desplazamiento,
+            ) {
+                Ok(n) => {
+                    let _ = llenos.send(Leido::Trozo {
+                        desplazamiento,
+                        buffer,
+                        n,
+                    });
+                    desplazamiento += n as u64;
+                }
+                Err(e) => {
+                    let _ = llenos.send(Leido::Trozo {
+                        desplazamiento,
+                        buffer,
+                        n: 0,
+                    });
+                    let _ = llenos.send(Leido::Error(e));
+                    return;
+                }
+            }
+        }
+    }
+    let _ = llenos.send(Leido::Fin);
+}
+
+/// Hilo del backend: entrega cada trozo en orden y devuelve su buffer al
+/// lector.
+fn entregar_en_orden(
+    llenos: &Receiver<Leido>,
+    libres: &SyncSender<BufferAlineado>,
+    entregar: &mut Entregar<'_>,
+) -> Result<(), ErrorIo> {
+    loop {
+        match llenos.recv() {
+            Ok(Leido::Trozo {
+                desplazamiento,
+                buffer,
+                n,
+            }) => {
+                let r = if n == 0 {
+                    Ok(())
+                } else {
+                    entregar(desplazamiento, &buffer.como_slice()[..n])
+                };
+                // Si el lector ya terminó, el buffer se queda en el canal y
+                // vuelve al pool al final.
+                let _ = libres.send(buffer);
+                r?;
+            }
+            Ok(Leido::Error(e)) => return Err(e),
+            Ok(Leido::Fin) => return Ok(()),
+            // El lector terminó sin `Fin`: solo pasa si se le mandó parar.
+            Err(_) => return Err(ErrorIo::Cancelado),
+        }
+    }
+}
+
+/// `true` si los buffers del pool cumplen la alineación `alineacion`.
+fn pool_sirve(buffers: &PoolDeBuffers, alineacion: usize) -> bool {
+    buffers.alineacion() >= alineacion
         && buffers.alineacion().is_multiple_of(alineacion)
         && buffers.tamano() >= alineacion
-        && buffers.tamano().is_multiple_of(alineacion);
-    if valido {
-        buffers.tomar()
-    } else {
-        BufferAlineado::nuevo(TAMANO_BUFFER.next_multiple_of(alineacion), alineacion)
-    }
+        && buffers.tamano().is_multiple_of(alineacion)
 }
 
 /// Lee `l` entero desde `lectura` y entrega los trozos al observador. Sin
 /// caché, con buffers, desplazamientos y longitudes alineados; el último
 /// trozo se pide alineado y el sistema devuelve menos (el final del fichero).
+///
+/// El primer trozo se lee en este hilo (si el sistema rechaza la lectura sin
+/// caché, se vuelve a abrir con caché); desde [`UMBRAL_DOBLE_BUFFER`], el
+/// resto con el lector adelantado.
 pub(crate) fn leer_trozos(
+    l: &Lectura,
+    lectura: &mut plataforma::LecturaAbierta,
+    buffers: &mut PoolDeBuffers,
+    obs: &mut dyn Observador,
+    abrir: &dyn Fn(bool) -> Result<plataforma::LecturaAbierta, ErrorIo>,
+) -> Result<(), ErrorIo> {
+    if l.tamano == 0 {
+        return Ok(());
+    }
+    // Si los buffers del pool no cumplen la alineación, unos propios.
+    let alineacion = lectura.alineacion.max(1);
+    let mut propio;
+    let pool = if pool_sirve(buffers, alineacion) {
+        buffers
+    } else {
+        propio = PoolDeBuffers::nuevo(
+            crate::TAMANO_BUFFER.next_multiple_of(alineacion),
+            alineacion,
+        );
+        &mut propio
+    };
+    let mut buffer = pool.tomar();
+    let primero = leer_primero(l, lectura, &mut buffer, obs, abrir);
+    pool.devolver(buffer);
+    let desde = primero?;
+    let alineacion = lectura.alineacion.max(1);
+    let fichero = &lectura.fichero;
+    let leer = |buffer: &mut [u8], desplazamiento: u64, resto: u64| -> Result<usize, ErrorIo> {
+        let pedir = usize::try_from(resto.next_multiple_of(alineacion as u64))
+            .map_or(buffer.len(), |p| p.min(buffer.len()));
+        let n = plataforma::leer_en(fichero, &mut buffer[..pedir], desplazamiento)
+            .map_err(|e| ErrorIo::sistema(Operacion::Leer, &l.ruta, e))?;
+        if n == 0 || n as u64 > resto {
+            // Encogió o creció mientras se leía.
+            return Err(origen_cambiado(&l.ruta));
+        }
+        Ok(n)
+    };
+    let mut entregar = |desplazamiento: u64, datos: &[u8]| -> Result<(), ErrorIo> {
+        match obs.trozo(l.id, desplazamiento, datos) {
+            Control::Seguir => Ok(()),
+            Control::Cancelar => Err(ErrorIo::Cancelado),
+        }
+    };
+    let tramos = [(desde, l.tamano)];
+    if desde >= l.tamano {
+        Ok(())
+    } else if l.tamano >= UMBRAL_DOBLE_BUFFER {
+        recorrer_adelantado(pool, &tramos, &leer, &mut entregar)
+    } else {
+        let mut buffer = pool.tomar();
+        let r = recorrer_en_serie(&mut buffer, &tramos, &leer, &mut entregar);
+        pool.devolver(buffer);
+        r
+    }
+}
+
+/// Primer trozo de una lectura, en este hilo. Devuelve hasta dónde llegó.
+fn leer_primero(
     l: &Lectura,
     lectura: &mut plataforma::LecturaAbierta,
     buffer: &mut BufferAlineado,
     obs: &mut dyn Observador,
     abrir: &dyn Fn(bool) -> Result<plataforma::LecturaAbierta, ErrorIo>,
-) -> Result<(), ErrorIo> {
+) -> Result<u64, ErrorIo> {
     let buffer = buffer.como_slice_mut();
-    let mut desplazamiento = 0u64;
-    while desplazamiento < l.tamano {
-        let resto = l.tamano - desplazamiento;
+    loop {
         let alineacion = lectura.alineacion.max(1) as u64;
-        let pedir = usize::try_from(resto.next_multiple_of(alineacion))
+        let pedir = usize::try_from(l.tamano.next_multiple_of(alineacion))
             .map_or(buffer.len(), |p| p.min(buffer.len()));
-        let n = match plataforma::leer_en(&lectura.fichero, &mut buffer[..pedir], desplazamiento) {
+        let n = match plataforma::leer_en(&lectura.fichero, &mut buffer[..pedir], 0) {
             Ok(n) => n,
             // Algunos FUSE aceptan O_DIRECT al abrir y lo rechazan al leer:
             // se vuelve a abrir con caché (tras intentar expulsarla).
-            Err(e)
-                if lectura.sin_cache
-                    && desplazamiento == 0
-                    && plataforma::es_rechazo_sin_cache(&e) =>
-            {
+            Err(e) if lectura.sin_cache && plataforma::es_rechazo_sin_cache(&e) => {
                 *lectura = abrir(false)?;
                 plataforma::expulsar_cache(&lectura.fichero);
                 continue;
             }
             Err(e) => return Err(ErrorIo::sistema(Operacion::Leer, &l.ruta, e)),
         };
-        if n == 0 || n as u64 > resto {
+        if n == 0 || n as u64 > l.tamano {
             // Encogió o creció mientras se leía.
             return Err(origen_cambiado(&l.ruta));
         }
-        if obs.trozo(l.id, desplazamiento, &buffer[..n]) == Control::Cancelar {
+        if obs.trozo(l.id, 0, &buffer[..n]) == Control::Cancelar {
             return Err(ErrorIo::Cancelado);
         }
-        desplazamiento += n as u64;
+        return Ok(n as u64);
     }
-    Ok(())
 }

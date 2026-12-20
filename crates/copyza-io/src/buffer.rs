@@ -1,8 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::ClaseDisco;
+
 /// Tamaño por defecto de cada buffer de lectura y escritura: 1 MiB, el que se
 /// usó en el spike de E/S.
 pub const TAMANO_BUFFER: usize = 1 << 20;
+
+/// Tamaño de bloque (cada lectura y escritura del flujo) para un disco de
+/// `clase` (`docs/diseno/fase2.md` §3.6): 1 MiB en NVMe y SSD, que no ganan
+/// nada con más; 4 MiB en HDD y USB, para que cada búsqueda o cada orden USB
+/// mueva más datos; 8 MiB en red, para cubrir la latencia de ida y vuelta.
+/// Memoria y desconocido, 1 MiB.
+pub fn tamano_bloque(clase: ClaseDisco) -> usize {
+    match clase {
+        ClaseDisco::Hdd | ClaseDisco::Usb => 4 << 20,
+        ClaseDisco::Red => 8 << 20,
+        _ => TAMANO_BUFFER,
+    }
+}
+
+/// Tamaño de bloque para copiar entre discos de dos clases: el mayor de los
+/// dos (manda el disco más lento).
+pub fn tamano_bloque_entre(origen: ClaseDisco, destino: ClaseDisco) -> usize {
+    tamano_bloque(origen).max(tamano_bloque(destino))
+}
 
 /// Buffer con la dirección inicial alineada, como exige la E/S sin caché
 /// (`O_DIRECT`, `FILE_FLAG_NO_BUFFERING`). Código seguro: reserva un poco de
@@ -67,6 +88,13 @@ impl PoolDeBuffers {
         }
     }
 
+    /// Pool con el bloque de [`tamano_bloque_entre`] para copiar entre esas
+    /// clases de disco, alineado a 4 KiB. Lo crea el coordinador para cada
+    /// grupo de ejecutores (paquete D).
+    pub fn para_clases(origen: ClaseDisco, destino: ClaseDisco) -> Self {
+        Self::nuevo(tamano_bloque_entre(origen, destino), 4096)
+    }
+
     /// Toma un buffer (reutilizado o nuevo).
     pub fn tomar(&mut self) -> BufferAlineado {
         self.libres
@@ -95,5 +123,32 @@ impl PoolDeBuffers {
 impl Default for PoolDeBuffers {
     fn default() -> Self {
         Self::nuevo(TAMANO_BUFFER, 4096)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bloque_por_clase() {
+        assert_eq!(tamano_bloque(ClaseDisco::Nvme), 1 << 20);
+        assert_eq!(tamano_bloque(ClaseDisco::Ssd), 1 << 20);
+        assert_eq!(tamano_bloque(ClaseDisco::Hdd), 4 << 20);
+        assert_eq!(tamano_bloque(ClaseDisco::Usb), 4 << 20);
+        assert_eq!(tamano_bloque(ClaseDisco::Red), 8 << 20);
+        assert_eq!(tamano_bloque(ClaseDisco::Memoria), 1 << 20);
+        assert_eq!(tamano_bloque(ClaseDisco::Desconocido), 1 << 20);
+        assert_eq!(
+            tamano_bloque_entre(ClaseDisco::Nvme, ClaseDisco::Usb),
+            4 << 20
+        );
+        assert_eq!(
+            tamano_bloque_entre(ClaseDisco::Red, ClaseDisco::Hdd),
+            8 << 20
+        );
+        let pool = PoolDeBuffers::para_clases(ClaseDisco::Nvme, ClaseDisco::Hdd);
+        assert_eq!(pool.tamano(), 4 << 20);
+        assert_eq!(pool.alineacion(), 4096);
     }
 }

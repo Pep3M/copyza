@@ -7,7 +7,7 @@ use std::io;
 use std::path::Path;
 use std::time::SystemTime;
 
-use crate::flujo::{buffer_para, copiar_en_flujo, leer_trozos};
+use crate::flujo::{copiar_en_flujo, leer_trozos};
 use crate::plataforma;
 use crate::{
     ClaseError, ErrorIo, Estrategia, Hecho, InfoVolumen, Lectura, Observador, Operacion,
@@ -453,9 +453,7 @@ fn leer_uno(
     if inicial.tamano != l.tamano {
         return Err(origen_cambiado(&l.ruta));
     }
-    let mut buffer = buffer_para(buffers, lectura.alineacion);
-    let r = leer_trozos(l, &mut lectura, &mut buffer, obs, &abrir);
-    buffers.devolver(buffer);
+    let r = leer_trozos(l, &mut lectura, buffers, obs, &abrir);
     r?;
     if Firma::de(&lectura.fichero, &l.ruta)? != inicial {
         return Err(origen_cambiado(&l.ruta));

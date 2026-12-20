@@ -32,10 +32,13 @@ mod volumen;
 use std::sync::Arc;
 
 pub use backend::{Backend, BackendBloqueante, Capacidades, Soporte};
-pub use buffer::{BufferAlineado, PoolDeBuffers, TAMANO_BUFFER};
+pub use buffer::{
+    BufferAlineado, PoolDeBuffers, TAMANO_BUFFER, tamano_bloque, tamano_bloque_entre,
+};
 pub use corte::terminar_en_seco;
 pub use dispositivo::{ClaseDisco, DiscoFisico, IdDisco, describir};
 pub use error::{ClaseError, ErrorIo, MotivoNombre, Operacion};
+pub use flujo::UMBRAL_DOBLE_BUFFER;
 pub use metadatos::{
     EstadoEntrada, InformeMetadatos, OpcionesMetadatos, ParteMetadatos, TipoEntrada,
 };
