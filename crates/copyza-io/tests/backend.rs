@@ -425,7 +425,13 @@ fn leer_sin_cache_devuelve_el_contenido_real() {
         .enumerate()
     {
         let contenido = fichero(&ruta, tamano, 29 + i as u64);
-        File::open(&ruta).unwrap().sync_all().unwrap();
+        // En Windows, FlushFileBuffers exige abrir con escritura.
+        OpenOptions::new()
+            .write(true)
+            .open(&ruta)
+            .unwrap()
+            .sync_all()
+            .unwrap();
         let (hecho, leido) = leer(&ruta, tamano as u64, true);
         assert_eq!(leido, contenido, "{tamano} B");
         assert!(hecho.datos_entregados);
