@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use apoyo_integridad::*;
 use copyza_core::pruebas::{BackendStd, SistemaStd};
-use copyza_core::{Motor, Operacion, Resolucion, Resultado, TipoError};
+use copyza_core::{Motor, Operacion, Resolucion, Resultado};
 use copyza_io::{InfoVolumen, ReglasNombres, TipoSistemaFicheros};
 use proptest::prelude::*;
 
@@ -80,7 +80,8 @@ fn nombres_dificiles() -> Vec<OsString> {
     v.push(OsString::from(format!("{}a", "\u{e9}".repeat(127))));
     // 254 bytes con extensión (para conservar ambos: «nombre (1).ext»).
     v.push(OsString::from(format!("{}.txt", "n".repeat(250))));
-    #[cfg(unix)]
+    // APFS (macOS) solo admite nombres en UTF-8.
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::os::unix::ffi::OsStringExt;
         v.push(OsString::from_vec(b"no_utf8_\xff\xfe".to_vec()));
@@ -408,11 +409,11 @@ fn ntfs_simulado_explica_cada_nombre_invalido() {
     assert_eq!(
         tipos,
         [
-            TipoError::ColisionMayusculas,
-            TipoError::NombreInvalido,
-            TipoError::NombreInvalido,
-            TipoError::NombreInvalido,
-            TipoError::NombreInvalido,
+            copyza_core::TipoError::ColisionMayusculas,
+            copyza_core::TipoError::NombreInvalido,
+            copyza_core::TipoError::NombreInvalido,
+            copyza_core::TipoError::NombreInvalido,
+            copyza_core::TipoError::NombreInvalido,
         ],
         "{:#?}",
         inf.errores
@@ -420,7 +421,8 @@ fn ntfs_simulado_explica_cada_nombre_invalido() {
     assert!(
         inf.errores
             .iter()
-            .all(|e| e.motivo_nombre.is_some() || e.tipo == TipoError::ColisionMayusculas)
+            .all(|e| e.motivo_nombre.is_some()
+                || e.tipo == copyza_core::TipoError::ColisionMayusculas)
     );
     assert_eq!(inf.ficheros, 2);
     assert_eq!(std::fs::read(d.join("o/bien")).expect("bien"), b"bien");

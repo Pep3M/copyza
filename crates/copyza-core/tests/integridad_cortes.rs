@@ -80,10 +80,13 @@ fn sembrar(o: &Path) {
     {
         use std::os::unix::ffi::OsStrExt;
         std::os::unix::fs::symlink("vacio", o.join("enlace")).expect("enlace");
-        escribir(
-            &o.join(std::ffi::OsStr::from_bytes(b"sub/no_utf8_\xff")),
-            b"bytes",
-        );
+        // APFS (macOS) solo admite nombres en UTF-8.
+        if cfg!(not(target_os = "macos")) {
+            escribir(
+                &o.join(std::ffi::OsStr::from_bytes(b"sub/no_utf8_\xff")),
+                b"bytes",
+            );
+        }
     }
 }
 
