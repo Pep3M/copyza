@@ -181,6 +181,41 @@ fn tipo_por_nombre(nombre: &str) -> TipoSistemaFicheros {
     }
 }
 
+/// Si el volumen montado en `montaje` guarda los xattrs él mismo
+/// (`VOL_CAP_INT_EXTENDED_ATTR`). Si no, macOS los guarda en ficheros «._X»
+/// (AppleDouble). `None` si no se sabe.
+fn xattrs_nativos(montaje: &CStr) -> Option<bool> {
+    #[repr(C, packed(4))]
+    struct Respuesta {
+        longitud: u32,
+        capacidades: libc::vol_capabilities_attr_t,
+    }
+    // SAFETY: `attrlist` es POD; todo a cero es un valor válido.
+    let mut lista: libc::attrlist = unsafe { std::mem::zeroed() };
+    lista.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    lista.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_CAPABILITIES;
+    // SAFETY: POD; todo a cero es un valor válido.
+    let mut r: Respuesta = unsafe { std::mem::zeroed() };
+    // SAFETY: cadena terminada en nulo; lista y buffer válidos durante la
+    // llamada, con el tamaño correcto.
+    let codigo = unsafe {
+        libc::getattrlist(
+            montaje.as_ptr(),
+            (&raw mut lista).cast(),
+            (&raw mut r).cast(),
+            std::mem::size_of::<Respuesta>(),
+            0,
+        )
+    };
+    if codigo != 0 {
+        return None;
+    }
+    let i = libc::VOL_CAPABILITIES_INTERFACES;
+    let capacidades = r.capacidades;
+    let bit = libc::VOL_CAP_INT_EXTENDED_ATTR;
+    (capacidades.valid[i] & bit != 0).then_some(capacidades.capabilities[i] & bit != 0)
+}
+
 /// `statfs` (`f_fstypename`, espacio, solo lectura) y
 /// `pathconf(_PC_CASE_SENSITIVE)`.
 pub(crate) fn volumen(ruta: &Path) -> io::Result<InfoVolumen> {
@@ -199,6 +234,12 @@ pub(crate) fn volumen(ruta: &Path) -> io::Result<InfoVolumen> {
         0 => reglas.distingue_mayusculas = Some(false),
         _ => {}
     }
+    // SAFETY: `f_mntonname` es una cadena C terminada en nulo dentro del array.
+    let montaje = unsafe { CStr::from_ptr(sfs.f_mntonname.as_ptr()) };
+    reglas.appledouble = match xattrs_nativos(montaje) {
+        Some(nativos) => !nativos,
+        None => !matches!(tipo, TipoSistemaFicheros::Apfs | TipoSistemaFicheros::Hfs),
+    };
     let bloque = u64::from(sfs.f_bsize);
     Ok(InfoVolumen {
         id,

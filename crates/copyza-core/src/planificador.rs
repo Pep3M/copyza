@@ -7,14 +7,14 @@
 //! hace él mismo (son una llamada).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use copyza_io::{
-    ClaseError, ErrorIo, EstadoEntrada, Estrategia, IdVolumen, InfoVolumen, PoolDeBuffers,
-    Reemplazo, Soporte, TipoEntrada,
+    ClaseError, ErrorIo, EstadoEntrada, Estrategia, IdVolumen, InfoVolumen, MotivoNombre,
+    PoolDeBuffers, Reemplazo, Soporte, TipoEntrada,
 };
 use crossbeam_channel::{Receiver, Sender, TryRecvError, never, select};
 
@@ -102,6 +102,27 @@ pub(crate) struct Planificador<'a> {
 fn clave_mayusculas(nombre: &OsStr) -> String {
     copyza_io::clave_sin_mayusculas(nombre)
         .unwrap_or_else(|_| nombre.to_string_lossy().to_lowercase())
+}
+
+/// «N» si `nombre` es «._N» (con «N» no vacío).
+fn sin_prefijo_appledouble(nombre: &OsStr) -> Option<OsString> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        nombre
+            .as_bytes()
+            .strip_prefix(b"._")
+            .filter(|r| !r.is_empty())
+            .map(|r| OsStr::from_bytes(r).to_os_string())
+    }
+    #[cfg(not(unix))]
+    {
+        nombre
+            .to_str()?
+            .strip_prefix("._")
+            .filter(|r| !r.is_empty())
+            .map(OsString::from)
+    }
 }
 
 fn padre(p: &Path) -> PathBuf {
@@ -440,6 +461,11 @@ impl<'a> Planificador<'a> {
         if let Err(io) = copyza_io::validar_ruta(destino, reglas) {
             return Err(error(&io));
         }
+        if reglas.appledouble
+            && let Some(n) = nombre
+        {
+            self.comprobar_appledouble(e, destino, n)?;
+        }
         if reglas.distingue_mayusculas == Some(false)
             && let Some(n) = nombre
         {
@@ -457,6 +483,54 @@ impl<'a> Planificador<'a> {
                     1,
                 )));
             }
+        }
+        Ok(())
+    }
+
+    /// Destino donde macOS guarda los xattrs de «N» en «._N» (AppleDouble).
+    /// Al renombrar el temporal a «N» (y al crear la carpeta «N»), el sistema
+    /// sustituye o borra «._N»: un «._N» del usuario no puede convivir con
+    /// «N». Nunca se pierde: un «._N» del origen da error si «N» está en el
+    /// origen o en el destino, y «N» da error si en el destino ya hay un
+    /// «._N» sin su «N».
+    fn comprobar_appledouble(
+        &self,
+        e: &Entrada,
+        destino: &Path,
+        nombre: &OsStr,
+    ) -> Result<(), Box<ErrorCopia>> {
+        let existe = |p: &Path| self.ctx.sistema.estado(p).is_ok();
+        if let Some(base) = sin_prefijo_appledouble(nombre) {
+            let base = base.as_os_str();
+            let en_origen = e.origen.parent().is_some_and(|o| existe(&o.join(base)));
+            if en_origen || existe(&padre(destino).join(base)) {
+                return Err(Box::new(ErrorCopia::desde_io(
+                    Etapa::Plan,
+                    e.origen.clone(),
+                    Some(destino.to_path_buf()),
+                    &ErrorIo::NombreInvalido {
+                        ruta: destino.to_path_buf(),
+                        motivo: MotivoNombre::AppleDouble,
+                    },
+                    1,
+                )));
+            }
+        }
+        let mut doble = OsString::from("._");
+        doble.push(nombre);
+        if existe(&padre(destino).join(&doble)) && !existe(destino) {
+            return Err(Box::new(ErrorCopia::nuevo(
+                Etapa::Plan,
+                TipoError::YaExiste,
+                e.origen.clone(),
+                Some(destino.to_path_buf()),
+                format!(
+                    "en el destino hay un «{}» que macOS sustituiría o borraría al crear «{}» (AppleDouble)",
+                    doble.to_string_lossy(),
+                    nombre.to_string_lossy()
+                ),
+                1,
+            )));
         }
         Ok(())
     }

@@ -67,6 +67,13 @@ pub struct ReglasNombres {
     /// `false` si `A.txt` y `a.txt` son el mismo fichero (NTFS, APFS y HFS+
     /// por defecto, FAT, exFAT). `None` si no se sabe.
     pub distingue_mayusculas: Option<bool>,
+    /// macOS guarda los xattrs de cada «X» en un fichero «._X» aparte
+    /// (AppleDouble: volúmenes sin xattrs nativos como exFAT o FAT). Al
+    /// renombrar algo a «X», el sistema sustituye o borra «._X», así que un
+    /// «._X» del usuario no puede convivir con «X». Solo lo pone copyza-io en
+    /// macOS.
+    #[serde(default)]
+    pub appledouble: bool,
 }
 
 impl ReglasNombres {
@@ -81,6 +88,7 @@ impl ReglasNombres {
             max_nombre: 255,
             max_ruta: Some(4096),
             distingue_mayusculas: Some(true),
+            appledouble: false,
         };
         let windows = Self {
             caracteres_windows: true,
@@ -90,6 +98,7 @@ impl ReglasNombres {
             max_nombre: 255,
             max_ruta: Some(32_767),
             distingue_mayusculas: Some(false),
+            appledouble: false,
         };
         match tipo {
             TipoSistemaFicheros::Ntfs

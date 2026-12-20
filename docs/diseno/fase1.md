@@ -223,6 +223,7 @@ En flujo, por fichero, en el planificador (error del fichero, la copia sigue):
 - Nombre válido en el destino (`validar_nombre` con `InfoVolumen::reglas`: caracteres de Windows, nombres reservados, punto o espacio final, longitud, Unicode) y longitud de ruta (`validar_ruta`).
 - Colisiones por mayúsculas si el destino no las distingue: el planificador guarda por carpeta de destino un conjunto de `clave_sin_mayusculas`; el segundo nombre que choca es `colision_mayusculas`.
 - Tamaño ≥ `max_fichero` del destino (4 GiB − 1 en FAT32) → `demasiado_grande`.
+- AppleDouble (`ReglasNombres::appledouble`: macOS hacia un volumen sin xattrs nativos, como FAT o exFAT). macOS guarda los xattrs de «N» en «._N», y al renombrar algo a «N» (o al crear la carpeta «N») sustituye o borra «._N». Por eso, un «._N» del origen da `nombre_invalido` (motivo `apple_double`) si «N» está en el origen o en el destino, y «N» da `ya_existe` si en el destino ya hay un «._N» sin su «N». Así, el «._N» del usuario se queda donde estaba.
 
 Espacio libre: el planificador lleva la suma de bytes que hay que escribir (los clonados y renombrados no cuentan). Si supera `libre` del destino, emite `aviso espacio_justo` una vez, pero **no** se para: Btrfs con compresión, deduplicación y clonados hacen que la cifra sea una cota superior. Lo que pausa es el ENOSPC real (§5.4). Con `simular`, la vista previa sí informa del déficit.
 

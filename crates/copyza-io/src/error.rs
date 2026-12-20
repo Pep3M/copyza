@@ -88,6 +88,9 @@ pub enum MotivoNombre {
     CodificacionNoRepresentable,
     /// Vacío, `.` o `..`.
     Vacio,
+    /// «._X» en un volumen donde macOS guarda los xattrs de «X» en «._X»
+    /// (AppleDouble: exFAT, FAT…) y «X» también va: no pueden convivir.
+    AppleDouble,
 }
 
 impl fmt::Display for MotivoNombre {
@@ -100,6 +103,9 @@ impl fmt::Display for MotivoNombre {
             Self::RutaDemasiadoLarga => "la ruta es demasiado larga",
             Self::CodificacionNoRepresentable => "el nombre no se puede representar en el destino",
             Self::Vacio => "el nombre está vacío o es «.» o «..»",
+            Self::AppleDouble => {
+                "en este volumen macOS usa ese nombre para los metadatos (AppleDouble) de otro fichero"
+            }
         })
     }
 }
