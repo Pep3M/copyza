@@ -1,40 +1,778 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Binario `copyza`: copiar, mover y verificar desde la terminal.
+//!
+//! Diseño en `docs/diseno/fase1.md` §9.D. La salida humana va a stderr; con
+//! `--json`, stdout lleva solo los eventos del motor, uno por línea (JSON
+//! Lines, `copyza_core::VERSION_EVENTOS`).
 
+mod formato;
+mod manifiesto;
+mod salida;
+mod senal;
+
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USO: &str = "\
-Uso: copyza <orden> [opciones]
+use clap::error::{ContextKind, ContextValue, ErrorKind};
+use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use copyza_core::{
+    Algoritmo, Destino, Enlaces, Motor, OpcionesMetadatos, Operacion, Peticion,
+    PeticionVerificacion, PoliticaConflictos, Referencia, Resolucion, ResumenDiario, RutaEvento,
+    Verificacion,
+};
+use serde::Serialize;
 
-Órdenes (a partir de la Fase 1):
-  cp       copiar
-  mv       mover
-  verify   verificar contra el origen o un manifiesto
+use crate::manifiesto::Recolector;
+use crate::salida::{Ejecucion, Orden};
 
-Opciones:
-  -V, --version   muestra la versión
-  -h, --help      muestra esta ayuda";
+/// Códigos de salida. Estables: los scripts dependen de ellos.
+pub mod codigos {
+    /// Completada: todo copiado (y verificado, si se pidió).
+    pub const EXITO: u8 = 0;
+    /// Completada con errores: algún fichero falló (el resto se copió) o, en
+    /// `verify`, algún fichero es distinto o falta.
+    pub const CON_ERRORES: u8 = 1;
+    /// Uso incorrecto: opciones o argumentos no válidos, tarea inexistente.
+    pub const USO: u8 = 2;
+    /// Cancelada (Ctrl+C). Reanudable con `copyza resume`.
+    pub const CANCELADA: u8 = 3;
+    /// Fallida: la tarea no pudo empezar o seguir (origen inexistente, destino
+    /// dentro del origen, diario ilegible…).
+    pub const FALLIDA: u8 = 4;
+    /// Completada sin errores, pero con avisos: ficheros que ya existían y se
+    /// saltaron por ser distintos, metadatos que no se pudieron copiar o
+    /// entradas especiales saltadas.
+    pub const CON_AVISOS: u8 = 5;
+    /// Segundo Ctrl+C: salida inmediata (128 + SIGINT, como las shells).
+    pub const INTERRUMPIDA: u8 = 130;
+}
 
-fn main() -> ExitCode {
-    let arg = std::env::args().nth(1);
-    match arg.as_deref() {
-        Some("-V" | "--version") => {
-            println!(
-                "copyza {} (eventos v{}, diario v{})",
-                env!("CARGO_PKG_VERSION"),
-                copyza_core::VERSION_EVENTOS,
-                copyza_core::VERSION_DIARIO
-            );
-            ExitCode::SUCCESS
-        }
-        Some("-h" | "--help") | None => {
-            println!("{USO}");
-            ExitCode::SUCCESS
-        }
-        Some(otro) => {
-            eprintln!("copyza: orden desconocida «{otro}»\n\n{USO}");
-            ExitCode::from(2)
+const ACERCA: &str = "Copia, mueve y verifica ficheros con integridad garantizada.";
+
+const DESPUES: &str = "\
+Códigos de salida:
+  0    completada
+  1    completada con errores (algún fichero falló o, en verify, es distinto)
+  2    uso incorrecto
+  3    cancelada (Ctrl+C); se reanuda con «copyza resume»
+  4    fallida (la tarea no pudo empezar o seguir)
+  5    completada con avisos (ficheros existentes saltados, metadatos parciales…)
+  130  interrumpida con un segundo Ctrl+C
+
+Variables de entorno:
+  NO_COLOR   sin colores (tampoco los hay si la salida no es una terminal)
+
+Más ayuda: copyza <orden> --help";
+
+const PLANTILLA: &str = "\
+{before-help}{about-with-newline}
+Uso: {usage}
+
+{all-args}{after-help}";
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "copyza",
+    about = ACERCA,
+    help_template = PLANTILLA,
+    after_help = DESPUES,
+    subcommand_help_heading = "Órdenes",
+    subcommand_value_name = "ORDEN",
+    override_usage = "copyza <ORDEN> [OPCIONES]",
+    disable_help_flag = true,
+    disable_version_flag = true,
+    disable_help_subcommand = true,
+    arg_required_else_help = true,
+    next_help_heading = "Opciones",
+)]
+struct Cli {
+    #[command(subcommand)]
+    orden: OrdenCli,
+
+    /// Muestra esta ayuda
+    #[arg(
+        short = 'h',
+        long = "help",
+        action = ArgAction::Help,
+        global = true,
+        display_order = 900
+    )]
+    ayuda: Option<bool>,
+
+    /// Muestra la versión
+    #[arg(short = 'V', long = "version", action = ArgAction::Version, display_order = 901)]
+    version: Option<bool>,
+}
+
+#[derive(Subcommand, Debug)]
+enum OrdenCli {
+    /// Copia ficheros y carpetas
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza cp [OPCIONES] ORIGEN... DESTINO",
+        long_about = "Copia ficheros y carpetas, verificando cada fichero contra el hash \
+                      calculado al leer el origen.\n\n\
+                      Si DESTINO es una carpeta que existe, hay varios orígenes o DESTINO \
+                      acaba en el separador (/), cada origen se copia DENTRO de DESTINO con \
+                      su nombre. Si no, el único origen se copia COMO DESTINO.",
+        after_help = "Ejemplos:\n  copyza cp Fotos /media/usb/\n  copyza cp --si-existe mas-nuevo --manifiesto fotos.blake3 Fotos /media/usb\n  copyza cp --simular Documentos /media/usb"
+    )]
+    Cp(ArgsCopia),
+    /// Mueve ficheros y carpetas (renombra si es el mismo volumen)
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza mv [OPCIONES] ORIGEN... DESTINO",
+        long_about = "Mueve ficheros y carpetas. En el mismo volumen se renombran al \
+                      instante; entre volúmenes se copian, se verifican y el origen se borra \
+                      solo cuando el destino está confirmado en el diario.\n\n\
+                      DESTINO se interpreta igual que en «copyza cp»."
+    )]
+    Mv(ArgsCopia),
+    /// Verifica una copia contra el origen o contra un manifiesto
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza verify [OPCIONES] ORIGEN DESTINO\n       copyza verify [OPCIONES] --manifiesto FICHERO CARPETA",
+        long_about = "Verifica sin copiar nada, releyendo los ficheros sin caché.\n\n\
+                      copyza verify ORIGEN DESTINO          compara los hashes de los dos lados\n\
+                      copyza verify --manifiesto M CARPETA  compara CARPETA con el manifiesto M\n\n\
+                      Cada fichero distinto o ausente es un error y el código de salida es 1."
+    )]
+    Verify(ArgsVerificar),
+    /// Reanuda una tarea cancelada o interrumpida
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza resume [OPCIONES] [TAREA]",
+        long_about = "Reanuda una tarea a partir de su diario: vuelve a escanear el origen, \
+                      salta lo ya confirmado y termina lo demás con las opciones originales.\n\n\
+                      Sin argumento, reanuda la tarea pendiente más reciente. TAREA puede ser \
+                      el identificador (o su principio) que muestra «copyza list» o la ruta \
+                      de un diario (.redb)."
+    )]
+    Resume(ArgsReanudar),
+    /// Lista las tareas pendientes de reanudar
+    #[command(help_template = PLANTILLA, override_usage = "copyza list [OPCIONES]")]
+    List(ArgsListar),
+}
+
+/// Qué hacer si el destino ya existe y es distinto.
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum SiExiste {
+    /// No tocar el destino (por defecto)
+    Saltar,
+    /// Sustituir el destino
+    Reemplazar,
+    /// Sustituir solo si el origen es más reciente
+    MasNuevo,
+    /// Copiar con otro nombre: «foto (1).jpg»
+    Ambos,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum NivelVerificacion {
+    /// No releer nada (permite la copia del sistema, más rápida)
+    Ninguna,
+    /// Releer sin caché lo copiado y compararlo con el hash del origen
+    Normal,
+    /// Como normal, y además releer los clonados
+    Completa,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum AlgoritmoCli {
+    /// BLAKE3 (por defecto; manifiestos de b3sum)
+    Blake3,
+    /// SHA-256 (manifiestos de sha256sum)
+    Sha256,
+}
+
+impl From<AlgoritmoCli> for Algoritmo {
+    fn from(a: AlgoritmoCli) -> Self {
+        match a {
+            AlgoritmoCli::Blake3 => Algoritmo::Blake3,
+            AlgoritmoCli::Sha256 => Algoritmo::Sha256,
         }
     }
+}
+
+/// Opciones de salida comunes.
+#[derive(Args, Debug)]
+#[command(next_help_heading = "Salida")]
+struct ArgsSalida {
+    /// Emite los eventos del motor en stdout, uno por línea (JSON Lines)
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args, Debug)]
+#[command(next_help_heading = "Opciones")]
+struct ArgsCopia {
+    /// Orígenes y, al final, el destino
+    #[arg(
+        value_name = "RUTA",
+        required = true,
+        num_args = 2..,
+        help_heading = "Argumentos"
+    )]
+    rutas: Vec<PathBuf>,
+
+    /// Si el destino existe y es distinto: saltar (por defecto), reemplazar, mas-nuevo
+    /// (reemplazar solo si el origen es más reciente) o ambos (copiar como «foto (1).jpg»)
+    #[arg(
+        long,
+        value_enum,
+        value_name = "POLÍTICA",
+        default_value = "saltar",
+        hide_possible_values = true,
+        hide_default_value = true
+    )]
+    si_existe: SiExiste,
+
+    /// No saltar los ficheros idénticos (mismo tamaño y hash) sin más
+    #[arg(long)]
+    no_saltar_identicos: bool,
+
+    /// Verificación: normal (por defecto; relee sin caché y compara con el hash del
+    /// origen), completa (relee también los clonados) o ninguna (más rápida)
+    #[arg(
+        long,
+        value_enum,
+        value_name = "NIVEL",
+        default_value = "normal",
+        hide_possible_values = true,
+        hide_default_value = true
+    )]
+    verificar: NivelVerificacion,
+
+    /// Hash de la verificación y del manifiesto: blake3 (por defecto) o sha256
+    #[arg(
+        long,
+        value_enum,
+        value_name = "ALGORITMO",
+        default_value = "blake3",
+        hide_possible_values = true,
+        hide_default_value = true
+    )]
+    algoritmo: AlgoritmoCli,
+
+    /// Hilos de copia (por defecto, automático)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=256))]
+    hilos: Option<u32>,
+
+    /// Copiar lo que apuntan los enlaces simbólicos en lugar de los enlaces
+    #[arg(long)]
+    seguir_enlaces: bool,
+
+    /// No copiar fechas, permisos, atributos extendidos ni ACL
+    #[arg(long)]
+    sin_metadatos: bool,
+
+    /// No escribe nada: muestra lo que se haría (vista previa). También --dry-run
+    #[arg(short = 'n', long, alias = "dry-run")]
+    simular: bool,
+
+    /// Escribe un manifiesto de hashes del destino (.blake3 o .sha256)
+    #[arg(long, value_name = "FICHERO")]
+    manifiesto: Option<PathBuf>,
+
+    /// Carpeta de los diarios de reanudación
+    #[arg(long, value_name = "CARPETA")]
+    diarios: Option<PathBuf>,
+
+    /// Muestra cada fichero, la estrategia y los reintentos (con --json, eventos por fichero)
+    #[arg(long, short = 'v')]
+    detalle: bool,
+
+    #[command(flatten)]
+    salida: ArgsSalida,
+}
+
+#[derive(Args, Debug)]
+#[command(next_help_heading = "Opciones")]
+struct ArgsVerificar {
+    /// ORIGEN y DESTINO, o solo la CARPETA con --manifiesto
+    #[arg(
+        value_name = "RUTA",
+        required = true,
+        num_args = 1..=2,
+        help_heading = "Argumentos"
+    )]
+    rutas: Vec<PathBuf>,
+
+    /// Verifica CARPETA contra este manifiesto (formato de b3sum o sha256sum)
+    #[arg(long, value_name = "FICHERO")]
+    manifiesto: Option<PathBuf>,
+
+    /// Hash: blake3 o sha256 (con manifiesto, por defecto según la extensión: .sha256 o
+    /// blake3)
+    #[arg(
+        long,
+        value_enum,
+        value_name = "ALGORITMO",
+        hide_possible_values = true
+    )]
+    algoritmo: Option<AlgoritmoCli>,
+
+    /// Hilos lectores (por defecto, automático)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=256))]
+    hilos: Option<u32>,
+
+    #[command(flatten)]
+    salida: ArgsSalida,
+}
+
+#[derive(Args, Debug)]
+#[command(next_help_heading = "Opciones")]
+struct ArgsReanudar {
+    /// Identificador de la tarea (o su principio) o ruta de su diario
+    #[arg(value_name = "TAREA", help_heading = "Argumentos")]
+    tarea: Option<OsString>,
+
+    /// Carpeta de los diarios de reanudación
+    #[arg(long, value_name = "CARPETA")]
+    diarios: Option<PathBuf>,
+
+    #[command(flatten)]
+    salida: ArgsSalida,
+}
+
+#[derive(Args, Debug)]
+#[command(next_help_heading = "Opciones")]
+struct ArgsListar {
+    /// Carpeta de los diarios de reanudación
+    #[arg(long, value_name = "CARPETA")]
+    diarios: Option<PathBuf>,
+
+    /// Una tarea por línea en JSON (JSON Lines)
+    #[arg(long)]
+    json: bool,
+}
+
+fn main() -> ExitCode {
+    ExitCode::from(principal())
+}
+
+/// Ruta absoluta (sin resolver enlaces) para que las sugerencias y el diario
+/// sirvan desde cualquier carpeta.
+fn absoluta(p: Option<PathBuf>) -> Option<PathBuf> {
+    p.map(|p| std::path::absolute(&p).unwrap_or(p))
+}
+
+fn principal() -> u8 {
+    let version = format!(
+        "{} (eventos v{}, diario v{})",
+        env!("CARGO_PKG_VERSION"),
+        copyza_core::VERSION_EVENTOS,
+        copyza_core::VERSION_DIARIO
+    );
+    let comando = Cli::command()
+        // Sin la feature `string` de clap: se cede la cadena (una vez por proceso).
+        .version(&*version.leak())
+        .help_template(PLANTILLA)
+        .mut_subcommands(|s| s.disable_help_flag(true));
+    let cli = match comando
+        .try_get_matches()
+        .and_then(|m| Cli::from_arg_matches(&m))
+    {
+        Ok(c) => c,
+        Err(e) => return error_de_uso(&e),
+    };
+    senal::instalar();
+    match cli.orden {
+        OrdenCli::Cp(a) => copiar(a, Operacion::Copiar),
+        OrdenCli::Mv(a) => copiar(a, Operacion::Mover),
+        OrdenCli::Verify(a) => verificar(a),
+        OrdenCli::Resume(a) => reanudar(a),
+        OrdenCli::List(a) => listar(&a),
+    }
+}
+
+/// Errores de clap en español. La ayuda y la versión salen con 0.
+fn error_de_uso(e: &clap::Error) -> u8 {
+    match e.kind() {
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
+            let _ = e.print();
+            return codigos::EXITO;
+        }
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            let _ = e.print();
+            return codigos::USO;
+        }
+        _ => {}
+    }
+    let ctx = |k: ContextKind| match e.get(k) {
+        Some(ContextValue::String(s)) => s.clone(),
+        Some(ContextValue::Strings(v)) => v.join(", "),
+        Some(otro) => otro.to_string(),
+        None => String::new(),
+    };
+    let arg = ctx(ContextKind::InvalidArg);
+    let valor = ctx(ContextKind::InvalidValue);
+    let mensaje = match e.kind() {
+        ErrorKind::InvalidSubcommand => {
+            format!(
+                "orden desconocida «{}»",
+                ctx(ContextKind::InvalidSubcommand)
+            )
+        }
+        ErrorKind::UnknownArgument => format!("opción desconocida «{arg}»"),
+        ErrorKind::InvalidValue => {
+            let validos = ctx(ContextKind::ValidValue);
+            if validos.is_empty() {
+                format!("valor no válido «{valor}» para {arg}")
+            } else {
+                format!("valor no válido «{valor}» para {arg} (válidos: {validos})")
+            }
+        }
+        ErrorKind::ValueValidation => format!("valor no válido «{valor}» para {arg}"),
+        ErrorKind::MissingRequiredArgument => format!("faltan argumentos: {arg}"),
+        ErrorKind::TooFewValues | ErrorKind::WrongNumberOfValues => {
+            format!("faltan o sobran argumentos en {arg}")
+        }
+        ErrorKind::TooManyValues => format!("sobra el argumento «{valor}»"),
+        ErrorKind::ArgumentConflict => {
+            format!("{arg} no se puede usar con {}", ctx(ContextKind::PriorArg))
+        }
+        ErrorKind::MissingSubcommand => "falta la orden".to_owned(),
+        ErrorKind::NoEquals => format!("{arg} necesita un valor con «=»"),
+        ErrorKind::InvalidUtf8 => "argumento con caracteres no válidos".to_owned(),
+        _ => e.kind().to_string(),
+    };
+    let mut err = anstream::stderr().lock();
+    let _ = writeln!(
+        err,
+        "copyza: {mensaje}\n\nUso: {}\nPrueba «copyza --help» para más información.",
+        uso_de(e)
+    );
+    codigos::USO
+}
+
+fn uso_de(e: &clap::Error) -> String {
+    match e.get(ContextKind::Usage) {
+        Some(ContextValue::StyledStr(s)) => {
+            s.to_string().trim_start_matches("Usage:").trim().to_owned()
+        }
+        _ => "copyza <ORDEN> [OPCIONES]".to_owned(),
+    }
+}
+
+fn error_uso(mensaje: &str) -> u8 {
+    salida::error_general(mensaje);
+    codigos::USO
+}
+
+/// `true` si la ruta acaba en un separador (`/`, y también `\` en Windows).
+fn acaba_en_separador(p: &Path) -> bool {
+    p.as_os_str()
+        .to_string_lossy()
+        .chars()
+        .next_back()
+        .is_some_and(std::path::is_separator)
+}
+
+fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
+    a.diarios = absoluta(a.diarios.take());
+    let mut rutas = a.rutas;
+    let Some(destino) = rutas.pop() else {
+        return error_uso("faltan el origen y el destino");
+    };
+    if rutas.is_empty() {
+        return error_uso("falta el destino");
+    }
+    let destino = if rutas.len() > 1 || destino.is_dir() || acaba_en_separador(&destino) {
+        Destino::Carpeta(destino)
+    } else {
+        Destino::Ruta(destino)
+    };
+
+    let mut opciones = copyza_core::Opciones {
+        verificacion: match a.verificar {
+            NivelVerificacion::Ninguna => Verificacion::Ninguna,
+            NivelVerificacion::Normal => Verificacion::Normal,
+            NivelVerificacion::Completa => Verificacion::Completa,
+        },
+        algoritmo: a.algoritmo.into(),
+        conflictos: PoliticaConflictos {
+            saltar_identicos: !a.no_saltar_identicos,
+            si_difieren: match a.si_existe {
+                SiExiste::Saltar => Resolucion::Saltar,
+                SiExiste::Reemplazar => Resolucion::Reemplazar,
+                SiExiste::MasNuevo => Resolucion::ReemplazarSiMasNuevo,
+                SiExiste::Ambos => Resolucion::ConservarAmbos,
+            },
+        },
+        enlaces: if a.seguir_enlaces {
+            Enlaces::Seguir
+        } else {
+            Enlaces::Copiar
+        },
+        hilos: a.hilos.unwrap_or(0),
+        eventos_por_fichero: a.detalle || a.manifiesto.is_some(),
+        simular: a.simular,
+        carpeta_diarios: a.diarios.clone(),
+        ..copyza_core::Opciones::default()
+    };
+    if a.sin_metadatos {
+        opciones.metadatos = OpcionesMetadatos {
+            fechas: false,
+            permisos: false,
+            propietario: false,
+            xattrs: false,
+            acl: false,
+            flujos_alternativos: false,
+        };
+    }
+
+    let manifiesto = match (&a.manifiesto, a.simular) {
+        (Some(_), true) => {
+            salida::error_general("con --simular no se escribe el manifiesto");
+            None
+        }
+        (Some(m), false) => {
+            let raiz = match &destino {
+                Destino::Carpeta(d) => d.clone(),
+                // Al copiar una carpeta como DESTINO, las rutas son relativas a
+                // ella; al copiar un fichero, a la carpeta que lo contiene.
+                Destino::Ruta(r) if rutas.first().is_some_and(|o| o.is_dir()) => r.clone(),
+                Destino::Ruta(r) => r
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+            };
+            Some((Recolector::nuevo(opciones.algoritmo), raiz, m.clone()))
+        }
+        (None, _) => None,
+    };
+
+    let peticion = Peticion {
+        operacion,
+        origenes: rutas,
+        destino,
+        opciones,
+    };
+    let tarea = match Motor::nuevo().iniciar(peticion) {
+        Ok(t) => t,
+        Err(e) => {
+            salida::error_general(&e.to_string());
+            return codigos::FALLIDA;
+        }
+    };
+    salida::ejecutar(
+        tarea,
+        Ejecucion {
+            orden: if operacion == Operacion::Mover {
+                Orden::Mover
+            } else {
+                Orden::Copiar
+            },
+            json: a.salida.json,
+            detalle: a.detalle,
+            simular: a.simular,
+            diarios: a.diarios,
+            manifiesto,
+        },
+    )
+}
+
+fn verificar(a: ArgsVerificar) -> u8 {
+    let (referencia, objetivo, algoritmo) = match (&a.manifiesto, a.rutas.as_slice()) {
+        (Some(m), [carpeta]) => (
+            Referencia::Manifiesto(m.clone()),
+            carpeta.clone(),
+            a.algoritmo
+                .map_or_else(|| manifiesto::algoritmo_por_nombre(m), Algoritmo::from),
+        ),
+        (Some(_), _) => {
+            return error_uso("con --manifiesto se indica solo la CARPETA que se verifica");
+        }
+        (None, [origen, destino]) => (
+            Referencia::Ruta(origen.clone()),
+            destino.clone(),
+            a.algoritmo.map_or(Algoritmo::Blake3, Algoritmo::from),
+        ),
+        (None, _) => {
+            return error_uso("indica ORIGEN y DESTINO, o --manifiesto FICHERO y la CARPETA");
+        }
+    };
+    let peticion = PeticionVerificacion {
+        referencia,
+        objetivo,
+        algoritmo,
+        hilos: a.hilos.unwrap_or(0),
+    };
+    let tarea = match Motor::nuevo().verificar(peticion) {
+        Ok(t) => t,
+        Err(e) => {
+            salida::error_general(&e.to_string());
+            return codigos::FALLIDA;
+        }
+    };
+    salida::ejecutar(
+        tarea,
+        Ejecucion {
+            orden: Orden::Verificar,
+            json: a.salida.json,
+            detalle: false,
+            simular: false,
+            diarios: None,
+            manifiesto: None,
+        },
+    )
+}
+
+/// Busca el diario de una tarea: ruta de un fichero, identificador o principio
+/// del identificador entre las pendientes, o la más reciente.
+fn buscar_diario(tarea: Option<&OsString>, diarios: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some(t) = tarea {
+        let p = Path::new(t);
+        if p.is_file() {
+            return Ok(p.to_path_buf());
+        }
+    }
+    let pendientes = copyza_core::pendientes(diarios).map_err(|e| e.to_string())?;
+    match tarea {
+        None => pendientes
+            .into_iter()
+            .next()
+            .map(|r| r.ruta)
+            .ok_or_else(|| "no hay tareas pendientes de reanudar".to_owned()),
+        Some(t) => {
+            let buscado = t.to_string_lossy().to_lowercase();
+            let mut candidatas: Vec<ResumenDiario> = pendientes
+                .into_iter()
+                .filter(|r| r.id_tarea.to_string().starts_with(&buscado))
+                .collect();
+            match candidatas.len() {
+                0 => Err(format!(
+                    "no hay ninguna tarea pendiente «{buscado}» (mira «copyza list»)"
+                )),
+                1 => Ok(candidatas.remove(0).ruta),
+                n => Err(format!(
+                    "«{buscado}» coincide con {n} tareas: escribe más dígitos del identificador"
+                )),
+            }
+        }
+    }
+}
+
+fn reanudar(mut a: ArgsReanudar) -> u8 {
+    a.diarios = absoluta(a.diarios.take());
+    let diario = match buscar_diario(a.tarea.as_ref(), a.diarios.as_deref()) {
+        Ok(d) => d,
+        Err(m) => return error_uso(&m),
+    };
+    let tarea = match Motor::nuevo().reanudar(&diario) {
+        Ok(t) => t,
+        Err(e) => {
+            salida::error_general(&e.to_string());
+            return codigos::FALLIDA;
+        }
+    };
+    salida::ejecutar(
+        tarea,
+        Ejecucion {
+            orden: Orden::Reanudar,
+            json: a.salida.json,
+            detalle: false,
+            simular: false,
+            diarios: a.diarios,
+            manifiesto: None,
+        },
+    )
+}
+
+/// Una tarea pendiente en `copyza list --json`.
+#[derive(Serialize)]
+struct TareaJson<'a> {
+    v: u32,
+    id_tarea: String,
+    estado: copyza_core::EstadoTarea,
+    operacion: Operacion,
+    origenes: Vec<RutaEvento>,
+    destino: RutaEvento,
+    ficheros_hechos: u64,
+    bytes_hechos: u64,
+    creado_ms: i64,
+    actualizado_ms: i64,
+    diario: &'a RutaEvento,
+}
+
+fn listar(a: &ArgsListar) -> u8 {
+    let pendientes = match copyza_core::pendientes(a.diarios.as_deref()) {
+        Ok(p) => p,
+        Err(e) => {
+            salida::error_general(&e.to_string());
+            return codigos::FALLIDA;
+        }
+    };
+    let mut out = std::io::stdout().lock();
+    if a.json {
+        for r in &pendientes {
+            let diario = RutaEvento(r.ruta.clone());
+            let t = TareaJson {
+                v: copyza_core::VERSION_EVENTOS,
+                id_tarea: r.id_tarea.to_string(),
+                estado: r.estado,
+                operacion: r.operacion,
+                origenes: r.origenes.iter().cloned().map(RutaEvento).collect(),
+                destino: RutaEvento(r.destino.clone()),
+                ficheros_hechos: r.ficheros_hechos,
+                bytes_hechos: r.bytes_hechos,
+                creado_ms: r.creado_ms,
+                actualizado_ms: r.actualizado_ms,
+                diario: &diario,
+            };
+            if let Ok(l) = serde_json::to_string(&t) {
+                let _ = writeln!(out, "{l}");
+            }
+        }
+        return codigos::EXITO;
+    }
+    if pendientes.is_empty() {
+        let _ = writeln!(out, "No hay tareas pendientes.");
+        return codigos::EXITO;
+    }
+    let ahora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    let _ = writeln!(
+        out,
+        "{} {}:",
+        pendientes.len(),
+        formato::plural(
+            pendientes.len() as u64,
+            "tarea pendiente",
+            "tareas pendientes"
+        )
+    );
+    for r in &pendientes {
+        let estado = serde_json::to_value(r.estado)
+            .ok()
+            .and_then(|v| v.as_str().map(|s| s.replace('_', " ")))
+            .unwrap_or_default();
+        let verbo = if r.operacion == Operacion::Mover {
+            "mover"
+        } else {
+            "copiar"
+        };
+        let origen = match r.origenes.as_slice() {
+            [uno] => uno.display().to_string(),
+            v => format!("{} orígenes", v.len()),
+        };
+        let hace = u64::try_from(ahora.saturating_sub(r.actualizado_ms)).unwrap_or(0) / 1000;
+        let _ = writeln!(
+            out,
+            "  {}  {estado:<10} {verbo} {origen} → {}\n                    {} {} hechos ({}), hace {}",
+            r.id_tarea,
+            r.destino.display(),
+            formato::entero(r.ficheros_hechos),
+            formato::plural(r.ficheros_hechos, "fichero", "ficheros"),
+            formato::bytes(r.bytes_hechos),
+            formato::duracion_s(hace),
+        );
+    }
+    let _ = writeln!(out, "\nPara reanudar: copyza resume [ID]");
+    codigos::EXITO
 }

@@ -14,7 +14,19 @@ name = "copyza"
 path = "src/main.rs"
 
 [dependencies]
+anstream.workspace = true
+anstyle.workspace = true
+clap.workspace = true
 copyza-core.workspace = true
+# Solo para escribir manifiestos (`--manifiesto`) en el formato de b3sum/sha256sum.
+copyza-hash.workspace = true
+ctrlc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -22,8 +22,12 @@ copyza-io = { path = "crates/copyza-io" }
 
 # Externos. Se declaran todos aquí, también los de los paquetes de trabajo que
 # aún no los usan, para que los worktrees paralelos no choquen en Cargo.lock.
+anstream = "1.0.1"
+anstyle = "1.0.15"
 blake3 = "1.8.9"
+clap = { version = "4.6.10", features = ["derive"] }
 crossbeam-channel = "0.5.17"
+ctrlc = "3.5.4"
 libc = "0.2.191"
 redb = "5.0.1"
 rustix = { version = "1.1.6", features = ["fs"] }
