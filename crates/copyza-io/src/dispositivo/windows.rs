@@ -68,7 +68,7 @@ fn control(fichero: &File, codigo: u32, entrada: &[u8], salida: &mut [u64]) -> O
             entrada.as_ptr().cast::<c_void>(),
             u32::try_from(entrada.len()).ok()?,
             salida.as_mut_ptr().cast::<c_void>(),
-            u32::try_from(size_of::<u64>() * salida.len()).ok()?,
+            u32::try_from(std::mem::size_of_val(salida)).ok()?,
             &mut devueltos,
             null_mut(),
         )

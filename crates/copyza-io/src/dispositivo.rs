@@ -244,6 +244,7 @@ fn detectar(_ruta: &Path) -> Vec<DiscoFisico> {
 /// Añade `d` a `lista`, o junta sus capas con las del disco con el mismo
 /// identificador que ya esté (dos particiones del mismo disco en un Btrfs,
 /// por ejemplo, son un solo disco).
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn juntar(lista: &mut Vec<DiscoFisico>, d: DiscoFisico) {
     match lista.iter_mut().find(|x| x.id == d.id) {
         Some(x) => {
