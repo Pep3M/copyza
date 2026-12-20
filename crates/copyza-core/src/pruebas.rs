@@ -1080,6 +1080,16 @@ pub(crate) fn latencia_forzada() -> Option<std::time::Duration> {
     (ms > 0).then(|| std::time::Duration::from_millis(ms))
 }
 
+/// Lo que [`BackendConLatencia`] ha visto de un disco.
+#[derive(Debug, Default)]
+struct UsoDisco {
+    en_curso: usize,
+    maximo: usize,
+    lotes: u64,
+    /// Primer lote empezado y último terminado.
+    ventana: Option<(std::time::Instant, std::time::Instant)>,
+}
+
 /// Envuelve un [`Backend`]: cada fichero copiado tarda `latencia` de más y
 /// se cuenta cuántos lotes hay a la vez en cada «disco» simulado (por
 /// prefijo de ruta, de origen o de destino). Sirve para comprobar que las
@@ -1088,8 +1098,8 @@ pub struct BackendConLatencia {
     interior: Arc<dyn Backend>,
     latencia: std::time::Duration,
     discos: Vec<(PathBuf, String)>,
-    /// Por disco: `(lotes en curso, máximo visto, lotes)`.
-    uso: Mutex<HashMap<String, (usize, usize, u64)>>,
+    /// Por disco.
+    uso: Mutex<HashMap<String, UsoDisco>>,
 }
 
 impl BackendConLatencia {
@@ -1111,12 +1121,32 @@ impl BackendConLatencia {
 
     /// Máximo de lotes a la vez que ha tenido el disco `nombre`.
     pub fn max_a_la_vez(&self, nombre: &str) -> usize {
-        bloquear(&self.uso).get(nombre).map_or(0, |u| u.1)
+        bloquear(&self.uso).get(nombre).map_or(0, |u| u.maximo)
+    }
+
+    /// Fracción (0 a 1) de la ventana de trabajo más corta de los discos `a`
+    /// y `b` (del primer lote al último) en la que el otro también
+    /// trabajaba. ≈ 1 si fueron a la vez; ≈ 0 si uno esperó al otro. No
+    /// depende de lo que tarde la máquina en lo demás.
+    pub fn solape(&self, a: &str, b: &str) -> f64 {
+        let uso = bloquear(&self.uso);
+        let (Some((ia, fa)), Some((ib, fb))) = (
+            uso.get(a).and_then(|u| u.ventana),
+            uso.get(b).and_then(|u| u.ventana),
+        ) else {
+            return 0.0;
+        };
+        let comun = fa.min(fb).saturating_duration_since(ia.max(ib));
+        let corta = (fa - ia).min(fb - ib);
+        if corta.is_zero() {
+            return 0.0;
+        }
+        comun.as_secs_f64() / corta.as_secs_f64()
     }
 
     /// Lotes que han pasado por el disco `nombre`.
     pub fn lotes(&self, nombre: &str) -> u64 {
-        bloquear(&self.uso).get(nombre).map_or(0, |u| u.2)
+        bloquear(&self.uso).get(nombre).map_or(0, |u| u.lotes)
     }
 
     fn disco(&self, ruta: &Path) -> Option<&str> {
@@ -1139,18 +1169,24 @@ impl BackendConLatencia {
         let mut uso = bloquear(&self.uso);
         for d in &v {
             let u = uso.entry(d.clone()).or_default();
-            u.0 += 1;
-            u.1 = u.1.max(u.0);
-            u.2 += 1;
+            u.en_curso += 1;
+            u.maximo = u.maximo.max(u.en_curso);
+            u.lotes += 1;
+            if u.ventana.is_none() {
+                let ahora = std::time::Instant::now();
+                u.ventana = Some((ahora, ahora));
+            }
         }
         v
     }
 
     fn salir(&self, discos: &[String]) {
         let mut uso = bloquear(&self.uso);
+        let ahora = std::time::Instant::now();
         for d in discos {
             if let Some(u) = uso.get_mut(d) {
-                u.0 -= 1;
+                u.en_curso -= 1;
+                u.ventana = u.ventana.map(|(i, _)| (i, ahora));
             }
         }
     }

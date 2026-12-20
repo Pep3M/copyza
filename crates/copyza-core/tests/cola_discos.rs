@@ -141,10 +141,14 @@ fn paralelo_entre_discos_y_en_serie_en_el_mismo_hdd() {
         2,
         "los dos discos no fueron a la vez"
     );
-    // ≈ el máximo (N·60 ms), no la suma (2·N·60 ms).
+    // ≈ el máximo, no la suma: los dos discos trabajan a la vez casi todo
+    // el tiempo. Se mide el solape en el backend y no la duración total,
+    // que en las máquinas lentas de la CI depende sobre todo del resto de
+    // la copia (verificación, sincronización).
+    let solape = b.solape("colas-a", "colas-b");
     assert!(
-        paralelo.as_secs_f64() < 0.8 * serie.as_secs_f64(),
-        "en paralelo {paralelo:?}, en serie {serie:?}"
+        solape > 0.6,
+        "solape {solape:.2} (en paralelo {paralelo:?}, en serie {serie:?})"
     );
 }
 
