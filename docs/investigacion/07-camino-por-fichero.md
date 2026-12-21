@@ -5,7 +5,7 @@ Medidas del 2026-12-20 sobre la rama `fase2-e` (rebasada sobre `main` con la sin
 ## Resumen
 
 - **El camino de copia de un fichero clonado en Linux hace 9 llamadas al sistema en el backend**: `openat` del origen y del temporal relativos a la carpeta, `statx` del origen al abrir y al terminar, `flistxattr`, `FICLONE`, `futimens` y dos `close`. El `fchmod` solo aparece si el temporal no pudo nacer con el modo del origen.
-- **En total, copyza hace 18,3 llamadas por fichero clonado en `pequenos` sobre XFS (17,2 sin `futex` ni `sched_yield`)**, frente a 37-60 antes. `cp -R -p` hace 12. El criterio de ≤ 12 no se cumple: las 8-9 que sobran son del núcleo del motor, no del backend (ver «Lo que queda»).
+- **En total, copyza hace 18,3 llamadas por fichero clonado en `pequenos` sobre XFS (17,2 sin `futex` ni `sched_yield`)**, frente a 37-60 antes. `cp -R -p` hace 12. El criterio de ≤ 12 no se cumple: las 8-9 que sobran son del núcleo del motor, no del backend (ver «Lo que queda»). Con `fase2-statx` y `fase2-renombrar` se baja a 11,9 en Btrfs (ver «Renombrar por descriptor de carpeta»).
 - **io_uring no entra**: en ext4 y XFS gana como mucho un 4,6 % al pool de hilos en ficheros por segundo, por debajo del 10 % exigido, y en el spike 06 ya perdía en Btrfs y tmpfs.
 - **En la máquina de desarrollo (LUKS + Btrfs) no se llega a 20 000 ficheros/s en `pequenos`**: con carga 15-20 de otros agentes, `main` y `fase2-e` quedan en unos 10 000-12 000/s y dentro del ruido el uno del otro. Sin ningún `fsync` (binario de medida) el techo es de unos 13 000/s para los dos: el límite es Btrfs creando y renombrando, no las llamadas al sistema. En la CI (sin carga, imágenes de ext4 y XFS) copyza ya gana a `cp -R -p`: 11 900 frente a 10 800 ficheros/s en XFS y 5 400 frente a 4 300 en ext4.
 
@@ -59,7 +59,7 @@ En `main`, además: `chmod`, `llistxattr` y `geteuid` por fichero y 2,5 `openat`
 ### Lo que queda (fuera de los ficheros de E)
 
 - ~~**Unos 6 `statx` por fichero de `destino_con_enlace`**~~: resuelto en `fase2-statx` (ver «Comprobaciones de enlaces en el destino»): una comprobación recordada por carpeta, 1 `statx` por fichero en el verificador.
-- **`estado` del temporal en el verificador** (1 `statx`).
+- ~~**`estado` del temporal en el verificador** (1 `statx`)~~: resuelto en `fase2-renombrar` (ver «Renombrar por descriptor de carpeta»): el tamaño lo da el backend.
 - **`sched_yield` y `futex`** de los canales de crossbeam entre hilos (girar antes de dormir): de 2 a 26 por fichero según la carga.
 - **El temporal más el `rename`**: dos modificaciones de la carpeta por fichero, frente a una de `cp`. En Btrfs, con 8 ejecutores en la misma carpeta, es el coste principal (ver el rendimiento). La palanca siguiente sería `O_TMPFILE` + `linkat` (el enlace falla si el nombre existe, como `NOREPLACE`), pero cambia la reanudación tras un corte y no es de este paquete.
 
@@ -77,7 +77,7 @@ Contados por hilo con el contador de ptrace (2 000 ficheros de `pequenos`, Btrfs
   - Por qué basta: lo que protege §6.3 es no escribir, renombrar ni borrar en una carpeta que no sea la de la tarea. El núcleo resuelve la ruta completa siguiendo los enlaces intermedios; si alguien cambia un componente intermedio por un enlace a otra parte, la ruta lleva a otra carpeta (otro inodo) y la identidad no coincide. Si cambia la propia carpeta por un enlace, el `lstat` da un enlace, no una carpeta. El único caso que pasa es que la ruta siga llevando **a la misma carpeta** (alguien la movió y dejó un enlace que apunta a ella): entonces se escribe en la carpeta de la tarea, que es lo que se quería, igual que si el cambio llegase un instante después de la comprobación de antes.
   - Lo que no cambia: la comprobación sigue siendo previa a la operación (la misma ventana entre `lstat` y escritura que había antes; los descriptores `O_NOFOLLOW` de la caché de `rapido.rs` y el `O_EXCL | O_NOFOLLOW` del temporal siguen como estaban). Una carpeta borrada y recreada cuyo inodo se reutilice tendría la misma identidad; para aprovecharlo, el atacante tendría que borrar la carpeta de la tarea y colocar otra con el mismo número de inodo detrás de un enlace, lo que es más difícil que ganar la carrera que ya existía.
   - Con un solo componente bajo la base no se recuerda (recorrer ya cuesta un `lstat`). Se recuerdan hasta 4 096 carpetas; al llenarse se olvidan todas. El planificador, el ejecutor, el verificador y la fase final usan la misma caché a través de `destino_con_enlace`.
-  - Se descartó usar solo los descriptores de carpeta de `rapido.rs` como prueba: la caché es por hilo, abre por ruta completa (siguiendo enlaces) cuando la madre no está abierta, y el renombrado final va por ruta. Llevar el renombrado a `renameat2` sobre un descriptor cuya identidad se compruebe al abrirlo quitaría el `lstat` del verificador (y cerraría la carrera), pero cambia la API de `SistemaFicheros` en las tres plataformas: queda como siguiente paso.
+  - Se descartó usar solo los descriptores de carpeta de `rapido.rs` como prueba: la caché es por hilo, abre por ruta completa (siguiendo enlaces) cuando la madre no está abierta, y el renombrado final va por ruta. Llevar el renombrado a `renameat2` sobre un descriptor cuya identidad se compruebe al abrirlo quitaría el `lstat` del verificador (y cerraría la carrera), pero cambia la API de `SistemaFicheros` en las tres plataformas: se hizo después, en `fase2-renombrar` (ver «Renombrar por descriptor de carpeta»).
 - **El ejecutor comprueba una vez por carpeta y lote** (los lotes van agrupados por carpeta y se escriben justo después), no una por fichero.
 - **La limpieza final de temporales usa `listar_nombres`** (método nuevo de `SistemaFicheros`, con una implementación por defecto que llama a `listar`; la nativa es `read_dir` sin metadatos en los tres sistemas).
 - No se tocó: el `statx` del tamaño del temporal en el verificador (lo pide la verificación de la Fase 1) ni los del backend.
@@ -113,6 +113,54 @@ copyza-bench (`run --repeticiones 1`), 5 vueltas intercaladas de `main` y `fase2
 - `pequenos`: la mediana de la rama es la del techo sin `fsync` medido antes (unos 13 000/s); las de `main` están dispersas por la carga. Cuatro de cinco copias de la rama quedan en 7,7-7,8 s; la mejor de `main`, en 8,3 s. **No se llega a 20 000/s**: el límite sigue siendo Btrfs creando y renombrando (ver «Rendimiento»), no las llamadas al sistema.
 - `codigo`: igual dentro del ruido en tiempo; menos CPU de sistema (−9 %) y de usuario.
 - Sin verificación y por flujo, la huella BLAKE3 ya no se calcula: la CPU de usuario baja de 4,4 a 1,0 s. El tiempo de esa fila lo dominan las escrituras al disco con la máquina cargada (de 16 a 45 s con el mismo binario) y no dice nada de la rama. Con clonado (`--verificar=ninguna` a secas) no se leían datos y no cambia nada.
+
+## Renombrar por descriptor de carpeta (rama `fase2-renombrar`)
+
+Medidas del 2026-12-20 sobre `main` (c07efca) y la rama `fase2-renombrar` encima.
+
+### Qué se hizo
+
+- **`SistemaFicheros::renombrar_en_carpeta(de, a, carpeta, reemplazo)`**: renombra el temporal a su nombre final sobre un descriptor de su carpeta cuya identidad (volumen e inodo) se comprueba al abrirlo y tiene que ser `carpeta`, sin volver a resolver la ruta de la carpeta. Devuelve `Ok(false)` sin tocar nada si no lo puede garantizar (identidad distinta, `de` no es un temporal del motor en la carpeta de `a`, sistema de ficheros sin `RENAME_NOREPLACE`); la implementación por defecto siempre devuelve `Ok(false)` y el verificador hace lo de antes: comprobar la ruta (`destino_con_enlace`) y renombrar por ella.
+  - Linux: `renameat2` sobre el descriptor `O_PATH` de la caché por hilo de `rapido.rs`; la identidad del descriptor se calcula una vez (un `statx` con `AT_EMPTY_PATH`) y se guarda con él.
+  - macOS: `renameatx_np` (`RENAME_EXCL`) sobre una caché propia por hilo de 16 carpetas abiertas con `O_DIRECTORY | O_NOFOLLOW` (`plataforma/macos/carpetas.rs`), invalidada igual que la de Linux.
+  - Windows: la implementación por defecto. Renombrar relativo a un handle de carpeta exige abrir el propio temporal relativo a ella (`NtCreateFile` con `RootDirectory`) y no ahorra llamadas: sigue la comprobación por ruta.
+- **`CarpetasComprobadas::recordada`**: la identidad con la que se recuerda una carpeta recorrida entera, sin mirar el sistema. Ahora también se recuerdan las carpetas de un solo componente bajo la base (recorrerlas cuesta lo mismo que comprobarlas recordadas, y el renombrado necesita su identidad).
+- **`Hecho::tamano_destino`**: el backend dice el tamaño del temporal y el verificador no hace el `statx` del tamaño. En la copia en el núcleo y en el clonado de macOS y Windows es el que el backend ya medía; en el clonado de Linux es el del origen: `FICLONE` clona el fichero entero o nada, de una vez, sobre un temporal recién creado y vacío (`O_EXCL`), y la firma del origen (tamaño y fecha) es la misma antes y después. En el flujo es `None` y el verificador sigue mirándolo (solo pasa con `--verificar=ninguna`; con verificación se relee entero).
+
+### Por qué es igual de seguro (o más)
+
+Antes, el verificador hacía un `lstat` de la ruta de la carpeta, comparaba la identidad con la recordada y renombraba **por ruta**: entre las dos llamadas alguien podía cambiar un componente por un enlace y el renombrado lo seguía. Ahora el renombrado va sobre un descriptor que es, comprobado, la carpeta que se recorrió entera sin enlaces: un enlace puesto después no se sigue (la carrera desaparece). Si el descriptor no es esa carpeta (se abrió por una ruta que ya llevaba a otra parte), se olvida y se vuelve a la comprobación por ruta, que es la que decide. El único caso que cambia es que la carpeta se haya movido entera a otro sitio: el temporal se renombra dentro de ella, en la carpeta de la tarea, que es lo que la comprobación recordada ya aceptaba (ver «Qué se hizo y por qué es igual de seguro» arriba).
+
+Tests:
+
+- `copyza-io/tests/renombrar_en_carpeta.rs` (binario propio, para que ningún otro test vacíe la caché a mitad): la carpeta se abre con un renombrado, se aparta y en su ruta se pone un enlace a una carpeta ajena con un temporal del mismo nombre; el siguiente renombrado ocurre en la carpeta de verdad y la ajena no cambia. También: otra identidad no renombra, sin reemplazo no pisa, y solo temporales en su carpeta.
+- `copyza-core/tests/integridad_renombrado.rs` (binario propio por lo mismo): una copia con un solo verificador; justo antes de renombrar el último fichero de `hondo`, la carpeta se cambia por un enlace a una ajena. El último fichero se renombra sobre el descriptor (`Ok(true)`), los seis acaban en la carpeta de verdad y la ajena no cambia; con `--verificar=ninguna` y con la normal.
+- Con el renombrado trucado para ir por ruta, los dos fallan.
+- `carpeta_intermedia_cambiada_por_un_enlace_a_mitad_de_copia` (`integridad_trampas.rs`) sigue igual de estricto: su sistema de prueba no sabe renombrar por descriptor (como Windows) y hace el cambio en lo primero que llegue, el `estado` del temporal o el intento de renombrar por descriptor (antes solo en el `estado`, que el verificador ya no hace cuando el backend sabe el tamaño). Con la comprobación por ruta trucada, falla.
+- La batería de integridad (`--ignored` del núcleo y `integridad_kill`) y la de la CI de macOS y Windows (`prueba-rama.yml`), en verde.
+
+### Llamadas al sistema por fichero (contador de ptrace, 2 000 ficheros de `pequenos`, Btrfs, clonando)
+
+| | total | sin futex ni sched_yield | statx |
+|---|---:|---:|---:|
+| `main` | 23,95 | 13,89 | 5,07 |
+| `fase2-renombrar` | 21,94 | **11,89** | 3,08 |
+
+Quedan por fichero, sin contar los canales: `statx` ×3 (escáner, y origen al abrir y al terminar en el backend), `openat` ×2, `close` ×2, `ioctl` (`FICLONE`), `flistxattr`, `futimens` y `renameat2`. Cumple el criterio de ≤ 12; `cp -R -p` hace 12.
+
+### Velocidad
+
+`copyza cp corpus/pequenos` (100 000 ficheros) + `sync -f` del destino, 5 vueltas intercaladas de `main` y la rama (orden alterno), cada copia bajo el `flock` del cerrojo de medidas, LUKS + Btrfs, sin vaciar caché. **Carga de 1 minuto entre 8,7 y 112** (en la última vuelta, otros agentes compilando): las diferencias de menos del 20 % no son significativas.
+
+| Binario | Tiempos (s) | Mediana | Ficheros/s | usr (s) | sys (s) |
+|---|---|---:|---:|---:|---:|
+| main | 14,21 · 7,75 · 8,31 · 8,68 · 41,05 | 8,68 | 11 500 | 4,1-4,4 | 35,1-39,2 |
+| fase2-renombrar | 10,01 · 8,06 · 8,13 · 8,00 · 8,49 | 8,13 | **12 300** | 3,3-4,1 | 33,2-38,2 |
+
+Una tanda anterior, cortada a las dos vueltas (carga 6,8-10), dio lo mismo: `main` 9,76 y 8,12 s, la rama 8,42 y 7,91 s.
+
+- La rama es igual o algo más rápida y mucho más estable (cuatro de cinco copias en 8,0-8,5 s), pero **sigue lejos de 20 000/s**: dos llamadas menos por fichero no cambian el techo, que es Btrfs creando, clonando y renombrando en carpetas compartidas por 8 hilos (unos 37 s de CPU de sistema en las dos, igual que antes; ver «Rendimiento»).
+- Se integra igualmente: no empeora nada, baja de 12 llamadas por fichero y cierra la carrera entre comprobar la carpeta y renombrar. La palanca siguiente para la velocidad en Btrfs sigue siendo no crear el temporal con nombre (`O_TMPFILE` + `linkat`), con el cambio de reanudación que supone.
 
 ## Rendimiento
 
