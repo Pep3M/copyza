@@ -6,9 +6,10 @@
 use std::path::PathBuf;
 
 use copyza_core::{
-    Accion, CuerpoEvento, DatosLado, Decision, ErrorCopia, EstadoTarea, Etapa, Evento, Fase,
-    IdConflicto, Informe, MetricasMotor, MotivoEstrategia, Operacion, Progreso, Resolucion,
-    Resultado, ResumenAcciones, RutaEvento, TipoAviso, TipoError, VERSION_EVENTOS,
+    Accion, ClaseDisco, CuerpoEvento, DatosAviso, DatosLado, Decision, DiscoFisico, ErrorCopia,
+    EspacioPrevisto, EstadoTarea, Etapa, Evento, Fase, IdConflicto, Informe, Limitante,
+    MetricasMotor, MotivoEstrategia, Operacion, Progreso, Resolucion, Resultado, ResumenAcciones,
+    ResumenVistaPrevia, RutaEvento, TipoAviso, TipoError, VERSION_EVENTOS,
 };
 
 fn linea(cuerpo: CuerpoEvento) -> String {
@@ -112,6 +113,8 @@ fn progreso() {
             bytes_verificados: 5,
             velocidad: 6,
             restante_s: Some(7),
+            restante_minimo_s: None,
+            limita: None,
             fichero_actual: Some(r("/o/a")),
             errores: 0,
             conflictos_pendientes: 0,
@@ -251,7 +254,8 @@ fn aviso() {
         linea(CuerpoEvento::Aviso {
             aviso: TipoAviso::EspacioJusto,
             ruta: None,
-            texto: "justo".to_owned()
+            texto: "justo".to_owned(),
+            datos: None,
         }),
         r#"{"v":1,"seq":1,"ms":2,"tipo":"aviso","aviso":"espacio_justo","texto":"justo"}"#
     );
@@ -261,7 +265,8 @@ fn aviso() {
 fn estado() {
     assert_eq!(
         linea(CuerpoEvento::Estado {
-            estado: EstadoTarea::EsperandoDecisiones
+            estado: EstadoTarea::EsperandoDecisiones,
+            disco: None,
         }),
         r#"{"v":1,"seq":1,"ms":2,"tipo":"estado","estado":"esperando_decisiones"}"#
     );
@@ -300,5 +305,150 @@ fn fin() {
             errores: vec![],
         })),
         r#"{"v":1,"seq":1,"ms":2,"tipo":"fin","id_tarea":"00000000000000ff","resultado":"completada_con_errores","estado":"terminada","inicio_ms":1,"duracion_ms":2,"ficheros":3,"bytes":4,"bytes_verificados":4,"velocidad_media":2000,"acciones":{"renombrados":0,"clonados":0,"en_nucleo":0,"flujo":3,"carpetas":0,"enlaces":0,"saltados_identicos":0,"saltados_existentes":0,"saltados_especiales":0},"avisos":0,"errores":[]}"#
+    );
+}
+
+// ---- Fase 3: campos nuevos opcionales y lectura (`Deserialize`) ----
+
+/// Lee la línea y la vuelve a escribir: tiene que salir igual.
+fn ida_y_vuelta(json: &str) -> Evento {
+    let e = Evento::de_json(json).expect("se lee");
+    assert_eq!(e.a_json().expect("serializa"), json, "ida y vuelta");
+    e
+}
+
+#[test]
+fn progreso_con_campos_de_la_fase_3() {
+    let json = linea(CuerpoEvento::Progreso(Progreso {
+        fase: Fase::Copiando,
+        bytes_hechos: 1,
+        bytes_total: 2,
+        ficheros_hechos: 3,
+        ficheros_total: 4,
+        total_definitivo: false,
+        bytes_verificados: 0,
+        velocidad: 6,
+        restante_s: None,
+        restante_minimo_s: Some(180),
+        limita: Some(Limitante::DiscoDestino),
+        fichero_actual: None,
+        errores: 0,
+        conflictos_pendientes: 0,
+        motor: MetricasMotor::default(),
+    }));
+    assert!(
+        json.contains(r#""restante_minimo_s":180,"limita":"disco_destino""#),
+        "{json}"
+    );
+    ida_y_vuelta(&json);
+}
+
+#[test]
+fn estado_en_cola_con_disco() {
+    let mut disco = DiscoFisico::nuevo("usb:1234", ClaseDisco::Usb);
+    disco.extraible = true;
+    disco.modelo = Some("Kingston DataTraveler".to_owned());
+    let json = linea(CuerpoEvento::Estado {
+        estado: EstadoTarea::EnCola,
+        disco: Some(disco),
+    });
+    assert_eq!(
+        json,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"estado","estado":"en_cola","disco":{"id":"usb:1234","clase":"usb","extraible":true,"modelo":"Kingston DataTraveler"}}"#
+    );
+    ida_y_vuelta(&json);
+}
+
+#[test]
+fn aviso_con_datos() {
+    let json = linea(CuerpoEvento::Aviso {
+        aviso: TipoAviso::CaidaVelocidad,
+        ruta: None,
+        texto: "cayó".to_owned(),
+        datos: Some(DatosAviso {
+            velocidad_antes: Some(400_000_000),
+            velocidad_despues: Some(60_000_000),
+            un_hilo: Some(true),
+            ..DatosAviso::default()
+        }),
+    });
+    assert_eq!(
+        json,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"aviso","aviso":"caida_velocidad","texto":"cayó","datos":{"velocidad_antes":400000000,"velocidad_despues":60000000,"un_hilo":true}}"#
+    );
+    ida_y_vuelta(&json);
+}
+
+#[test]
+fn conflicto_decidido_reemplazar_si_mas_nuevo() {
+    let json = linea(CuerpoEvento::ConflictoDecidido {
+        id: IdConflicto(3),
+        decision: Decision::ReemplazarSiMasNuevo,
+        para_todos: true,
+    });
+    assert_eq!(
+        json,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"conflicto_decidido","id":3,"decision":"reemplazar_si_mas_nuevo","para_todos":true}"#
+    );
+    ida_y_vuelta(&json);
+}
+
+#[test]
+fn vista_previa() {
+    let mut r = ResumenVistaPrevia::default();
+    r.copiar.flujo.sumar(10);
+    r.copiar.carpetas = 1;
+    r.identicos.ficheros = 2;
+    r.identicos.bytes = 4;
+    r.conflictos.politica = Resolucion::Saltar;
+    r.conflictos.saltar.sumar(5);
+    r.espacio = EspacioPrevisto {
+        necesario: 10,
+        libre: 100,
+        cabe: true,
+    };
+    let json = linea(CuerpoEvento::VistaPrevia(r));
+    assert_eq!(
+        json,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"vista_previa","copiar":{"clonar":{"ficheros":0,"bytes":0},"en_nucleo":{"ficheros":0,"bytes":0},"flujo":{"ficheros":1,"bytes":10},"renombrar":{"ficheros":0,"bytes":0},"enlaces":0,"carpetas":1},"identicos":{"ficheros":2,"bytes":4,"confirmados":false},"conflictos":{"politica":"saltar","saltar":{"ficheros":1,"bytes":5},"reemplazar":{"ficheros":0,"bytes":0},"conservar_ambos":{"ficheros":0,"bytes":0},"preguntar":{"ficheros":0,"bytes":0}},"especiales":0,"espacio":{"necesario":10,"libre":100,"cabe":true},"problemas":{"total":0,"demasiado_grandes":0,"nombres_no_validos":0}}"#
+    );
+    ida_y_vuelta(&json);
+}
+
+/// Todas las líneas de referencia de arriba (formato de la versión 1) se
+/// leen y se vuelven a escribir igual: los campos nuevos de la Fase 3 son
+/// opcionales y no aparecen si faltan.
+#[test]
+fn las_lineas_de_referencia_se_leen() {
+    let lineas = [
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"inicio","id_tarea":"00000000000000ff","operacion":"copiar","origenes":["/o"],"destino":"/d","reanudada":false,"backend":"bloqueante","hilos":8,"diario":"/j/00000000000000ff.redb"}"#,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"escaneo","ficheros":3,"carpetas":1,"bytes":10,"terminado":true}"#,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"estrategia","accion":"flujo","motivo":"volumenes_distintos","texto":"Volúmenes distintos: se copian los datos."}"#,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"plan","ruta":"/o/a","destino":"/d/a","accion":"comparar","tamano":5}"#,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"progreso","fase":"copiando","bytes_hechos":1,"bytes_total":2,"ficheros_hechos":3,"ficheros_total":4,"total_definitivo":true,"bytes_verificados":5,"velocidad":6,"restante_s":7,"fichero_actual":"/o/a","errores":0,"conflictos_pendientes":0,"motor":{"cola_escaneo":0,"cola_ejecucion":0,"cola_verificacion":0,"cola_diario":0,"ejecutores_activos":0,"ejecutores":8,"verificadores_activos":0,"verificadores":4}}"#,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"aviso","aviso":"espacio_justo","texto":"justo"}"#,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"estado","estado":"esperando_decisiones"}"#,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"espacio_insuficiente","destino":"/d","necesario":10,"libre":3}"#,
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"fin","id_tarea":"00000000000000ff","resultado":"completada_con_errores","estado":"terminada","inicio_ms":1,"duracion_ms":2,"ficheros":3,"bytes":4,"bytes_verificados":4,"velocidad_media":2000,"acciones":{"renombrados":0,"clonados":0,"en_nucleo":0,"flujo":3,"carpetas":0,"enlaces":0,"saltados_identicos":0,"saltados_existentes":0,"saltados_especiales":0},"avisos":0,"errores":[]}"#,
+    ];
+    for l in lineas {
+        ida_y_vuelta(l);
+    }
+}
+
+/// Un consumidor de la versión 1 ignora los campos que no conoce: una línea
+/// con un campo inventado se lee igual.
+#[test]
+fn los_campos_desconocidos_se_ignoran() {
+    let e = Evento::de_json(
+        r#"{"v":1,"seq":1,"ms":2,"tipo":"estado","estado":"pausada","campo_del_futuro":42}"#,
+    )
+    .expect("se lee");
+    assert_eq!(
+        e.cuerpo,
+        CuerpoEvento::Estado {
+            estado: EstadoTarea::Pausada,
+            disco: None
+        }
     );
 }
