@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Copia dentro de un HFS+ de verdad (macOS, imagen `hdiutil` sin sudo).
+//!
+//! Dos fallos que salieron en la CI de comparativas (Fase 2):
+//! - SEEK_DATA/SEEK_HOLE devuelven ENOTTY en HFS+ (XNU los atiende con un
+//!   ioctl que HFS+ no implementa) y el flujo propio fallaba al leer cada
+//!   fichero. Ahora se copia entero, como en cualquier sistema sin huecos.
+//! - HFS+ limita los nombres a 255 unidades UTF-16 del nombre descompuesto,
+//!   no a 255 bytes: un nombre de 60 «ñ» y 130 «x» ocupa 314 bytes en NFD y
+//!   cabe, y Copyza lo rechazaba.
+//!
+//! Si no hay `hdiutil` (o no se puede crear la imagen), el test no hace
+//! nada.
+
+#![cfg(target_os = "macos")]
+
+mod apoyo_integridad;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use apoyo_integridad::*;
+use copyza_core::{EstrategiaPedida, Motor, Operacion, Verificacion};
+use copyza_io::{SistemaFicheros, SistemaNativo, TipoSistemaFicheros};
+
+/// Imagen montada; se desmonta al soltarla.
+struct Montada {
+    punto: PathBuf,
+}
+
+impl Drop for Montada {
+    fn drop(&mut self) {
+        let _ = Command::new("hdiutil")
+            .args(["detach", "-force"])
+            .arg(&self.punto)
+            .output();
+    }
+}
+
+/// Crea y monta una imagen HFS+ con registro. `None` si no hay `hdiutil` o
+/// falla (p. ej., en un entorno sin acceso a las imágenes de disco).
+fn montar_hfs(base: &Path) -> Option<Montada> {
+    let img = base.join("czhfs.dmg");
+    let punto = base.join("czhfs");
+    let r = Command::new("hdiutil")
+        .args([
+            "create", "-size", "64m", "-fs", "JHFS+", "-volname", "CZHFS", "-o",
+        ])
+        .arg(&img)
+        .output()
+        .ok()?;
+    if !r.status.success() {
+        eprintln!("hdiutil create falló, se omite: {r:?}");
+        return None;
+    }
+    std::fs::create_dir_all(&punto).ok()?;
+    let r = Command::new("hdiutil")
+        .args(["attach", "-nobrowse", "-mountpoint"])
+        .arg(&punto)
+        .arg(&img)
+        .output()
+        .ok()?;
+    if !r.status.success() {
+        eprintln!("hdiutil attach falló, se omite: {r:?}");
+        return None;
+    }
+    Some(Montada { punto })
+}
+
+#[test]
+fn copia_dentro_de_hfs() {
+    let t = tempfile::tempdir().expect("tmp");
+    let Some(m) = montar_hfs(t.path()) else {
+        return;
+    };
+    let tipo = SistemaNativo::nuevo()
+        .volumen(&m.punto)
+        .expect("volumen")
+        .tipo;
+    assert_eq!(tipo, TipoSistemaFicheros::Hfs);
+
+    let o = m.punto.join("origen");
+    // 60 «ñ» + 130 «x» + «.txt»: 254 bytes en NFC, 314 en NFD (como lo
+    // guarda y lo devuelve HFS+) y 254 unidades UTF-16.
+    let largo = format!("{}{}.txt", "ñ".repeat(60), "x".repeat(130));
+    escribir(&o.join("nombres-largos").join(&largo), b"nombre largo");
+    escribir(&o.join("grande.bin"), &datos(3 << 20, 1));
+    for i in 0..40 {
+        escribir(
+            &o.join("pequenos").join(format!("f{i:03}.dat")),
+            &datos(100 + i * 997, i as u64 + 2),
+        );
+    }
+    let antes = arbol(&o);
+
+    let casos = [
+        ("normal", Verificacion::Normal, EstrategiaPedida::Auto),
+        ("completa", Verificacion::Completa, EstrategiaPedida::Auto),
+        ("flujo", Verificacion::Normal, EstrategiaPedida::Flujo),
+        (
+            "flujo-sin-verificar",
+            Verificacion::Ninguna,
+            EstrategiaPedida::Flujo,
+        ),
+        (
+            "sin-verificar",
+            Verificacion::Ninguna,
+            EstrategiaPedida::Auto,
+        ),
+    ];
+    let mut fallos = Vec::new();
+    for (nombre, verificacion, estrategia) in casos {
+        let d = m.punto.join(format!("destino-{nombre}"));
+        std::fs::create_dir_all(&d).expect("destino");
+        let mut op = opciones(&t.path().join(format!("diarios-{nombre}")));
+        op.verificacion = verificacion;
+        op.estrategia = estrategia;
+        let (_, r) = ejecutar(
+            Motor::nuevo()
+                .iniciar(peticion(Operacion::Copiar, &o, &d, op))
+                .expect("inicia"),
+        );
+        let informe = r.expect("informe");
+        if !informe.errores.is_empty() {
+            fallos.push(format!("[{nombre}] errores: {:#?}", informe.errores));
+            continue;
+        }
+        let despues = arbol(&d.join("origen"));
+        if despues != antes {
+            fallos.push(format!(
+                "[{nombre}] el destino no es igual al origen:\n origen: {antes:?}\n destino: {despues:?}"
+            ));
+        }
+    }
+    assert!(fallos.is_empty(), "{}", fallos.join("\n\n"));
+}
