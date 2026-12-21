@@ -12,7 +12,9 @@
 //! - [`Freno`]: cubo de testigos de la tarea. Los ejecutores pagan cada trozo
 //!   copiado y los lectores de la verificación cada trozo releído
 //!   ([`con_freno`], desde [`crate::cola_discos::BackendEnCola`]); si hay
-//!   tasa, esperan lo que toque (la relectura solo con competencia). La tasa es la menor de
+//!   tasa, esperan lo que toque (la relectura solo con competencia). Con
+//!   competencia, cada fichero copiado paga además un coste fijo por sus
+//!   metadatos ([`Uso::Metadatos`]). La tasa es la menor de
 //!   `Opciones::limite_bytes_s` (siempre) y la del limitador (solo con otra
 //!   E/S en el disco).
 //! - [`Limitador`]: lo muestrea el coordinador. Con `--discreto`, en los
@@ -48,8 +50,15 @@ const RAFAGA: Duration = Duration::from_millis(100);
 /// Cada cuánto despierta como mucho un ejecutor frenado (para ver una
 /// cancelación o un cambio de tasa).
 const TRAMO_ESPERA: Duration = Duration::from_millis(50);
-/// Cada cuánto mira el limitador los contadores.
-const PERIODO: Duration = Duration::from_millis(500);
+/// Cada cuánto mira el limitador los contadores. Con 500 ms, entre que otro
+/// programa empezaba a leer y el freno se ponía pasaba hasta un segundo, y
+/// en ese tiempo la copia, a toda velocidad, le quitaba el disco.
+const PERIODO: Duration = Duration::from_millis(200);
+/// Con competencia, lo que paga cada fichero copiado por crear el temporal,
+/// renombrarlo y escribir sus metadatos (el sistema de ficheros escribe
+/// bloques de sus árboles aunque el fichero sea pequeño). Con la tasa
+/// reducida de 30 MB/s, unos 450 ficheros por segundo.
+const COSTE_FICHERO: u64 = 64 * 1024;
 /// Lectura ajena (media móvil) a partir de la cual hay competencia.
 const UMBRAL_OTROS: f64 = 4.0 * 1024.0 * 1024.0;
 /// Tiempo sin competencia antes de quitar el freno.
@@ -155,7 +164,9 @@ impl Freno {
     fn tasa_para(&self, uso: Uso) -> Option<u64> {
         match uso {
             Uso::Copia => self.tasa(),
-            Uso::Relectura => Some(self.dinamico.load(Ordering::Relaxed)).filter(|t| *t > 0),
+            Uso::Relectura | Uso::Metadatos => {
+                Some(self.dinamico.load(Ordering::Relaxed)).filter(|t| *t > 0)
+            }
         }
     }
 
@@ -205,6 +216,10 @@ pub(crate) enum Uso {
     /// competencia la relectura sin caché se lleva el disco que la copia
     /// deja libre.
     Relectura,
+    /// Coste fijo de cada fichero copiado ([`COSTE_FICHERO`]): solo el
+    /// limitador. Sin él, con muchos ficheros pequeños la copia sigue
+    /// escribiendo metadatos a toda velocidad aunque mueva pocos datos.
+    Metadatos,
 }
 
 /// Ejecuta `copiar` (un lote de un ejecutor o de un lector de la
@@ -258,7 +273,11 @@ impl Observador for ObservadorConFreno<'_> {
         {
             self.sin_trozos += h.bytes;
         }
+        let copiado = resultado.is_ok() && self.uso == Uso::Copia;
         self.interior.terminado(id, resultado);
+        if copiado {
+            self.freno.pagar(COSTE_FICHERO, self.mando, Uso::Metadatos);
+        }
     }
 
     fn metadatos(&mut self, id: IdTrabajo, informe: InformeMetadatos) {
@@ -472,6 +491,22 @@ mod tests {
         f.fijar_dinamico(Some(1000));
         assert_eq!(f.tasa_para(Uso::Relectura), Some(1000));
         assert_eq!(f.tasa_para(Uso::Copia), Some(1));
+    }
+
+    /// El coste fijo de cada fichero solo se paga con competencia y no
+    /// cuenta como velocidad de la copia.
+    #[test]
+    fn los_metadatos_solo_pagan_con_competencia() {
+        let f = Freno::default();
+        f.preparar(Some(1)); // El límite fijo no frena los metadatos.
+        let mando = EstadoMando::default();
+        let t = Instant::now();
+        f.pagar(1 << 30, &mando, Uso::Metadatos);
+        assert!(t.elapsed() < Duration::from_millis(50));
+        assert_eq!(f.pagados(), 0);
+        assert_eq!(f.tasa_para(Uso::Metadatos), None);
+        f.fijar_dinamico(Some(4096));
+        assert_eq!(f.tasa_para(Uso::Metadatos), Some(4096));
     }
 
     #[test]

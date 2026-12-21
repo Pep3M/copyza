@@ -8,6 +8,7 @@
 //! copyza-bench run --corpus /ruta/corpus --destino /otro/disco/bench
 //! ```
 
+mod calma;
 mod comparar;
 mod corpus;
 mod rng;
@@ -81,6 +82,11 @@ enum Orden {
         /// No esperar a que los datos lleguen al disco al terminar cada copia.
         #[arg(long)]
         sin_sync: bool,
+        /// No esperar antes de cada copia a que el disco de destino vuelva a su
+        /// latencia de escritura mínima (tras escribir mucho, un SSD QLC sigue
+        /// ocupado un rato y lo paga la copia siguiente).
+        #[arg(long)]
+        sin_esperar_disco: bool,
         #[arg(long, default_value = "bench-results")]
         salida: PathBuf,
         /// Descripción libre de la máquina («NVMe Crucial P3, Btrfs, Ryzen 7»).
@@ -137,6 +143,7 @@ fn principal() -> Result<(), String> {
             vaciar_cache,
             verificar,
             sin_sync,
+            sin_esperar_disco,
             salida,
             maquina,
         } => {
@@ -170,6 +177,7 @@ fn principal() -> Result<(), String> {
                 vaciar_cache,
                 verificar,
                 sync: !sin_sync,
+                esperar_disco: !sin_esperar_disco,
                 salida: &salida,
                 maquina: maquina.as_deref(),
             })

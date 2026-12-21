@@ -33,6 +33,7 @@ fn trabajo(origen: &Path, destino: &Path, tamano: u64) -> Trabajo {
         entregar_datos: true,
         sincronizar: false,
         conservar_huecos: true,
+        escritura_suave: false,
         metadatos: None,
     }
 }
@@ -82,6 +83,35 @@ fn copia_con_doble_buffer_en_los_tamanos_limite() {
             );
             fs::remove_file(&destino).unwrap();
         }
+    }
+}
+
+/// Modo discreto: con la escritura suave (vaciado por tramos mientras se
+/// escribe) el destino y lo que ve el observador son los mismos, en los
+/// tamaños límite del tramo y con huecos.
+#[test]
+fn escritura_suave_copia_igual() {
+    let dir = tempfile::tempdir().unwrap();
+    let tramo = 8 * MIB;
+    let tamanos = [tramo - 1, tramo, tramo + 1, 2 * tramo, 3 * tramo + 4097];
+    let mut pool = PoolDeBuffers::default();
+    for (i, &tamano) in tamanos.iter().enumerate() {
+        let origen = dir.path().join(format!("origen-{i}"));
+        let destino = dir.path().join(format!("destino-{i}.tmp"));
+        let contenido = fichero(&origen, tamano as usize, i as u64 + 7);
+        let mut t = trabajo(&origen, &destino, tamano);
+        t.escritura_suave = true;
+        let mut obs = Registro::con_contenido();
+        let hecho = copiar(t, &mut pool, &mut obs).unwrap();
+        assert!(hecho.datos_entregados);
+        let id = IdTrabajo(3);
+        assert_eq!(obs.cubierto(id), tamano);
+        assert_eq!(obs.contenido[&id], contenido, "observador, {tamano} B");
+        assert_eq!(
+            fs::read(&destino).unwrap(),
+            contenido,
+            "destino, {tamano} B"
+        );
     }
 }
 
@@ -238,12 +268,10 @@ fn huecos_con_doble_buffer() {
         return;
     }
     let mut obs = Registro::con_contenido();
-    copiar(
-        trabajo(&origen, &destino, tamano),
-        &mut PoolDeBuffers::default(),
-        &mut obs,
-    )
-    .unwrap();
+    // Con escritura suave (modo discreto), los huecos se conservan igual.
+    let mut t = trabajo(&origen, &destino, tamano);
+    t.escritura_suave = true;
+    copiar(t, &mut PoolDeBuffers::default(), &mut obs).unwrap();
     let id = IdTrabajo(3);
     assert_eq!(obs.cubierto(id), tamano);
     let huecos = obs.sucesos[&id]

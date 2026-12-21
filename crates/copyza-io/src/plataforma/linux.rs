@@ -43,14 +43,16 @@ pub(crate) fn preparar_origen(origen: &File) {
 
 /// `fallocate(KEEP_SIZE)` para reservar el espacio de una vez. En Btrfs no se
 /// usa: las extensiones reservadas no se comprimen y no ayudan a un sistema
-/// CoW. Solo importa ENOSPC/EDQUOT (avisa antes de escribir); lo demás se
-/// ignora.
+/// CoW. En tmpfs y ramfs tampoco: no hay fragmentación que evitar y reservar
+/// pone a cero cada página antes de que la copia la escriba (2 GiB costaban
+/// 1,1 s en el portátil de desarrollo, una cuarta parte de copiar `grandes`).
+/// Solo importa ENOSPC/EDQUOT (avisa antes de escribir); lo demás se ignora.
 pub(crate) fn reservar(destino: &File, tamano: u64) -> io::Result<()> {
     if tamano < (1 << 20) {
         return Ok(());
     }
     if let Ok(sfs) = rustix::fs::fstatfs(destino)
-        && magia(&sfs) == BTRFS
+        && matches!(magia(&sfs), BTRFS | TMPFS | RAMFS)
     {
         return Ok(());
     }
@@ -347,6 +349,39 @@ pub(crate) fn sincronizar_fichero(ruta: &Path) -> io::Result<()> {
     rustix::fs::fdatasync(&f).map_err(Into::into)
 }
 
+/// `sync_file_range` de `[desde, desde + longitud)`: arranca su escritura
+/// al disco y, con `esperar`, espera a que termine (sin tocar metadatos: no
+/// es un `fsync`).
+pub(crate) fn vaciar_rango(
+    fichero: &File,
+    desde: u64,
+    longitud: u64,
+    esperar: bool,
+) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let banderas = if esperar {
+        libc::SYNC_FILE_RANGE_WAIT_BEFORE
+            | libc::SYNC_FILE_RANGE_WRITE
+            | libc::SYNC_FILE_RANGE_WAIT_AFTER
+    } else {
+        libc::SYNC_FILE_RANGE_WRITE
+    };
+    let (Ok(desde), Ok(longitud)) = (
+        libc::off64_t::try_from(desde),
+        libc::off64_t::try_from(longitud),
+    ) else {
+        return Ok(());
+    };
+    // SAFETY: `fichero` es un descriptor válido mientras dura la llamada;
+    // `sync_file_range` no toca memoria del proceso.
+    let r = unsafe { libc::sync_file_range(fichero.as_raw_fd(), desde, longitud, banderas) };
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
 /// `sync_file_range(SYNC_FILE_RANGE_WRITE)` del fichero entero: arranca la
 /// escritura sin esperarla.
 pub(crate) fn adelantar_escritura(ruta: &Path) -> io::Result<()> {
@@ -359,5 +394,33 @@ pub(crate) fn adelantar_escritura(ruta: &Path) -> io::Result<()> {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// En tmpfs no se reserva: reservar pondría a cero páginas de memoria que
+    /// la copia va a escribir enseguida. Si `/dev/shm` no es tmpfs, no prueba
+    /// nada.
+    #[test]
+    fn en_tmpfs_no_reserva() {
+        let carpeta = Path::new("/dev/shm");
+        let Ok(sfs) = rustix::fs::statfs(carpeta) else {
+            return;
+        };
+        if magia(&sfs) != TMPFS {
+            return;
+        }
+        let ruta = carpeta.join(format!("copyza-io-reserva-{}", std::process::id()));
+        let Ok(fichero) = File::create(&ruta) else {
+            return;
+        };
+        let r = reservar(&fichero, 8 << 20);
+        let bloques = fichero.metadata().map(|m| m.blocks());
+        let _ = fs::remove_file(&ruta);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(bloques.ok(), Some(0), "tmpfs no debe reservar páginas");
     }
 }
