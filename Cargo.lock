@@ -951,6 +951,7 @@ name = "copyza-app"
 version = "0.0.0"
 dependencies = [
  "copyza-core",
+ "copyza-io",
  "copyza-vista",
  "i-slint-backend-testing",
  "keepawake",
@@ -1036,6 +1037,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "windows-sys 0.101.0",
+ "zbus",
 ]
 
 [[package]]
