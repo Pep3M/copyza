@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use copyza_app::escritorio::{Dialogo, EscritorioFalso, Llamada};
-use copyza_app::historial::{Trabajos, abrir, conectar};
+use copyza_app::historial::{Trabajos, abrir, con_escritorio, conectar};
 use copyza_app::{HistorialUi, VentanaHistorial};
 use copyza_core::{
     Destino, Entorno, EntradaHistorial, Historial, Informe, InformeExportado, Opciones, Operacion,
@@ -113,7 +113,7 @@ fn sin_copias_lo_dice() {
     conectar(
         &v,
         h,
-        Arc::new(EscritorioFalso::nuevo()),
+        con_escritorio(Arc::new(EscritorioFalso::nuevo())),
         Idioma::Es,
         Trabajos::EnLinea,
     );
@@ -149,7 +149,7 @@ fn lista_busca_abre_exporta_y_borra() {
     conectar(
         &v,
         h.clone(),
-        escritorio.clone(),
+        con_escritorio(escritorio.clone()),
         Idioma::Es,
         Trabajos::EnLinea,
     );
@@ -258,7 +258,7 @@ fn recargar_ve_las_copias_nuevas() {
     conectar(
         &v,
         h.clone(),
-        Arc::new(EscritorioFalso::nuevo()),
+        con_escritorio(Arc::new(EscritorioFalso::nuevo())),
         Idioma::Es,
         Trabajos::EnLinea,
     );

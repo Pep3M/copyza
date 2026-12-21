@@ -8,7 +8,8 @@
 //!   `upgrade_in_event_loop`. El hilo de la interfaz nunca abre la base.
 //! - Buscar es en memoria ([`VistaHistorial`]): menos de un milisegundo con
 //!   5 000 entradas, así que se hace a cada tecla en el hilo de la interfaz.
-//! - Exportar pide la carpeta con [`Escritorio::elegir`] (asíncrono) y escribe
+//! - Exportar pide la carpeta con un [`ElegirCarpeta`] (el diálogo asíncrono de
+//!   `rfd`, [`con_rfd`], o el [`Escritorio`], [`con_escritorio`]) y escribe
 //!   el JSON, el texto en el idioma de la interfaz y, si lo hay, el manifiesto.
 //!
 //! El panel funciona en cualquier ventana que lo contenga: [`conectar`] es
@@ -23,7 +24,7 @@ use copyza_vista::formato;
 use copyza_vista::historial::{FilaHistorial, VistaHistorial, detalle, exportar};
 use slint::{ComponentHandle, Global, Model, ModelRc, SharedString, VecModel, Weak};
 
-use crate::escritorio::{Dialogo, Escritorio};
+use crate::escritorio::{Dialogo, Escritorio, RespuestaDialogo};
 use crate::{DatoHistorialUi, FilaHistorialUi, HistorialUi};
 
 /// Dónde corren los trabajos que tocan el disco.
@@ -38,6 +39,40 @@ pub enum Trabajos {
 }
 
 type Estado = Arc<Mutex<Option<VistaHistorial>>>;
+
+/// Pide al usuario una carpeta sin bloquear y llama a la respuesta al
+/// cerrarse el diálogo (en este hilo o en otro).
+pub type ElegirCarpeta = Arc<dyn Fn(RespuestaDialogo) + Send + Sync>;
+
+/// Elegir la carpeta con el diálogo de [`Escritorio::elegir`].
+pub fn con_escritorio(escritorio: Arc<dyn Escritorio>) -> ElegirCarpeta {
+    Arc::new(move |respuesta| escritorio.elegir(Dialogo::Destino, respuesta))
+}
+
+/// Elegir la carpeta con el diálogo asíncrono de `rfd` (portal de XDG en
+/// Linux), corriendo en el bucle de eventos de Slint: hay que llamarlo desde
+/// el hilo de la interfaz. Si no se puede abrir, responde «cancelado».
+pub fn con_rfd() -> ElegirCarpeta {
+    Arc::new(|respuesta: RespuestaDialogo| {
+        let respuesta = std::rc::Rc::new(std::cell::Cell::new(Some(respuesta)));
+        let r = respuesta.clone();
+        let lanzado = slint::spawn_local(async move {
+            let carpeta = rfd::AsyncFileDialog::new()
+                .set_title("Copyza")
+                .pick_folder()
+                .await
+                .map(|h| vec![h.path().to_path_buf()]);
+            if let Some(f) = r.take() {
+                f(carpeta);
+            }
+        });
+        if lanzado.is_err()
+            && let Some(f) = respuesta.take()
+        {
+            f(None);
+        }
+    })
+}
 
 fn tomar(e: &Estado) -> MutexGuard<'_, Option<VistaHistorial>> {
     e.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -176,7 +211,7 @@ where
 pub fn conectar<C>(
     ui: &C,
     historial: Historial,
-    escritorio: Arc<dyn Escritorio>,
+    elegir_carpeta: ElegirCarpeta,
     idioma: Idioma,
     trabajos: Trabajos,
 ) where
@@ -300,23 +335,20 @@ pub fn conectar<C>(
             let (ui, h) = (ui.clone(), h.clone());
             // La respuesta del diálogo llega en otro hilo (o en este, con el
             // escritorio falso): ahí se escribe y se vuelve a la interfaz.
-            escritorio.elegir(
-                Dialogo::Destino,
-                Box::new(move |rutas| {
-                    let Some(carpeta) = rutas.and_then(|r| r.into_iter().next()) else {
-                        return; // cancelado
-                    };
-                    en_segundo_plano(
-                        ui,
-                        trabajos,
-                        move || exportar(&h, &entrada, &carpeta, idioma),
-                        move |c: &C, r| match r {
-                            Ok(x) => avisar(c, texto_exportado(&x.json, idioma), false),
-                            Err(e) => avisar(c, e.to_string(), true),
-                        },
-                    );
-                }),
-            );
+            elegir_carpeta(Box::new(move |rutas| {
+                let Some(carpeta) = rutas.and_then(|r| r.into_iter().next()) else {
+                    return; // cancelado
+                };
+                en_segundo_plano(
+                    ui,
+                    trabajos,
+                    move || exportar(&h, &entrada, &carpeta, idioma),
+                    move |c: &C, r| match r {
+                        Ok(x) => avisar(c, texto_exportado(&x.json, idioma), false),
+                        Err(e) => avisar(c, e.to_string(), true),
+                    },
+                );
+            }));
         });
     }
 }
