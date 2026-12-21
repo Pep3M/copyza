@@ -680,6 +680,7 @@ pub(crate) fn exclusivos(discos: &[DiscoFisico]) -> Vec<IdDisco> {
 /// tarea sigue sin encadenarse en ese disco.
 pub(crate) fn esperar_discos(
     ids: &[IdDisco],
+    discos: &[DiscoFisico],
     mando: &EstadoMando,
     mut tick: impl FnMut(),
 ) -> Cerrojos {
@@ -709,14 +710,16 @@ pub(crate) fn esperar_discos(
             }
             if mando.cancelado() {
                 if esperando {
-                    mando.marcar_en_cola(false);
+                    mando.marcar_en_cola(false, None);
                     tick();
                 }
                 return Cerrojos(tomados);
             }
             if !esperando {
                 esperando = true;
-                mando.marcar_en_cola(true);
+                // El disco que se espera, para la interfaz (Fase 3).
+                let disco = discos.iter().find(|d| d.id == *id).cloned();
+                mando.marcar_en_cola(true, disco);
             }
             tick();
             mando.dormir(Duration::from_millis(100));
@@ -724,7 +727,7 @@ pub(crate) fn esperar_discos(
         tomados.push(f);
     }
     if esperando {
-        mando.marcar_en_cola(false);
+        mando.marcar_en_cola(false, None);
         tick();
     }
     Cerrojos(tomados)

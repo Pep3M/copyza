@@ -54,6 +54,10 @@ pub struct Config {
     pub ajustes: Ajustes,
     /// Idioma de los textos que salen de Rust.
     pub idioma: Idioma,
+    // --- E: conflictos (política recordada) ---
+    /// Política de conflictos elegida con «recordar siempre» (manda sobre la
+    /// de `ajustes` en las copias siguientes) y dónde se guarda.
+    pub recordadas: copyza_vista::decisiones::Recordadas,
     /// Límite de velocidad de las copias (`COPYZA_LIMITE`, para medir la
     /// interfaz durante una copia larga; los perfiles del paquete J lo
     /// ofrecerán en la interfaz).
@@ -84,6 +88,8 @@ impl Config {
             carpeta_eventos: None,
             ajustes,
             idioma,
+            // --- E: conflictos (política recordada) ---
+            recordadas: copyza_vista::decisiones::Recordadas::por_defecto(),
             limite_bytes_s: std::env::var("COPYZA_LIMITE")
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
@@ -106,7 +112,8 @@ impl Config {
             limite_bytes_s: self.limite_bytes_s,
             conflictos: PoliticaConflictos {
                 saltar_identicos: true,
-                si_difieren: self.ajustes.conflictos,
+                // --- E: conflictos (política recordada) ---
+                si_difieren: self.recordadas.politica(self.ajustes.conflictos),
             },
             carpeta_diarios: self.carpeta_diarios.clone(),
             ..Opciones::default()
@@ -233,6 +240,8 @@ impl App {
                         && let Some(inst) = b.tomar()
                     {
                         ventana::aplicar(&ui, &inst, idioma, nivel);
+                        // --- E: conflictos ---
+                        crate::conflictos::aplicar(&inst);
                         // --- G: bandeja ---
                         crate::bandeja::aplicar(&ui, &inst);
                     }
@@ -257,6 +266,7 @@ impl App {
         app.conectar_tarjetas(ui);
         app.conectar_pendientes(ui);
         // --- E: conflictos ---
+        app.conectar_conflictos(ui);
         // --- F: nueva copia, soltar, vista previa y atajos ---
         // --- G: bandeja, notificaciones e instancia única ---
         // (`conectar_escritorio`, aparte: los tests que no lo piden no lo tienen)
@@ -269,6 +279,46 @@ impl App {
         );
         // --- J: favoritos y perfiles ---
         Ok(app)
+    }
+
+    // --- E: conflictos ---
+    /// Panel de conflictos y errores (src/conflictos.rs): las decisiones van
+    /// al `Mando` de cada tarea; «recordar siempre» cambia la política de
+    /// las copias siguientes y la guarda en `ajustes.json` desde el hilo de
+    /// servicios; «Reintentar los fallidos» lanza tareas nuevas.
+    fn conectar_conflictos(&self, ui: &VentanaPrincipal) {
+        use copyza_vista::decisiones::{Decisor, Reintento};
+        let c = Arc::clone(self.compartido());
+        let decisor: crate::conflictos::FabricaDecisor =
+            Rc::new(move |id| c.mando(id).map(|m| Box::new(m) as Box<dyn Decisor>));
+        let app = self.clone();
+        let recordar = Rc::new(move |r| {
+            let recordadas = app.compartido().config.recordadas.clone();
+            recordadas.recordar(r);
+            app.interior.servicios.encargar(move || {
+                if let Err(e) = recordadas.guardar() {
+                    eprintln!("copyza-app: no se pudo guardar la política de conflictos: {e}");
+                }
+            });
+        });
+        let app = self.clone();
+        let reintentar = Rc::new(move |r: Reintento| {
+            app.iniciar(Peticion {
+                operacion: r.operacion,
+                origenes: r.origenes,
+                destino: r.destino,
+                opciones: app.compartido().config.opciones(),
+            });
+        });
+        crate::conflictos::conectar(
+            ui,
+            crate::conflictos::Enlaces {
+                decisor,
+                recordar,
+                reintentar,
+                idioma: self.idioma(),
+            },
+        );
     }
 
     // --- G: bandeja, notificaciones e instancia única ---

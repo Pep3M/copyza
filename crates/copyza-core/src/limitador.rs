@@ -42,6 +42,7 @@ use copyza_io::{
 };
 
 use crate::contexto::Contexto;
+use crate::limitante::{TiemposEtapa, sumar_tiempo};
 use crate::mando::EstadoMando;
 use crate::util::bloquear;
 
@@ -72,8 +73,12 @@ const TASA_SIN_MEDIDA: u64 = 16 * 1024 * 1024;
 
 // ---- prioridad de cada hilo ----
 
+/// Lo que cada hilo del motor guarda de su tarea: el freno, el mando y los
+/// contadores de tiempo por etapa (Fase 3, «qué limita la copia»).
+type HiloFreno = (Arc<Freno>, Arc<EstadoMando>, Arc<TiemposEtapa>);
+
 thread_local! {
-    static FRENO: RefCell<Option<(Arc<Freno>, Arc<EstadoMando>)>> = const { RefCell::new(None) };
+    static FRENO: RefCell<Option<HiloFreno>> = const { RefCell::new(None) };
 }
 
 /// Se llama al arrancar cada hilo del motor, en el propio hilo y antes de su
@@ -86,7 +91,11 @@ pub(crate) fn al_arrancar_hilo(ctx: &Contexto, nombre: &str) {
     let op = &ctx.peticion.opciones;
     ctx.discos.freno.preparar(op.limite_bytes_s);
     FRENO.with(|f| {
-        *f.borrow_mut() = Some((Arc::clone(&ctx.discos.freno), Arc::clone(&ctx.mando)));
+        *f.borrow_mut() = Some((
+            Arc::clone(&ctx.discos.freno),
+            Arc::clone(&ctx.mando),
+            Arc::clone(&ctx.tiempos),
+        ));
     });
     if op.discreto {
         // Si el sistema no deja, el hilo sigue con su prioridad: el modo
@@ -170,6 +179,26 @@ impl Freno {
         }
     }
 
+    /// Como [`Self::pagar`], y apunta en `reloj` lo que esperó: al límite
+    /// o al modo discreto, según cuál de las dos tasas mande. Sin tasa no
+    /// lee el reloj.
+    fn pagar_medido(&self, bytes: u64, mando: &EstadoMando, uso: Uso, reloj: &mut Reloj) {
+        if bytes == 0 || self.tasa_para(uso).is_none() {
+            return self.pagar(bytes, mando, uso);
+        }
+        let antes = Instant::now();
+        self.pagar(bytes, mando, uso);
+        let espera = antes.elapsed();
+        let fijo = self.fijo.load(Ordering::Relaxed);
+        let dinamico = self.dinamico.load(Ordering::Relaxed);
+        if dinamico > 0 && (fijo == 0 || dinamico < fijo) {
+            reloj.discreto += espera;
+        } else {
+            reloj.limite += espera;
+        }
+        reloj.esperado = true;
+    }
+
     /// Paga `bytes`: con tasa, espera hasta que quepan (sale antes si la
     /// tarea se cancela o se quita la tasa).
     pub(crate) fn pagar(&self, bytes: u64, mando: &EstadoMando, uso: Uso) {
@@ -232,19 +261,106 @@ pub(crate) fn con_freno(
     uso: Uso,
     copiar: impl FnOnce(&mut dyn Observador),
 ) {
-    let Some((freno, mando)) = FRENO.with(|f| f.borrow().clone()) else {
+    let Some((freno, mando, tiempos)) = FRENO.with(|f| f.borrow().clone()) else {
         return copiar(obs);
     };
+    // Solo la copia reparte su tiempo por etapas (la relectura es de los
+    // verificadores, que se cuentan aparte).
+    let tiempos = (uso == Uso::Copia).then_some(&*tiempos);
     let mut o = ObservadorConFreno {
         interior: obs,
         freno: &freno,
         mando: &mando,
         uso,
         sin_trozos: 0,
+        tiempos,
+        reloj: Reloj::nuevo(),
     };
     copiar(&mut o);
     let resto = o.sin_trozos;
-    freno.pagar(resto, &mando, uso);
+    let mut reloj = o.reloj;
+    if tiempos.is_some() {
+        freno.pagar_medido(resto, &mando, uso, &mut reloj);
+    } else {
+        freno.pagar(resto, &mando, uso);
+    }
+    if let Some(t) = tiempos {
+        reloj.volcar(t, Instant::now());
+    }
+}
+
+/// Cada cuánto se suma lo medido a los contadores compartidos durante un
+/// lote largo (ficheros grandes).
+const TRAMO_VOLCADO: Duration = Duration::from_millis(100);
+
+/// Reparto del tiempo de un lote entre leer, escribir y hashear (Fase 3):
+/// lo que pasa entre dos trozos del mismo fichero es E/S, y de ella lo que
+/// el backend dice que tardó en escribir ([`Observador::escrito`]) es
+/// escritura y el resto lectura. Lo que pasa antes del primer trozo de cada
+/// fichero (abrir, crear el temporal) y después del último (sincronizar,
+/// cerrar, metadatos) no se cuenta aquí: queda como coste por fichero.
+///
+/// Se acumula aquí, en el hilo, y se suma a los contadores compartidos una
+/// vez por lote: sumar en cada trozo, desde varios ejecutores a la vez, a
+/// los mismos atómicos costaba más que medir.
+struct Reloj {
+    /// Fin de lo último medido.
+    ultimo: Instant,
+    /// Trabajo del último trozo.
+    id: Option<IdTrabajo>,
+    /// Escrito desde el último trozo.
+    escrito: Duration,
+    /// El freno hizo esperar en el último pago (hay que volver a leer el
+    /// reloj).
+    esperado: bool,
+    leyendo: Duration,
+    escribiendo: Duration,
+    hasheando: Duration,
+    limite: Duration,
+    discreto: Duration,
+    /// Último volcado a los contadores (o el principio del lote).
+    volcado: Instant,
+}
+
+impl Reloj {
+    fn nuevo() -> Self {
+        let ahora = Instant::now();
+        Self {
+            volcado: ahora,
+            ultimo: ahora,
+            id: None,
+            escrito: Duration::ZERO,
+            esperado: false,
+            leyendo: Duration::ZERO,
+            escribiendo: Duration::ZERO,
+            hasheando: Duration::ZERO,
+            limite: Duration::ZERO,
+            discreto: Duration::ZERO,
+        }
+    }
+
+    /// Suma lo medido a los contadores de la tarea (y lo pone a cero), con
+    /// el tiempo ocupado desde el volcado anterior.
+    fn volcar(&mut self, t: &TiemposEtapa, ahora: Instant) {
+        crate::limitante::volcar_ocupado(t, ahora.saturating_duration_since(self.volcado));
+        self.volcado = ahora;
+        for (a, d) in [
+            (&t.leyendo, self.leyendo),
+            (&t.escribiendo, self.escribiendo),
+            (&t.hasheando, self.hasheando),
+            (&t.limite, self.limite),
+            (&t.discreto, self.discreto),
+        ] {
+            if !d.is_zero() {
+                sumar_tiempo(a, d);
+            }
+        }
+        self.leyendo = Duration::ZERO;
+        self.escribiendo = Duration::ZERO;
+        self.hasheando = Duration::ZERO;
+        self.limite = Duration::ZERO;
+        self.discreto = Duration::ZERO;
+    }
 }
 
 struct ObservadorConFreno<'a> {
@@ -253,13 +369,53 @@ struct ObservadorConFreno<'a> {
     mando: &'a EstadoMando,
     uso: Uso,
     sin_trozos: u64,
+    tiempos: Option<&'a TiemposEtapa>,
+    reloj: Reloj,
 }
 
 impl Observador for ObservadorConFreno<'_> {
     fn trozo(&mut self, id: IdTrabajo, desplazamiento: u64, datos: &[u8]) -> Control {
+        if self.tiempos.is_none() {
+            let c = self.interior.trozo(id, desplazamiento, datos);
+            self.freno.pagar(datos.len() as u64, self.mando, self.uso);
+            return c;
+        }
+        let r = &mut self.reloj;
+        let entrada = Instant::now();
+        if r.id == Some(id) {
+            let es = entrada.saturating_duration_since(r.ultimo);
+            r.leyendo += es.saturating_sub(r.escrito);
+        }
+        r.id = Some(id);
+        r.escrito = Duration::ZERO;
         let c = self.interior.trozo(id, desplazamiento, datos);
-        self.freno.pagar(datos.len() as u64, self.mando, self.uso);
+        let tras_hash = Instant::now();
+        let r = &mut self.reloj;
+        r.hasheando += tras_hash.saturating_duration_since(entrada);
+        r.esperado = false;
+        self.freno
+            .pagar_medido(datos.len() as u64, self.mando, self.uso, r);
+        // Sin espera del freno no hace falta otra lectura del reloj.
+        r.ultimo = if r.esperado {
+            Instant::now()
+        } else {
+            tras_hash
+        };
+        if r.ultimo.saturating_duration_since(r.volcado) >= TRAMO_VOLCADO
+            && let Some(t) = self.tiempos
+        {
+            let ahora = r.ultimo;
+            r.volcar(t, ahora);
+        }
         c
+    }
+
+    fn escrito(&mut self, id: IdTrabajo, duracion: Duration) {
+        if self.tiempos.is_some() {
+            self.reloj.escribiendo += duracion;
+            self.reloj.escrito += duracion;
+        }
+        self.interior.escrito(id, duracion);
     }
 
     fn hueco(&mut self, id: IdTrabajo, desplazamiento: u64, longitud: u64) -> Control {
@@ -276,8 +432,14 @@ impl Observador for ObservadorConFreno<'_> {
         let copiado = resultado.is_ok() && self.uso == Uso::Copia;
         self.interior.terminado(id, resultado);
         if copiado {
-            self.freno.pagar(COSTE_FICHERO, self.mando, Uso::Metadatos);
+            if self.tiempos.is_some() {
+                self.freno
+                    .pagar_medido(COSTE_FICHERO, self.mando, Uso::Metadatos, &mut self.reloj);
+            } else {
+                self.freno.pagar(COSTE_FICHERO, self.mando, Uso::Metadatos);
+            }
         }
+        self.reloj.id = None;
     }
 
     fn metadatos(&mut self, id: IdTrabajo, informe: InformeMetadatos) {

@@ -18,7 +18,8 @@
 mod apoyo_integridad;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
+use std::time::Duration;
 
 use apoyo_integridad::*;
 use copyza_core::{EstrategiaPedida, Motor, Operacion, Verificacion};
@@ -38,19 +39,32 @@ impl Drop for Montada {
     }
 }
 
+/// Ejecuta `hdiutil` y lo repite si responde «Resource busy»: en los runners
+/// de macOS es pasajero. Cualquier otro fallo se devuelve a la primera.
+fn hdiutil(orden: &mut Command) -> std::io::Result<Output> {
+    for _ in 0..5 {
+        let r = orden.output()?;
+        if r.status.success() || !String::from_utf8_lossy(&r.stderr).contains("Resource busy") {
+            return Ok(r);
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    orden.output()
+}
+
 /// Crea y monta una imagen HFS+ con registro. `None` solo si no hay
 /// `hdiutil`; si lo hay y no logra crear o montar la imagen, el test falla
 /// (así no se da por bueno sin haber probado nada).
 fn montar_hfs(base: &Path) -> Option<Montada> {
     let img = base.join("czhfs.dmg");
     let punto = base.join("czhfs");
-    let r = match Command::new("hdiutil")
-        .args([
-            "create", "-size", "64m", "-fs", "JHFS+", "-volname", "CZHFS", "-o",
-        ])
-        .arg(&img)
-        .output()
-    {
+    let r = match hdiutil(
+        Command::new("hdiutil")
+            .args([
+                "create", "-ov", "-size", "64m", "-fs", "JHFS+", "-volname", "CZHFS", "-o",
+            ])
+            .arg(&img),
+    ) {
         Ok(r) => r,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             eprintln!("no hay hdiutil, se omite");
@@ -60,12 +74,13 @@ fn montar_hfs(base: &Path) -> Option<Montada> {
     };
     assert!(r.status.success(), "hdiutil create: {r:?}");
     std::fs::create_dir_all(&punto).expect("punto");
-    let r = Command::new("hdiutil")
-        .args(["attach", "-nobrowse", "-mountpoint"])
-        .arg(&punto)
-        .arg(&img)
-        .output()
-        .expect("hdiutil attach");
+    let r = hdiutil(
+        Command::new("hdiutil")
+            .args(["attach", "-nobrowse", "-mountpoint"])
+            .arg(&punto)
+            .arg(&img),
+    )
+    .expect("hdiutil attach");
     assert!(r.status.success(), "hdiutil attach: {r:?}");
     Some(Montada { punto })
 }

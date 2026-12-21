@@ -462,7 +462,7 @@ fn sincronizar(ctx: &Contexto, grupo: Vec<Escrito>, lento: &mut bool) -> Resulta
                             *lento = true;
                         }
                         if duracion > SINCRONIZACION_LENTA && ctx.sinc.primera_lenta() {
-                            ctx.aviso(
+                            ctx.aviso_con_datos(
                                 TipoAviso::SincronizacionLenta,
                                 Some(carpeta.clone()),
                                 format!(
@@ -471,6 +471,12 @@ fn sincronizar(ctx: &Contexto, grupo: Vec<Escrito>, lento: &mut bool) -> Resulta
                                      fichero a fichero.",
                                     duracion.as_secs_f64()
                                 ),
+                                Some(crate::DatosAviso {
+                                    duracion_ms: Some(
+                                        u64::try_from(duracion.as_millis()).unwrap_or(u64::MAX),
+                                    ),
+                                    ..crate::DatosAviso::default()
+                                }),
                             );
                         }
                         (lista, Vec::new())

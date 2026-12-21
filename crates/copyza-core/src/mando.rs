@@ -42,6 +42,8 @@ struct Interno {
     sin_espacio: bool,
     /// Esperando el cerrojo de un disco que usa otra tarea (fase2 §3.5).
     en_cola: bool,
+    /// El disco que se espera en `en_cola`, si se sabe (Fase 3).
+    disco_en_cola: Option<copyza_io::DiscoFisico>,
     decisiones: Vec<(IdConflicto, Decision, bool)>,
     /// Cambios de estado aún sin emitir, en orden. El coordinador los vacía
     /// con [`EstadoMando::tomar_transiciones`]: así ninguno se pierde aunque
@@ -219,9 +221,17 @@ impl EstadoMando {
 
     /// Entra en la cola de un disco (`true`) o sale de ella (`false`): el
     /// estado pasa a `en_cola` o vuelve al que toque.
-    pub(crate) fn marcar_en_cola(&self, en_cola: bool) {
+    pub(crate) fn marcar_en_cola(&self, en_cola: bool, disco: Option<copyza_io::DiscoFisico>) {
         let cancelado = self.cancelado();
-        bloquear(&self.estado).cambiar(cancelado, |e| e.en_cola = en_cola);
+        bloquear(&self.estado).cambiar(cancelado, |e| {
+            e.en_cola = en_cola;
+            e.disco_en_cola = disco;
+        });
+    }
+
+    /// El disco que se espera en `en_cola`.
+    pub(crate) fn disco_en_cola(&self) -> Option<copyza_io::DiscoFisico> {
+        bloquear(&self.estado).disco_en_cola.clone()
     }
 
     /// Espera hasta `tiempo` o hasta que algo despierte a los que esperan

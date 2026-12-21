@@ -12,6 +12,7 @@ import { Tema, Esquema, Boton, AvisoEnLinea, TipoAvisoUi } from "componentes/mod
 import { ScrollView } from "std-widgets.slint";
 import { TarjetaCopia, TarjetaUi, DatoUi } from "copia.slint";
 // --- E: conflictos (import) ---
+import { PanelConflictos, PanelConflictosUi, ConflictoUi, ErrorUi } from "conflictos.slint";
 // --- F: nueva copia, soltar, vista previa y atajos (import) ---
 // --- G: bandeja (import) ---
 import { ConfirmarSalida } from "bandeja.slint";
@@ -69,6 +70,17 @@ export component VentanaPrincipal inherits Window {
     callback reanudar-pendiente(string);
     callback descartar-pendiente(string);
     // --- E: conflictos (propiedades y callbacks) ---
+    // Panel de conflictos y errores de una tarea (src/conflictos.rs); con
+    // `panel-conflictos.tarea` vacío, cerrado.
+    in property <PanelConflictosUi> panel-conflictos;
+    in property <[ConflictoUi]> conflictos;
+    in property <[ErrorUi]> errores-panel;
+    in-out property <bool> panel-ver-errores: false;
+    callback abrir-conflictos(string);
+    callback cerrar-conflictos();
+    // decidir(id del conflicto, decisión, alcance)
+    callback decidir(string, int, int);
+    callback reintentar-fallidos();
     // --- F: nueva copia, soltar, vista previa y atajos (propiedades y callbacks) ---
     // --- G: bandeja (propiedades y callbacks) ---
     // «Salir» (menú de la bandeja, Ctrl+Q): con copias, antes lo pregunta.
@@ -225,10 +237,22 @@ export component VentanaPrincipal inherits Window {
                     nivel(id, n) => { root.nivel(id, n); }
                     exportar(id) => { root.exportar(id); }
                     // --- E: conflictos (callbacks de la tarjeta) ---
+                    abrir-conflictos(id) => { root.abrir-conflictos(id); }
                 }
             }
         }
         // --- E: conflictos (panel) ---
+        if root.panel-conflictos.tarea != "": PanelConflictos {
+            vertical-stretch: 1;
+            min-height: 280px;
+            p: root.panel-conflictos;
+            conflictos: root.conflictos;
+            errores: root.errores-panel;
+            ver-errores <=> root.panel-ver-errores;
+            decidir(id, d, a) => { root.decidir(id, d, a); }
+            reintentar => { root.reintentar-fallidos(); }
+            cerrar => { root.cerrar-conflictos(); }
+        }
         // --- G: bandeja ---
         if root.confirmar-salida && root.hay-activas: ConfirmarSalida {
             salir => { root.salir-de-verdad(); }

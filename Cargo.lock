@@ -971,6 +971,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "clap",
+ "copyza-core",
  "copyza-io",
  "nix 0.32.0",
  "rustix 1.1.6",

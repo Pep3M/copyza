@@ -11,6 +11,8 @@
 
 pub mod app;
 pub mod argumentos;
+// --- E: conflictos ---
+pub mod conflictos;
 // --- G: bandeja, notificaciones, vigilia e instancia única ---
 pub mod bandeja;
 pub mod instancia;

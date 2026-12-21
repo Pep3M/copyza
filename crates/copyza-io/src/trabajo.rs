@@ -173,4 +173,12 @@ pub trait Observador {
     fn metadatos(&mut self, id: IdTrabajo, informe: InformeMetadatos) {
         let _ = (id, informe);
     }
+
+    /// El flujo propio tardó `duracion` en escribir en el destino el último
+    /// trozo entregado. Llega después de su `trozo`. Sirve para repartir el
+    /// tiempo entre leer y escribir («qué limita la copia», Fase 3); por
+    /// defecto se ignora. Los backends que no lo midan no lo llaman.
+    fn escrito(&mut self, id: IdTrabajo, duracion: std::time::Duration) {
+        let _ = (id, duracion);
+    }
 }

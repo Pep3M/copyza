@@ -22,7 +22,7 @@ use std::time::Duration;
 use copyza_core::{EstadoTarea, IdTarea, Resultado};
 use copyza_vista::ajustes::AlTerminar;
 use copyza_vista::estado::InstantaneaTarea;
-use copyza_vista::{Idioma, Instantanea, formato};
+use copyza_vista::{Idioma, Instantanea, decisiones, formato};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::app::App;
@@ -53,7 +53,7 @@ pub fn estado(inst: &Instantanea, idioma: Idioma) -> EstadoBandeja {
 /// Manda lo que pide algo del usuario: decidir, un error y, si no, copiar.
 fn icono(inst: &Instantanea) -> IconoBandeja {
     let hay = |f: fn(&InstantaneaTarea) -> bool| inst.tareas.iter().any(f);
-    if hay(|t| t.estado == EstadoTarea::EsperandoDecisiones && !t.terminada()) {
+    if decisiones::esperan_decisiones(inst) > 0 {
         IconoBandeja::EsperandoDecisiones
     } else if hay(con_error) {
         IconoBandeja::Error
@@ -92,9 +92,7 @@ fn descripcion(inst: &Instantanea, idioma: Idioma) -> String {
     };
     let en = |e: EstadoTarea| activas.iter().filter(move |t| t.estado == e);
     let hay = |e: EstadoTarea| en(e).next().is_some();
-    let conflictos: u64 = en(EstadoTarea::EsperandoDecisiones)
-        .map(|t| t.conflictos_pendientes.max(1))
-        .sum();
+    let conflictos = decisiones::esperan_decisiones(inst);
     let detalle = if conflictos > 0 {
         let n = formato::entero(conflictos, idioma);
         match (es, conflictos) {
