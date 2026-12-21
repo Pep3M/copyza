@@ -611,7 +611,7 @@ mod sistema {
                 0,
             )
         };
-        r == di::CR_SUCCESS && capacidades & (di::CM_DEVCAP_REMOVABLE as u32) != 0
+        r == di::CR_SUCCESS && capacidades & di::CM_DEVCAP_REMOVABLE != 0
     }
 
     fn pedir_expulsion(nodo: u32) -> Result<(), ErrorAccion> {
