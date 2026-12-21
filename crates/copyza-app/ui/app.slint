@@ -15,6 +15,8 @@ import { TarjetaCopia, TarjetaUi, DatoUi } from "copia.slint";
 // --- F: nueva copia, soltar, vista previa y atajos (import) ---
 // --- G: bandeja (import) ---
 // --- H: al terminar (import) ---
+import { PanelAlTerminar, FilaAlTerminarUi } from "al_terminar.slint";
+export { FilaAlTerminarUi } from "al_terminar.slint";
 // --- I: historial (import) ---
 import { PanelHistorial } from "historial.slint";
 export { HistorialUi, FilaHistorialUi, DatoHistorialUi, VentanaHistorial } from "historial.slint";
@@ -70,6 +72,13 @@ export component VentanaPrincipal inherits Window {
     // --- F: nueva copia, soltar, vista previa y atajos (propiedades y callbacks) ---
     // --- G: bandeja (propiedades y callbacks) ---
     // --- H: al terminar (propiedades y callbacks) ---
+    in property <[FilaAlTerminarUi]> al-terminar-filas;
+    in property <int> al-terminar-equipo: 0;
+    in property <int> al-terminar-cuenta: -1;
+    in property <string> al-terminar-aviso;
+    callback al-terminar-tarea(string, int);
+    callback al-terminar-todas(int);
+    callback cancelar-cuenta();
     // --- I: historial (propiedades y callbacks) ---
     in-out property <bool> historial-abierto: false;
     callback abrir-historial();
@@ -224,6 +233,15 @@ export component VentanaPrincipal inherits Window {
         // --- E: conflictos (panel) ---
         // --- G: bandeja ---
         // --- H: al terminar (cuenta atrás) ---
+        if root.al-terminar-filas.length > 0 || root.al-terminar-cuenta >= 0 || root.al-terminar-aviso != "": PanelAlTerminar {
+            filas: root.al-terminar-filas;
+            equipo: root.al-terminar-equipo;
+            cuenta: root.al-terminar-cuenta;
+            aviso: root.al-terminar-aviso;
+            tarea(id, opcion) => { root.al-terminar-tarea(id, opcion); }
+            todas(opcion) => { root.al-terminar-todas(opcion); }
+            cancelar => { root.cancelar-cuenta(); }
+        }
         // --- I: historial (vista) ---
         if !root.historial-abierto: HorizontalLayout {
             alignment: end;

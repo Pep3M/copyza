@@ -9,6 +9,9 @@
 //! Reglas (fase3 §5.2): ningún test lanza el binario con ventana; nada de
 //! `abort()`; si no hay pantalla, se sale con un error y un código, sin pánico.
 
+// --- H: al terminar ---
+pub mod al_terminar;
+// --- fin H ---
 pub mod app;
 pub mod argumentos;
 pub mod escritorio;
@@ -70,20 +73,20 @@ pub fn ejecutar() -> ExitCode {
             ExitCode::SUCCESS
         }
         Orden::Ventana => {
-            // El escritorio real (paquetes G y H) se construirá con este permiso.
+            // Con él se construye el escritorio real (`al_terminar::ConAccionesReales`).
             let permiso = Permiso::conceder();
             abrir_ventana(&args, permiso)
         }
     }
 }
 
-fn abrir_ventana(args: &Argumentos, _permiso: Permiso) -> ExitCode {
+fn abrir_ventana(args: &Argumentos, permiso: Permiso) -> ExitCode {
     // Una biblioteca del sistema que falta (libxkbcommon-x11, por ejemplo)
     // hace que winit entre en pánico al abrir la ventana: se recoge aquí y se
     // sale con un mensaje y un código, como sin pantalla (fase3 §5.2). El
     // pánico se desenrolla (nunca `abort`), así que no deja volcado.
     let resultado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        elegir_renderizador().and_then(|()| ventana(args))
+        elegir_renderizador().and_then(|()| ventana(args, permiso))
     }))
     .unwrap_or_else(|panico| {
         let motivo = panico
@@ -148,12 +151,24 @@ pub fn aplicar_ajustes(ui: &VentanaPrincipal, ajustes: &copyza_vista::Ajustes) {
 }
 
 /// Crea la ventana, la enseña y corre el bucle de eventos hasta cerrarla.
-fn ventana(args: &Argumentos) -> Result<(), slint::PlatformError> {
+fn ventana(args: &Argumentos, permiso: Permiso) -> Result<(), slint::PlatformError> {
     let ajustes = leer_ajustes();
     let ui = VentanaPrincipal::new()?;
     aplicar_ajustes(&ui, &ajustes);
+    let accion_por_defecto = ajustes.al_terminar;
     let app = App::conectar(&ui, Config::con_ajustes(ajustes))
         .map_err(|e| slint::PlatformError::Other(format!("no se pudo arrancar el puente: {e}")))?;
+    // --- H: al terminar ---
+    // Hasta que el paquete G ponga el suyo como base, las notificaciones no
+    // salen; el panel de la ventana enseña los mismos textos.
+    let base = std::sync::Arc::new(crate::escritorio::EscritorioFalso::nuevo());
+    al_terminar::conectar(
+        &ui,
+        std::sync::Arc::new(al_terminar::ConAccionesReales::nuevo(base, permiso)),
+        accion_por_defecto,
+        app.idioma(),
+        al_terminar::Modo::Hilo,
+    );
 
     // Todo lo que no hace falta para pintar espera al primer fotograma (§2.5).
     let salir = args.salir_tras_primer_fotograma;

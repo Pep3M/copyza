@@ -233,6 +233,8 @@ impl App {
                         && let Some(inst) = b.tomar()
                     {
                         ventana::aplicar(&ui, &inst, idioma, nivel);
+                        // --- H: al terminar ---
+                        crate::al_terminar::observar(&ui, &inst);
                     }
                 });
             }
@@ -258,6 +260,7 @@ impl App {
         // --- F: nueva copia, soltar, vista previa y atajos ---
         // --- G: bandeja, notificaciones e instancia única ---
         // --- H: al terminar ---
+        // Se conecta en `lib.rs` (`ventana`), que tiene el escritorio.
         // --- I: historial ---
         crate::historial::conectar_app(
             ui,

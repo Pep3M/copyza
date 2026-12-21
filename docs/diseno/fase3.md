@@ -349,6 +349,16 @@ Tareas: en copyza-io, característica `escritorio`: `expulsar(ruta)` (UDisks2 co
 
 Criterios: expulsar solo se ofrece si el destino es `extraible`, y solo actúa tras el `fin` de **todas** las tareas que usan ese disco (diario cerrado y sincronizado); si el sistema se niega («ocupado»), la notificación dice el motivo y no se reintenta solo; suspender o apagar no ocurren si alguna tarea está en `esperando_decisiones`, en pausa o en cola; los tests usan `EscritorioFalso` y comprueban el orden (fin → cuenta atrás → acción); a mano en los tres sistemas con una memoria USB.
 
+**Estado (paquete H, 2026-12-21).**
+
+- **Dónde**: `copyza_io::escritorio` (`expulsar.rs`, `energia.rs`; característica `escritorio`, que solo activa copyza-app), `copyza-app/src/al_terminar.rs` y `ui/al_terminar.slint`. La lógica es `Gestor`, puro: recibe instantáneas del puente y segundos, y devuelve órdenes. `ConAccionesReales { base, permiso }` añade las tres acciones de verdad al escritorio del paquete G; el `Permiso` sigue saliendo solo de `ejecutar`.
+- **Linux**: UDisks2 desmonta todas las particiones del disco, cierra las cifradas y le corta la corriente (`PowerOff`); en tarjetas, discos ópticos y lectores con varias ranuras usa `Eject`, para que no desaparezca el lector. Nunca con `force`, y se niega si el sistema vive en ese disco. Suspender y apagar, con logind (`CanSuspend`/`CanPowerOff` antes; respeta los bloqueos de `systemd-inhibit`).
+- **macOS**: `diskutil eject diskN`, `pmset sleepnow` y System Events con `osascript` (la primera vez, macOS pide permiso para controlarlo).
+- **Windows**: `CM_Request_Device_EjectW` sobre el dispositivo que Windows marca como extraíble (el USB, no el disco), `SetSuspendState` e `InitiateShutdownW` sin `SHUTDOWN_FORCE_OTHERS`. Se descartó `IOCTL_STORAGE_EJECT_MEDIA`: va por volumen y no por disco.
+- **Decisiones**: una copia con errores o cancelada no expulsa su disco (hace falta para reintentar o reanudar). Suspender o apagar no ocurren si alguna copia terminó con errores; los ficheros saltados a propósito no son errores, y una cancelada no lo impide si otra terminó bien. Una copia nueva detiene la cuenta atrás, que empieza de cero cuando esa termina. Si a los 60 s aún se está expulsando un disco, espera. La elección vale una vez y no se guarda.
+- **Pruebas**: `copyza-app/tests/al_terminar.rs`, con `EscritorioFalso` y tiempo simulado; en copyza-io, el plan de expulsión con objetos de UDisks2 inventados. Ninguna prueba llama al sistema.
+- **Pendiente**: cancelar desde la propia notificación (`Escritorio::notificar` no tiene acciones: es del paquete G), y la prueba a mano en los tres sistemas con una memoria USB.
+
 ### 7.I Historial e informe exportable (casilla 9)
 
 Tareas: §3.4. `historial.rs` en copyza-core (con la línea de `coordinador.rs` que pone B), `copyza historial`, vista de historial en la GUI con búsqueda, detalle de cada entrada y «Exportar informe» (JSON y texto; manifiesto si hay huellas); retención.
