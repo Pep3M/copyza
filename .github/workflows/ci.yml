@@ -18,7 +18,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   RUSTFLAGS: -D warnings
-  MSRV: "1.94"
+  MSRV: "1.95"
 
 jobs:
   fmt:
@@ -46,6 +46,11 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Paquetes del sistema para Slint (Linux)
+        if: runner.os == 'Linux'
+        # fontconfig se enlaza al compilar (yeslogic-fontconfig-sys, por
+        # fontique); winit, OpenGL y xkbcommon se cargan al ejecutar.
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libfontconfig1-dev libxkbcommon-dev
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
@@ -67,6 +72,11 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2
+      - name: Paquetes del sistema para Slint (Linux)
+        if: runner.os == 'Linux'
+        # fontconfig se enlaza al compilar (yeslogic-fontconfig-sys, por
+        # fontique); winit, OpenGL y xkbcommon se cargan al ejecutar.
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libfontconfig1-dev libxkbcommon-dev
       - run: cargo build --workspace --all-targets --locked
       - run: cargo test --workspace --locked
 
@@ -79,6 +89,11 @@ jobs:
         with:
           toolchain: ${{ env.MSRV }}
       - uses: Swatinem/rust-cache@v2
+      - name: Paquetes del sistema para Slint (Linux)
+        if: runner.os == 'Linux'
+        # fontconfig se enlaza al compilar (yeslogic-fontconfig-sys, por
+        # fontique); winit, OpenGL y xkbcommon se cargan al ejecutar.
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libfontconfig1-dev libxkbcommon-dev
       - run: cargo check --workspace --all-targets --locked
 
   deny:

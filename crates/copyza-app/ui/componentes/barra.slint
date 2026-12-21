@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Barra de progreso. Se interpola entre tics (100 ms, fase3 §2.3) y va directa
+// con «reducir movimiento». En pausa se apaga al color secundario.
+
+import { Tema } from "../tema.slint";
+
+export component BarraProgreso {
+    // Fracción hecha, de 0 a 1.
+    in property <float> fraccion;
+    in property <bool> pausada: false;
+    in property <bool> con-error: false;
+    in property <string> nombre: @tr("Progreso");
+    // Lo que lee el lector de pantalla («42 %»).
+    in property <string> valor-texto;
+
+    height: 8px;
+    accessible-role: progress-indicator;
+    accessible-label: nombre;
+    accessible-value: valor-texto;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+
+    Rectangle {
+        border-radius: self.height / 2;
+        background: Tema.pista;
+        relleno := Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.fraccion, 0, 1);
+            border-radius: parent.border-radius;
+            background: root.con-error ? Tema.error : root.pausada ? Tema.texto-secundario : Tema.acento;
+            animate width { duration: Tema.rapido; easing: linear; }
+            animate background { duration: Tema.medio; }
+        }
+    }
+}

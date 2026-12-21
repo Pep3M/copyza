@@ -29,6 +29,31 @@ allow = [
     "CDLA-Permissive-2.0",
 ]
 
+# Excepciones por crate (decisión del 2026-12-21, PLAN §5 y fase3 §6.3):
+# - Slint se ofrece como «GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR
+#   LicenseRef-Slint-Software-3.0»; se usa bajo su opción GPLv3. Por eso el
+#   binario de la GUI se distribuye, en la práctica, como GPL-3.0; el código de
+#   Copyza sigue siendo GPL-3.0-or-later. Solo estos crates pueden traer
+#   GPL-3.0-only: cualquier otro que la traiga rompe la CI. (cargo-deny no mira
+#   las dependencias de desarrollo, así que i-slint-backend-testing no hace falta.)
+# - ksni (bandeja de Linux, lo trae la característica `system-tray` de Slint)
+#   es Unlicense, compatible con la GPL según la FSF.
+exceptions = [
+    { crate = "slint", allow = ["GPL-3.0-only"] },
+    { crate = "slint-build", allow = ["GPL-3.0-only"] },
+    { crate = "slint-macros", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-backend-selector", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-backend-winit", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-common", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-compiler", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-core", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-core-macros", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-renderer-femtovg", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-renderer-skia", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-renderer-software", allow = ["GPL-3.0-only"] },
+    { crate = "ksni", allow = ["Unlicense"] },
+]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Compila la interfaz (`ui/app.slint`) a Rust.
+//!
+//! En el perfil `debug` (el de `cargo test`) se activa la información de
+//! depuración del compilador de Slint, que necesita `i-slint-backend-testing`
+//! para buscar elementos por su nombre accesible (fase3 §5.1). El binario
+//! release no la lleva.
+
+fn main() {
+    let depuracion = std::env::var("PROFILE").is_ok_and(|p| p == "debug");
+    let config = slint_build::CompilerConfiguration::new()
+        .embed_resources(slint_build::EmbedResourcesKind::EmbedFiles)
+        .with_debug_info(depuracion);
+    if let Err(e) = slint_build::compile_with_config("ui/app.slint", config) {
+        // Un error de compilación de los .slint es un error del build script:
+        // se informa y se sale con código distinto de cero (sin pánico).
+        eprintln!("error al compilar ui/app.slint: {e}");
+        std::process::exit(1);
+    }
+    println!("cargo::rerun-if-changed=fuente");
+}

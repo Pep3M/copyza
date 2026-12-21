@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Cifras con su unidad. La fuente tiene las cifras tabulares fijadas, así que
+// un número que cambia no baila. `Dato` es una cifra con su etiqueta encima.
+
+import { Tema } from "../tema.slint";
+
+export component Cifra {
+    in property <string> valor;
+    in property <string> unidad;
+    in property <length> tamano: Tema.texto-grande;
+    in property <color> color: Tema.texto;
+    in property <TextHorizontalAlignment> alineacion: left;
+
+    accessible-role: text;
+    accessible-label: unidad == "" ? valor : valor + " " + unidad;
+
+    HorizontalLayout {
+        spacing: Tema.e1;
+        alignment: root.alineacion == TextHorizontalAlignment.right ? end : start;
+        Text {
+            text: root.valor;
+            color: root.color;
+            font-family: Tema.familia;
+            font-size: root.tamano;
+            font-weight: Tema.peso-semi;
+            vertical-alignment: bottom;
+        }
+        if root.unidad != "": Text {
+            text: root.unidad;
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: root.tamano * 0.7;
+            vertical-alignment: bottom;
+        }
+    }
+}
+
+export component Dato {
+    in property <string> etiqueta;
+    in property <string> valor;
+    in property <string> unidad;
+
+    accessible-role: text;
+    accessible-label: etiqueta + ": " + (unidad == "" ? valor : valor + " " + unidad);
+
+    VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: root.etiqueta;
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-pequeno;
+        }
+        Cifra { valor: root.valor; unidad: root.unidad; tamano: Tema.texto-grande; }
+    }
+}

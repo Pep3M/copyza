@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Lista virtual: solo instancia las filas visibles, así que 100 000 errores o
+// conflictos no cuestan más que 20 (fase3 §2.3). Es el `ListView` de Slint con
+// el rol accesible de lista; las filas van como hijos con `for`.
+
+import { ListView } from "std-widgets.slint";
+
+export component ListaVirtual inherits ListView {
+    accessible-role: list;
+}
