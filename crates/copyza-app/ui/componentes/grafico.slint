@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Gráfico de velocidad de los últimos 60 s (nivel 2). El trazo lo calcula
+// copyza-vista (`grafico.rs`) en una caja de `ancho-caja` × `alto-caja` y aquí
+// solo se pinta: una línea y el área bajo ella.
+
+import { Tema } from "../tema.slint";
+
+export component GraficoVelocidad {
+    in property <string> linea;
+    in property <string> area;
+    in property <float> ancho-caja: 440;
+    in property <float> alto-caja: 110;
+    // Lo que lee el lector de pantalla («Velocidad: 85 MB/s, máximo 120 MB/s»).
+    in property <string> descripcion;
+
+    min-height: 80px;
+    accessible-role: image;
+    accessible-label: @tr("Gráfico de velocidad");
+    accessible-description: descripcion;
+
+    Rectangle {
+        border-radius: Tema.radio-pequeno;
+        background: Tema.fondo;
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: root.ancho-caja;
+            viewbox-height: root.alto-caja;
+            commands: root.area;
+            fill: Tema.acento-suave;
+        }
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: root.ancho-caja;
+            viewbox-height: root.alto-caja;
+            commands: root.linea;
+            stroke: Tema.acento;
+            stroke-width: 1.5px;
+        }
+    }
+}

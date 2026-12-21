@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Botones base: con texto y de icono. Rol y nombre accesibles de serie; se
+// activan con el ratón, con Espacio o Intro y con la acción por defecto del
+// lector de pantalla.
+
+import { Tema } from "../tema.slint";
+
+export component Boton {
+    in property <string> texto;
+    // Nombre para el lector de pantalla; por defecto, el texto.
+    in property <string> nombre: texto;
+    in property <bool> principal: false;
+    in property <bool> habilitado: true;
+    callback pulsado();
+
+    min-width: 88px;
+    height: 32px;
+    accessible-role: button;
+    accessible-label: nombre;
+    accessible-enabled: habilitado;
+    accessible-action-default => { if (habilitado) { pulsado(); } }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        enabled: root.habilitado;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.pulsado();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tema.radio;
+            background: !root.habilitado ? Tema.superficie
+                : root.principal ? Tema.acento
+                : area.has-hover ? Tema.superficie-encima : Tema.superficie;
+            border-width: foco.has-focus ? 2px : 1px;
+            border-color: foco.has-focus ? Tema.foco : Tema.borde;
+            animate background { duration: Tema.rapido; }
+            HorizontalLayout {
+                padding-left: Tema.e3;
+                padding-right: Tema.e3;
+                Text {
+                    text: root.texto;
+                    color: !root.habilitado ? Tema.texto-secundario
+                        : root.principal ? Tema.sobre-acento : Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    font-weight: Tema.peso-semi;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        area := TouchArea {
+            enabled: root.habilitado;
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.pulsado(); }
+        }
+    }
+}
+
+// Botón cuadrado con un glifo (▸, ✕…). El nombre accesible es obligatorio
+// porque el glifo no dice nada al lector de pantalla.
+export component BotonIcono {
+    in property <string> icono;
+    in property <string> nombre;
+    in property <bool> habilitado: true;
+    callback pulsado();
+
+    width: 32px;
+    height: 32px;
+    accessible-role: button;
+    accessible-label: nombre;
+    accessible-enabled: habilitado;
+    accessible-action-default => { if (habilitado) { pulsado(); } }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        enabled: root.habilitado;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.pulsado();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tema.radio;
+            background: area.has-hover ? Tema.superficie-encima : transparent;
+            border-width: foco.has-focus ? 2px : 0px;
+            border-color: Tema.foco;
+            Text {
+                text: root.icono;
+                color: root.habilitado ? Tema.texto : Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-grande;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        area := TouchArea {
+            enabled: root.habilitado;
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.pulsado(); }
+        }
+    }
+}

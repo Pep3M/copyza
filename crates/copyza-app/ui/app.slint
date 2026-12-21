@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Ventana principal de Copyza. Esqueleto del paquete A de la Fase 3: una
+// tarjeta de copia con el nivel 1 y la zona vacía. El paquete D la convierte
+// en la lista de tarjetas con los niveles 0 a 3 (fase3 §7.D).
+
+import { Tema, Esquema, Boton, BarraProgreso, Cifra, Dato, Tarjeta, Desplegar } from "componentes/mod.slint";
+
+export { Tema, Esquema }
+
+export component VentanaPrincipal inherits Window {
+    title: hay-copia ? @tr("Copyza · {} %", porcentaje) : "Copyza";
+    default-font-family: Tema.familia;
+    background: Tema.fondo;
+    preferred-width: 520px;
+    min-width: 360px;
+    min-height: 200px;
+
+    // --- Estado de la copia (lo escribe Rust desde la instantánea del puente) ---
+    in property <bool> hay-copia: false;
+    in property <string> titulo-copia;
+    in property <float> fraccion;
+    in property <string> porcentaje: "0";
+    in property <string> velocidad: "—";
+    in property <string> unidad-velocidad;
+    in property <string> ficheros: "—";
+    in property <string> restante: @tr("calculando…");
+    in property <string> fichero-actual;
+    in property <bool> pausada: false;
+    in-out property <bool> detalle: false;
+
+    callback pausar();
+    callback cancelar();
+
+    VerticalLayout {
+        padding: Tema.e5;
+        spacing: Tema.e4;
+        alignment: start;
+
+        if !root.hay-copia: Rectangle {
+            height: 160px;
+            border-radius: Tema.radio-grande;
+            border-width: 1px;
+            border-color: Tema.borde;
+            accessible-role: text;
+            accessible-label: zona.text;
+            zona := Text {
+                text: @tr("Suelta aquí ficheros o carpetas para copiarlos");
+                color: Tema.texto-secundario;
+                font-size: Tema.texto-normal;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.hay-copia: Tarjeta {
+            titulo: root.titulo-copia;
+            desplegada: root.detalle;
+
+            HorizontalLayout {
+                spacing: Tema.e3;
+                Text {
+                    text: root.titulo-copia;
+                    color: Tema.texto;
+                    font-size: Tema.texto-grande;
+                    font-weight: Tema.peso-semi;
+                    overflow: elide;
+                    vertical-alignment: bottom;
+                    horizontal-stretch: 1;
+                }
+                Cifra {
+                    valor: root.porcentaje;
+                    unidad: "%";
+                    tamano: Tema.cifra-grande;
+                    alineacion: right;
+                }
+            }
+
+            BarraProgreso {
+                nombre: @tr("Progreso de la copia");
+                fraccion: root.fraccion;
+                pausada: root.pausada;
+                valor-texto: root.porcentaje + " %";
+            }
+
+            HorizontalLayout {
+                spacing: Tema.e3;
+                Dato {
+                    etiqueta: @tr("Velocidad");
+                    valor: root.pausada ? @tr("en pausa") : root.velocidad;
+                    unidad: root.pausada ? "" : root.unidad-velocidad;
+                    horizontal-stretch: 1;
+                }
+                Dato { etiqueta: @tr("Ficheros"); valor: root.ficheros; horizontal-stretch: 1; }
+                Dato { etiqueta: @tr("Tiempo restante"); valor: root.restante; horizontal-stretch: 1; }
+            }
+
+            Text {
+                text: root.fichero-actual;
+                color: Tema.texto-secundario;
+                font-size: Tema.texto-pequeno;
+                overflow: elide;
+                accessible-role: text;
+                accessible-label: @tr("Fichero actual: {}", root.fichero-actual);
+            }
+
+            HorizontalLayout {
+                spacing: Tema.e2;
+                Desplegar {
+                    desplegada <=> root.detalle;
+                    horizontal-stretch: 1;
+                }
+                Boton {
+                    texto: root.pausada ? @tr("Reanudar") : @tr("Pausar");
+                    pulsado => { root.pausar(); }
+                }
+                Boton {
+                    texto: @tr("Cancelar");
+                    pulsado => { root.cancelar(); }
+                }
+            }
+        }
+    }
+}

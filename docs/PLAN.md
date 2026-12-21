@@ -79,7 +79,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] macOS: abaratar la relectura sin caché de los ficheros pequeños (sin el F_FULLFSYNC por fichero, el flujo verificado va a 0,9-1,4× del flujo sin verificar en la CI, antes 3-20×).
 
 ### Fase 3: interfaz y comodidad (5 semanas)
-- [ ] Sistema de diseño: tipografía, números tabulares, color de acento, claro y oscuro, y movimiento informativo.
+- [x] Sistema de diseño: tipografía, números tabulares, color de acento, claro y oscuro, y movimiento informativo.
 - [ ] Ventana de copia con los niveles de información 0 a 3 desplegables.
 - [x] Indicador de qué limita la copia y de la estrategia elegida, explicada en una frase (motor y CLI: `limita` en `progreso` y `copyza cp --detalle`, [fase3](diseno/fase3.md) §7.B; en la ventana, paquete D).
 - [ ] Tiempo restante estabilizado y honesto. Estimador del motor y CLI hechos y probados con trazas sintéticas; falta que cumpla con trazas reales (error medio del 23 al 365 % en este portátil frente al 20 % pedido, ver [fase3](diseno/fase3.md) §7.B) y el redondeo en la ventana (paquetes C y D).
@@ -165,7 +165,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - Diario con redb (2026-12-19): escrito solo en Rust, transaccional y sin dependencias de C, así que compila igual en los tres sistemas.
 - Interfaz con Slint (2026-12-19, spike en [05-spike-interfaz](investigacion/05-spike-interfaz.md)): arranque de ~180-200 ms frente a ~650 ms con Tauri, 55 MiB de PSS en reposo frente a 195, y cinco veces menos CPU al actualizar. Es la única que cumple los objetivos del §2 y evita el riesgo de WebKitGTK. A cambio se pierde la rapidez de CSS y las cifras tabulares exigen una fuente propia.
 
-- Fase 3 (2026-12-21, diseño en [diseno/fase3](diseno/fase3.md)): la GUI corre en su propio proceso, sin servicio aparte, con una sola ventana de tarjetas y la lógica en un crate sin Slint (copyza-vista). El MSRV sube a 1.95 porque Slint 1.19 lo exige. deny.toml admite `GPL-3.0-only` (solo para Slint, que se usa bajo su opción GPLv3) y `Unlicense` (ksni): el código de Copyza sigue siendo GPL-3.0-or-later y el binario de la GUI se distribuye, en la práctica, como GPL-3.0.
+- Fase 3 (2026-12-21, diseño en [diseno/fase3](diseno/fase3.md)): la GUI corre en su propio proceso, sin servicio aparte, con una sola ventana de tarjetas y la lógica en un crate sin Slint (copyza-vista). El MSRV sube a 1.95 porque Slint 1.19 lo exige. deny.toml admite `GPL-3.0-only` (solo para Slint, que se usa bajo su opción GPLv3) y `Unlicense` (ksni): el código de Copyza sigue siendo GPL-3.0-or-later y el binario de la GUI se distribuye, en la práctica, como GPL-3.0. Renderizador por software por defecto (2026-12-21, paquete A, medido en este portátil con Wayland a 1080p): primer fotograma en 31 ms frente a 79 ms de FemtoVG y 82 de Skia, 18 MiB de PSS en reposo frente a 39-40, y la mitad de CPU en el hilo de la interfaz durante una copia (5-6 % frente a 11-12 %, también a escala 2). Skia no cabe en los 20 MiB (29 MB). FemtoVG queda compilado (`COPYZA_RENDERIZADOR=femtovg`, que vuelve al de software si no hay OpenGL).
 
 **Pendientes:**
 - Telemetría: ninguna u opcional y anónima.

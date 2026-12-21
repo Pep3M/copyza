@@ -7,18 +7,20 @@ exclude = ["spikes"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.95"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/Pep3M/copyza"
 authors = ["Pep3 Marquez"]
 publish = false
 
 [workspace.dependencies]
-# Crates internos. Grafo de la Fase 1 (ver docs/diseno/fase1.md):
+# Crates internos. Grafo de la Fase 3 (ver docs/diseno/fase3.md §7.1):
+# copyza-app → {copyza-vista, copyza-io}; copyza-vista → copyza-core;
 # copyza-cli → copyza-core → {copyza-io, copyza-hash}; copyza-io y copyza-hash no dependen de nadie.
 copyza-core = { path = "crates/copyza-core" }
 copyza-hash = { path = "crates/copyza-hash" }
 copyza-io = { path = "crates/copyza-io" }
+copyza-vista = { path = "crates/copyza-vista" }
 
 # Externos. Se declaran todos aquí, también los de los paquetes de trabajo que
 # aún no los usan, para que los worktrees paralelos no choquen en Cargo.lock.
@@ -28,28 +30,60 @@ blake3 = { version = "1.8.9", features = ["rayon"] }
 clap = { version = "4.6.10", features = ["derive"] }
 crossbeam-channel = "0.5.17"
 ctrlc = "3.5.4"
+keepawake = "0.6.0"
 libc = "0.2.191"
 rayon-core = "1.13.0"
+# La 4.19 pasa a zbus 6 y duplicaría zbus (Slint, AccessKit y keepawake usan zbus 5).
+notify-rust = "~4.18.0"
 redb = "5.0.1"
+rfd = "0.18.0"
 rustix = { version = "1.1.6", features = ["fs"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
+sys-locale = "0.3.2"
 thiserror = "2.0.21"
 windows-sys = { version = "0.101.0", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    "Win32_System_Power",
+    "Win32_System_Shutdown",
     "Win32_System_Threading",
 ] }
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+# zbus 5 (UDisks2 y logind, paquete H) ya está en Cargo.lock por Slint y AccessKit;
+# se declara aquí cuando copyza-io lo use, para que Cargo no avise de una
+# dependencia del workspace sin usar.
+
+# Interfaz (Fase 3). Slint se fija a la versión exacta porque se usan APIs
+# inestables (`unstable-winit-030`) y un crate interno (`i-slint-backend-testing`)
+# sin garantía de semver: se actualiza a propósito, con su propio commit.
+# Licencia de Slint: se usa bajo su opción GPL-3.0-only (ver deny.toml).
+slint = { version = "=1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+    "accessibility",
+    "system-tray",
+    "unstable-winit-030",
+] }
+slint-build = "=1.19.1"
+i-slint-backend-testing = "=1.19.1"
 
 # Solo para pruebas.
 proptest = "1.12.0"
 tempfile = "3.27.0"
+# Lee las tablas cmap y hmtx de la fuente (test de cifras tabulares de
+# copyza-app). Ya está en el árbol por Slint (swash); ttf-parser no, porque
+# RustSec lo marca como sin mantener.
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -66,6 +100,142 @@ unwrap_used = "warn"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Interfaz: los crates que no están en el camino caliente (D-Bus, bandeja,
+# accesibilidad, ventanas, decodificadores de imagen) se optimizan por tamaño
+# para que copyza-app quepa en 20 MiB (fase3 §1). Ninguno lo usa la CLI.
+[profile.release.package.zbus]
+opt-level = "s"
+[profile.release.package.zvariant]
+opt-level = "s"
+[profile.release.package.zbus_names]
+opt-level = "s"
+[profile.release.package.zbus_xml]
+opt-level = "s"
+[profile.release.package."zbus-lockstep"]
+opt-level = "s"
+[profile.release.package.accesskit]
+opt-level = "s"
+[profile.release.package.accesskit_unix]
+opt-level = "s"
+[profile.release.package.accesskit_consumer]
+opt-level = "s"
+[profile.release.package.accesskit_atspi_common]
+opt-level = "s"
+[profile.release.package.accesskit_winit]
+opt-level = "s"
+[profile.release.package.atspi]
+opt-level = "s"
+[profile.release.package."atspi-common"]
+opt-level = "s"
+[profile.release.package."atspi-proxies"]
+opt-level = "s"
+[profile.release.package.ksni]
+opt-level = "s"
+[profile.release.package.winit]
+opt-level = "s"
+[profile.release.package."smithay-client-toolkit"]
+opt-level = "s"
+[profile.release.package."smithay-clipboard"]
+opt-level = "s"
+[profile.release.package."wayland-client"]
+opt-level = "s"
+[profile.release.package."wayland-backend"]
+opt-level = "s"
+[profile.release.package."wayland-protocols"]
+opt-level = "s"
+[profile.release.package."wayland-protocols-plasma"]
+opt-level = "s"
+[profile.release.package."wayland-protocols-wlr"]
+opt-level = "s"
+[profile.release.package."wayland-protocols-misc"]
+opt-level = "s"
+[profile.release.package."wayland-protocols-experimental"]
+opt-level = "s"
+[profile.release.package."wayland-cursor"]
+opt-level = "s"
+[profile.release.package.x11rb]
+opt-level = "s"
+[profile.release.package."x11rb-protocol"]
+opt-level = "s"
+[profile.release.package."x11-dl"]
+opt-level = "s"
+[profile.release.package."xkbcommon-dl"]
+opt-level = "s"
+[profile.release.package."zune-jpeg"]
+opt-level = "s"
+[profile.release.package."image-webp"]
+opt-level = "s"
+[profile.release.package.image]
+opt-level = "s"
+[profile.release.package.png]
+opt-level = "s"
+[profile.release.package.resvg]
+opt-level = "s"
+[profile.release.package.usvg]
+opt-level = "s"
+[profile.release.package."notify-rust"]
+opt-level = "s"
+[profile.release.package.rfd]
+opt-level = "s"
+[profile.release.package.keepawake]
+opt-level = "s"
+[profile.release.package."async-io"]
+opt-level = "s"
+[profile.release.package."async-executor"]
+opt-level = "s"
+[profile.release.package."async-process"]
+opt-level = "s"
+[profile.release.package."async-broadcast"]
+opt-level = "s"
+[profile.release.package."async-channel"]
+opt-level = "s"
+[profile.release.package.polling]
+opt-level = "s"
+[profile.release.package.calloop]
+opt-level = "s"
+[profile.release.package."sctk-adwaita"]
+opt-level = "s"
+[profile.release.package.arboard]
+opt-level = "s"
+[profile.release.package.muda]
+opt-level = "s"
+[profile.release.package.glutin]
+opt-level = "s"
+[profile.release.package."glutin-winit"]
+opt-level = "s"
+[profile.release.package.toml_edit]
+opt-level = "s"
+[profile.release.package."event-listener"]
+opt-level = "s"
+[profile.release.package."futures-util"]
+opt-level = "s"
+[profile.release.package.enumflags2]
+opt-level = "s"
+[profile.release.package."xml-rs"]
+opt-level = "s"
+[profile.release.package."quick-xml"]
+opt-level = "s"
+[profile.release.package.roxmltree]
+opt-level = "s"
+[profile.release.package.svgtypes]
+opt-level = "s"
+[profile.release.package.simplecss]
+opt-level = "s"
+[profile.release.package."tiny-skia"]
+opt-level = "s"
+[profile.release.package."tiny-skia-path"]
+opt-level = "s"
+[profile.release.package.zeno]
+opt-level = "s"
+[profile.release.package.gif]
+opt-level = "s"
+[profile.release.package.fdeflate]
+opt-level = "s"
+[profile.release.package.flate2]
+opt-level = "s"
+[profile.release.package.miniz_oxide]
+opt-level = "s"
 
 # Perfil para comparativas: como release, pero con símbolos para perfilar.
 [profile.bench-release]
