@@ -46,7 +46,21 @@ pub struct BytesEs {
 /// proceso sin privilegios no puede volver a subirla (en Linux), así que solo
 /// se llama en hilos del motor, que terminan con su tarea.
 pub fn bajar_prioridad_hilo() -> PrioridadBaja {
+    BAJADA.with(|b| b.set(true));
     sistema::bajar()
+}
+
+thread_local! {
+    /// Este hilo pidió [`bajar_prioridad_hilo`].
+    static BAJADA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `true` si el hilo que llama pidió [`bajar_prioridad_hilo`]. Los hilos
+/// auxiliares que lanza este crate (el lector adelantado de `flujo.rs`) lo
+/// miran para pedirla también: Windows no la hereda, y así no depende de lo
+/// que herede cada sistema.
+pub(crate) fn prioridad_bajada() -> bool {
+    BAJADA.with(std::cell::Cell::get)
 }
 
 /// Prioridad del hilo que llama, si el sistema deja consultarla.
