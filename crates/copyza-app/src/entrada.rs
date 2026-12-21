@@ -1127,14 +1127,20 @@ mod tests {
 
     #[test]
     fn rutas_sueltas_comillas_y_comentarios() {
-        let t = "\n  /home/ana/mis fotos  \n\"/tmp/con espacios/a b.txt\"\n'/x'\n# comentario\nrelativa/no\n/home/ana/mis fotos\n";
+        // Rutas absolutas del sistema en el que se prueba.
+        let (a, b, c) = if cfg!(windows) {
+            (
+                r"C:\Users\Ana\mis fotos",
+                r"D:\con espacios\a b.txt",
+                r"C:\x",
+            )
+        } else {
+            ("/home/ana/mis fotos", "/tmp/con espacios/a b.txt", "/x")
+        };
+        let t = format!("\n  {a}  \n\"{b}\"\n'{c}'\n# comentario\nrelativa/no\n{a}\n");
         assert_eq!(
-            rutas_de_texto(t),
-            vec![
-                PathBuf::from("/home/ana/mis fotos"),
-                PathBuf::from("/tmp/con espacios/a b.txt"),
-                PathBuf::from("/x"),
-            ]
+            rutas_de_texto(&t),
+            vec![PathBuf::from(a), PathBuf::from(b), PathBuf::from(c)]
         );
         assert!(rutas_de_texto("hola, esto no son rutas").is_empty());
         assert!(rutas_de_texto("").is_empty());
