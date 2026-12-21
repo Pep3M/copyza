@@ -273,13 +273,15 @@ mod sistema {
     }
 
     pub(super) fn bajar() -> PrioridadBaja {
-        // Primero la QoS: cambiarla puede reajustar la política de E/S del
-        // hilo, y la que se pide después es la que queda.
-        // SAFETY: solo cambia la QoS del hilo que llama; enteros por valor.
-        let cpu = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0) } == 0;
+        // Primero la E/S: `setiopolicy_np` de un hilo le quita la QoS
+        // (Libc borra la QoS guardada del hilo cuando el núcleo la cambia),
+        // así que la QoS se pide después. La QoS de fondo no toca la
+        // política de E/S pedida (y por sí sola ya frena la E/S).
         // SAFETY: solo cambia la política de E/S del hilo que llama.
         let es =
             unsafe { setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_THROTTLE) } == 0;
+        // SAFETY: solo cambia la QoS del hilo que llama; enteros por valor.
+        let cpu = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0) } == 0;
         PrioridadBaja { es, cpu }
     }
 
