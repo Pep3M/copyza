@@ -165,6 +165,8 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - Diario con redb (2026-12-19): escrito solo en Rust, transaccional y sin dependencias de C, así que compila igual en los tres sistemas.
 - Interfaz con Slint (2026-12-19, spike en [05-spike-interfaz](investigacion/05-spike-interfaz.md)): arranque de ~180-200 ms frente a ~650 ms con Tauri, 55 MiB de PSS en reposo frente a 195, y cinco veces menos CPU al actualizar. Es la única que cumple los objetivos del §2 y evita el riesgo de WebKitGTK. A cambio se pierde la rapidez de CSS y las cifras tabulares exigen una fuente propia.
 
+- Fase 3 (2026-12-21, diseño en [diseno/fase3](diseno/fase3.md)): la GUI corre en su propio proceso, sin servicio aparte, con una sola ventana de tarjetas y la lógica en un crate sin Slint (copyza-vista). El MSRV sube a 1.95 porque Slint 1.19 lo exige. deny.toml admite `GPL-3.0-only` (solo para Slint, que se usa bajo su opción GPLv3) y `Unlicense` (ksni): el código de Copyza sigue siendo GPL-3.0-or-later y el binario de la GUI se distribuye, en la práctica, como GPL-3.0.
+
 **Pendientes:**
 - Telemetría: ninguna u opcional y anónima.
 
