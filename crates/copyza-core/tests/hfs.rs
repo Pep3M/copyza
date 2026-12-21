@@ -10,8 +10,8 @@
 //!   no a 255 bytes: un nombre de 60 «ñ» y 130 «x» ocupa 314 bytes en NFD y
 //!   cabe, y Copyza lo rechazaba.
 //!
-//! Si no hay `hdiutil` (o no se puede crear la imagen), el test no hace
-//! nada.
+//! Si no hay `hdiutil`, el test no hace nada; si lo hay y no monta la
+//! imagen, falla.
 
 #![cfg(target_os = "macos")]
 
@@ -38,33 +38,35 @@ impl Drop for Montada {
     }
 }
 
-/// Crea y monta una imagen HFS+ con registro. `None` si no hay `hdiutil` o
-/// falla (p. ej., en un entorno sin acceso a las imágenes de disco).
+/// Crea y monta una imagen HFS+ con registro. `None` solo si no hay
+/// `hdiutil`; si lo hay y no logra crear o montar la imagen, el test falla
+/// (así no se da por bueno sin haber probado nada).
 fn montar_hfs(base: &Path) -> Option<Montada> {
     let img = base.join("czhfs.dmg");
     let punto = base.join("czhfs");
-    let r = Command::new("hdiutil")
+    let r = match Command::new("hdiutil")
         .args([
             "create", "-size", "64m", "-fs", "JHFS+", "-volname", "CZHFS", "-o",
         ])
         .arg(&img)
         .output()
-        .ok()?;
-    if !r.status.success() {
-        eprintln!("hdiutil create falló, se omite: {r:?}");
-        return None;
-    }
-    std::fs::create_dir_all(&punto).ok()?;
+    {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("no hay hdiutil, se omite");
+            return None;
+        }
+        Err(e) => panic!("hdiutil create: {e}"),
+    };
+    assert!(r.status.success(), "hdiutil create: {r:?}");
+    std::fs::create_dir_all(&punto).expect("punto");
     let r = Command::new("hdiutil")
         .args(["attach", "-nobrowse", "-mountpoint"])
         .arg(&punto)
         .arg(&img)
         .output()
-        .ok()?;
-    if !r.status.success() {
-        eprintln!("hdiutil attach falló, se omite: {r:?}");
-        return None;
-    }
+        .expect("hdiutil attach");
+    assert!(r.status.success(), "hdiutil attach: {r:?}");
     Some(Montada { punto })
 }
 

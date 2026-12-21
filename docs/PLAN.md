@@ -70,10 +70,10 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Medir entre dos discos del usuario: fichero grande ≥ 95 % del límite del disco (protocolo, caso 1).
 - [ ] Medir en un HDD del usuario: muchos ficheros ≥ 2 veces TeraCopy o rsync, y dos copias a la vez (protocolo, caso 2).
 - [ ] Probar el aviso de caída de velocidad en una memoria USB real (protocolo, caso 3).
-- [ ] HFS+ (macOS): arreglados ENOTTY (SEEK_DATA) y el límite de nombre (UTF-16) en la rama macos-hfs, con test en imagen hdiutil; falta confirmarlo en la CI de comparativas (run 50758805143) e integrar.
+- [x] Arreglar la copia en HFS+ (macOS): SEEK_DATA da ENOTTY y el límite de nombre es en UTF-16 (test con imagen hdiutil; ninguna copia falla en la CI de comparativas).
 - [ ] Averiguar por qué la verificación normal cuesta un 55 % en pequenos aunque todo se clone (12,1 s frente a 7,7 s sin verificar).
 - [ ] Windows con ficheros pequeños: que copyza-bench vacíe la caché de escritura del volumen tras cada copia y revisar la sincronización agrupada en Windows (en la CI, 12-36 veces más lento que Robocopy, y igual con --sincronizacion fichero).
-- [ ] macOS: abaratar la relectura sin caché de los ficheros pequeños: quitado el F_FULLFSYNC por fichero (rama macos-hfs); falta medir antes/después en la CI de comparativas (run 50758805143) y anotarlo en benchmarks.md.
+- [x] macOS: abaratar la relectura sin caché de los ficheros pequeños (sin el F_FULLFSYNC por fichero, el flujo verificado va a 0,9-1,4× del flujo sin verificar en la CI, antes 3-20×).
 
 ### Fase 3: interfaz y comodidad (5 semanas)
 - [ ] Sistema de diseño: tipografía, números tabulares, color de acento, claro y oscuro, y movimiento informativo.
