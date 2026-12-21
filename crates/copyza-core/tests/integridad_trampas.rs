@@ -395,7 +395,7 @@ impl SistemaFicheros for Cambiazo {
     fn estado(&self, ruta: &Path) -> Result<EstadoEntrada, ErrorIo> {
         let r = self.interior.estado(ruta);
         if ruta.parent() == Some(&self.sub.join("hondo"))
-            && ruta.file_name().is_some_and(|n| es_temporal(n))
+            && ruta.file_name().is_some_and(es_temporal)
             && !self.hecho.swap(true, Ordering::SeqCst)
         {
             let real = self.sub.with_file_name("sub-real");

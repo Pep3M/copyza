@@ -219,7 +219,8 @@ fn comprobar_agrupada(c: &Cuentas, maximo: u64) {
     // previsto. Fuera de eso, ni una sincronización por fichero.
     if c.fichero.load(Ordering::SeqCst) > 0 {
         assert_eq!(c.fichero_sin_lenta.load(Ordering::SeqCst), 0, "{}", c.ver());
-        assert!(c.avisos_lenta.load(Ordering::SeqCst) >= 1, "{}", c.ver());
+        // Un solo aviso por tarea, aunque haya varias lentas.
+        assert_eq!(c.avisos_lenta.load(Ordering::SeqCst), 1, "{}", c.ver());
     }
     assert_eq!(c.carpeta.load(Ordering::SeqCst), 0, "{}", c.ver());
     assert_eq!(c.fsync_pequenos.load(Ordering::SeqCst), 0, "{}", c.ver());

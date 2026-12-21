@@ -427,8 +427,12 @@ fn copiar(
         ctx,
         origenes: piezas.iter().map(|p| p.entrada.origen.clone()).collect(),
         tamanos: piezas.iter().map(|p| p.entrada.estado.tamano).collect(),
+        // Sin verificación ni manifiesto nadie usa la huella: no se calcula
+        // (al reanudar, sin huella anotada se compara con el destino).
         hashes: (0..n)
-            .map(|_| Some(nuevo_hash(opciones.algoritmo)))
+            .map(|_| {
+                (entregar || opciones.calcular_huellas).then(|| nuevo_hash(opciones.algoritmo))
+            })
             .collect(),
         contados: vec![0; n],
         primero: vec![true; n],
