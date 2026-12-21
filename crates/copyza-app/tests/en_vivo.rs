@@ -66,6 +66,31 @@ fn filas(ui: &VentanaPrincipal) -> Vec<TarjetaUi> {
     ui.get_tarjetas().iter().collect()
 }
 
+/// Lo que enseña la ventana, para el mensaje de un test que falla.
+fn diagnostico(ui: &VentanaPrincipal) -> String {
+    let tarjetas: Vec<String> = filas(ui)
+        .iter()
+        .map(|r| {
+            format!(
+                "[{} nivel {} «{}» terminada={} exportado=«{}»]",
+                r.id, r.nivel, r.estado, r.terminada, r.exportado
+            )
+        })
+        .collect();
+    let botones: Vec<String> = ElementQuery::from_root(ui)
+        .match_descendants()
+        .match_accessible_role(AccessibleRole::Button)
+        .find_all()
+        .iter()
+        .filter_map(|b| b.accessible_label().map(|l| l.to_string()))
+        .collect();
+    format!(
+        "tarjetas {tarjetas:?}; botones a la vista {botones:?}; pendientes {}; aviso «{}»",
+        ui.get_pendientes().row_count(),
+        ui.get_aviso()
+    )
+}
+
 /// El único botón con ese nombre, si está.
 fn boton(ui: &VentanaPrincipal, nombre: &str) -> Option<ElementHandle> {
     let mut v = ElementQuery::from_root(ui)
@@ -209,8 +234,9 @@ fn copia_con_pausa() {
                 }
             }
             4 => {
-                if fila.is_some_and(|r| r.exportado.contains("eventos guardados en")) {
-                    pulsar(ui, "Cerrar la tarjeta");
+                if fila.is_some_and(|r| r.exportado.contains("eventos guardados en"))
+                    && pulsar(ui, "Cerrar la tarjeta")
+                {
                     f.set(5);
                 }
             }
@@ -220,8 +246,9 @@ fn copia_con_pausa() {
     });
     assert!(
         ok,
-        "la copia con pausa no llegó al final (fase {})",
-        fase.get()
+        "la copia con pausa no llegó al final (fase {}): {}",
+        fase.get(),
+        diagnostico(&ui)
     );
     assert!(
         iguales(&origen, &destino.join("origen")),
@@ -302,8 +329,9 @@ fn dos_copias_al_mismo_hdd() {
     });
     assert!(
         ok,
-        "las dos copias al mismo HDD no llegaron al final (fase {})",
-        fase.get()
+        "las dos copias al mismo HDD no llegaron al final (fase {}): {}",
+        fase.get(),
+        diagnostico(&ui)
     );
     assert!(iguales(&a, &da.join("a")));
     assert!(iguales(&b, &db.join("b")));
@@ -376,8 +404,9 @@ fn pendiente_se_reanuda() {
     });
     assert!(
         ok,
-        "la copia pendiente no llegó al final (fase {})",
-        fase.get()
+        "la copia pendiente no llegó al final (fase {}): {}",
+        fase.get(),
+        diagnostico(&ui)
     );
     assert!(iguales(&origen, &destino.join("origen")));
     app.cerrar();

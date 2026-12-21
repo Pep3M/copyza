@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Historial de copias (fase3 §3.4 y §7.I): lista con búsqueda, detalle de cada
+// entrada, «Exportar informe» y «Borrar del historial». Los datos y las
+// órdenes van por el global `HistorialUi`, que conecta `src/historial.rs`
+// (`conectar()`), así que el panel vale dentro de cualquier ventana.
+//
+// Sin diálogos modales: exportar pide la carpeta con el diálogo del sistema
+// (asíncrono) y el resultado sale como aviso en línea.
+
+import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+// `ListView` tal cual: Slint 1.19.1 solo virtualiza un `for` cuyo padre es
+// exactamente un `ListView` (ver componentes/mod.slint).
+import { ListView } from "std-widgets.slint";
+
+export struct FilaHistorialUi {
+    clave: string,
+    titulo: string,
+    resumen: string,
+    fecha: string,
+    resultado: string,
+    // 0 completada, 1 con errores, 2 cancelada, 3 fallida.
+    estado: int,
+    // Todo en una frase, para el lector de pantalla.
+    accesible: string,
+}
+
+export struct DatoHistorialUi {
+    etiqueta: string,
+    valor: string,
+}
+
+export global HistorialUi {
+    // --- Lista ---
+    in property <[FilaHistorialUi]> filas;
+    in property <string> cuenta;
+    in property <bool> cargando: false;
+    in property <int> total: 0;
+    in-out property <string> busqueda;
+    // --- Aviso en línea (exportado, borrado, error al cargar) ---
+    in property <string> aviso;
+    in property <bool> aviso-error: false;
+    // --- Detalle de la entrada elegida («» = se ve la lista) ---
+    in property <string> elegida;
+    in property <string> detalle-titulo;
+    in property <[DatoHistorialUi]> detalle-datos;
+    in property <[string]> detalle-errores;
+    in property <string> detalle-errores-resumen;
+    in property <bool> detalle-manifiesto: false;
+
+    callback cargar();
+    callback buscar(string);
+    callback elegir(string);
+    callback volver();
+    callback exportar(string);
+    callback borrar(string);
+}
+
+// Campo de búsqueda: busca a cada tecla (en memoria, < 1 ms con 5 000).
+component CampoBusqueda {
+    in property <string> nombre;
+    in property <string> indicacion;
+    in-out property <string> texto <=> entrada.text;
+    callback cambiado(string);
+
+    height: 32px;
+    accessible-role: text-input;
+    accessible-label: nombre;
+    accessible-value: texto;
+    accessible-placeholder-text: indicacion;
+    accessible-action-set-value(v) => {
+        entrada.text = v;
+        root.cambiado(v);
+    }
+    forward-focus: entrada;
+
+    Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.fondo;
+        border-width: entrada.has-focus ? 2px : 1px;
+        border-color: entrada.has-focus ? Tema.foco : Tema.borde;
+        HorizontalLayout {
+            padding-left: Tema.e3;
+            padding-right: Tema.e3;
+            Rectangle {
+                entrada := TextInput {
+                    accessible-role: none;
+                    width: 100%;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    vertical-alignment: center;
+                    single-line: true;
+                    edited => { root.cambiado(self.text); }
+                }
+                if root.texto == "": Text {
+                    width: 100%;
+                    text: root.indicacion;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// Una fila de la lista: se abre con clic, Espacio o Intro, o con la acción
+// por defecto del lector de pantalla.
+component FilaHistorial {
+    in property <FilaHistorialUi> fila;
+    callback abrir(string);
+
+    height: 56px;
+    accessible-role: list-item;
+    accessible-label: fila.accesible;
+    accessible-action-default => { root.abrir(fila.clave); }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.abrir(fila.clave);
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tema.radio;
+            background: area.has-hover ? Tema.superficie-encima : transparent;
+            border-width: foco.has-focus ? 2px : 0px;
+            border-color: Tema.foco;
+            HorizontalLayout {
+                padding-left: Tema.e3;
+                padding-right: Tema.e3;
+                spacing: Tema.e3;
+                Rectangle {
+                    width: 4px;
+                    y: Tema.e2;
+                    height: parent.height - 2 * Tema.e2;
+                    border-radius: 2px;
+                    background: fila.estado == 0 ? Tema.exito
+                        : fila.estado == 1 ? Tema.aviso
+                        : fila.estado == 3 ? Tema.error : Tema.texto-secundario;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: fila.titulo;
+                        color: Tema.texto;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-normal;
+                        font-weight: Tema.peso-semi;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: fila.resumen;
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        overflow: elide;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: fila.fecha;
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        horizontal-alignment: right;
+                    }
+                    Text {
+                        text: fila.resultado;
+                        color: fila.estado == 0 ? Tema.exito
+                            : fila.estado == 1 ? Tema.aviso
+                            : fila.estado == 3 ? Tema.error : Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.abrir(fila.clave); }
+        }
+    }
+}
+
+// Panel del historial. Lo pone la ventana principal (sección «I: historial»
+// de app.slint) y lo cierra con `cerrar`.
+export component PanelHistorial {
+    callback cerrar();
+
+    accessible-role: groupbox;
+    accessible-label: @tr("Historial");
+    forward-focus: teclas;
+
+    teclas := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (HistorialUi.elegida != "") {
+                    HistorialUi.volver();
+                } else {
+                    root.cerrar();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            spacing: Tema.e3;
+
+            HorizontalLayout {
+                spacing: Tema.e2;
+                Text {
+                    text: @tr("Historial");
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-grande;
+                    font-weight: Tema.peso-semi;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: HistorialUi.cargando ? @tr("Cargando…") : HistorialUi.cuenta;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+                BotonIcono {
+                    icono: "✕";
+                    nombre: @tr("Cerrar el historial");
+                    pulsado => { root.cerrar(); }
+                }
+            }
+
+            if HistorialUi.aviso != "": AvisoEnLinea {
+                tipo: HistorialUi.aviso-error ? TipoAvisoUi.error : TipoAvisoUi.informacion;
+                texto: HistorialUi.aviso;
+            }
+
+            // --- Lista ---
+            if HistorialUi.elegida == "": VerticalLayout {
+                spacing: Tema.e3;
+                CampoBusqueda {
+                    nombre: @tr("Buscar en el historial");
+                    indicacion: @tr("Buscar por carpeta o disco…");
+                    texto <=> HistorialUi.busqueda;
+                    cambiado(t) => { HistorialUi.buscar(t); }
+                }
+                if HistorialUi.filas.length == 0 && !HistorialUi.cargando: Text {
+                    text: HistorialUi.total == 0
+                        ? @tr("Aún no hay copias en el historial.")
+                        : @tr("Ninguna copia encaja con la búsqueda.");
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    horizontal-alignment: center;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+                ListView {
+                    accessible-role: list;
+                    accessible-label: @tr("Copias del historial");
+                    vertical-stretch: 1;
+                    min-height: 120px;
+                    for f in HistorialUi.filas: FilaHistorial {
+                        fila: f;
+                        abrir(clave) => { HistorialUi.elegir(clave); }
+                    }
+                }
+            }
+
+            // --- Detalle ---
+            if HistorialUi.elegida != "": VerticalLayout {
+                spacing: Tema.e3;
+                HorizontalLayout {
+                    spacing: Tema.e2;
+                    BotonIcono {
+                        icono: "‹";
+                        nombre: @tr("Volver a la lista");
+                        pulsado => { HistorialUi.volver(); }
+                    }
+                    Text {
+                        text: HistorialUi.detalle-titulo;
+                        color: Tema.texto;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-grande;
+                        font-weight: Tema.peso-semi;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                }
+                for d in HistorialUi.detalle-datos: HorizontalLayout {
+                    spacing: Tema.e3;
+                    accessible-role: text;
+                    accessible-label: d.etiqueta + ": " + d.valor;
+                    Text {
+                        width: 140px;
+                        text: d.etiqueta;
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                    }
+                    Text {
+                        text: d.valor;
+                        color: Tema.texto;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+                if HistorialUi.detalle-errores.length > 0: Text {
+                    text: HistorialUi.detalle-errores-resumen;
+                    color: Tema.error;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    font-weight: Tema.peso-semi;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+                if HistorialUi.detalle-errores.length > 0: ListView {
+                    accessible-role: list;
+                    accessible-label: @tr("Errores de la copia");
+                    min-height: 80px;
+                    vertical-stretch: 1;
+                    for er in HistorialUi.detalle-errores: Text {
+                        text: er;
+                        color: Tema.texto;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        wrap: word-wrap;
+                        accessible-role: list-item;
+                        accessible-label: er;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Tema.e2;
+                    alignment: end;
+                    Boton {
+                        texto: @tr("Borrar del historial");
+                        pulsado => { HistorialUi.borrar(HistorialUi.elegida); }
+                    }
+                    Boton {
+                        texto: HistorialUi.detalle-manifiesto
+                            ? @tr("Exportar informe y manifiesto")
+                            : @tr("Exportar informe");
+                        principal: true;
+                        pulsado => { HistorialUi.exportar(HistorialUi.elegida); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Ventana suelta con el panel: la usan los tests sin pantalla del historial
+// (con la ventana principal haría falta montar toda la lista de copias).
+export component VentanaHistorial inherits Window {
+    title: @tr("Historial · Copyza");
+    default-font-family: Tema.familia;
+    background: Tema.fondo;
+    preferred-width: 560px;
+    preferred-height: 520px;
+    callback cerrar();
+
+    VerticalLayout {
+        padding: Tema.e5;
+        PanelHistorial {
+            cerrar => { root.cerrar(); }
+        }
+    }
+}

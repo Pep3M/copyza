@@ -13,6 +13,8 @@
 //! - [`textos`]: catálogo de textos desde los códigos del motor.
 //! - [`grafico`]: historia de la velocidad de los últimos 60 s y su trazo.
 //! - [`ajustes`]: `ajustes.json`, que nunca impide arrancar.
+//! - [`historial`]: lista, búsqueda, detalle e informe en texto del
+//!   historial de copias.
 //! - [`decisiones`]: conflictos y errores sin ventanas modales: qué decisión
 //!   y con qué alcance, la política recordada, la lista virtual del panel y
 //!   «Reintentar los fallidos».
@@ -25,6 +27,7 @@ pub mod decisiones;
 pub mod estado;
 pub mod formato;
 pub mod grafico;
+pub mod historial;
 pub mod puente;
 pub mod restante;
 pub mod textos;

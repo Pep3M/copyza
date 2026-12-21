@@ -30,6 +30,8 @@ slint-build.workspace = true
 copyza-core = { workspace = true, features = ["pruebas"] }
 tempfile.workspace = true
 i-slint-backend-testing.workspace = true
+# Tests del historial (paquete I): informes exportados.
+serde_json.workspace = true
 skrifa.workspace = true
 
 [lints]

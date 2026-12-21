@@ -7,6 +7,7 @@
 //! Lines, `copyza_core::VERSION_EVENTOS`).
 
 mod formato;
+mod historial;
 mod manifiesto;
 mod salida;
 mod senal;
@@ -155,6 +156,13 @@ enum OrdenCli {
     /// Lista las tareas pendientes de reanudar
     #[command(help_template = PLANTILLA, override_usage = "copyza list [OPCIONES]")]
     List(ArgsListar),
+    /// Copias terminadas (también las de la ventana) y sus informes
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza historial [OPCIONES] [TEXTO]...",
+        after_help = "Ejemplos:\n  copyza historial fotos usb\n  copyza historial --resultado con-errores --desde 2026-12-01\n  copyza historial --exportar 3f2a ~/informes"
+    )]
+    Historial(historial::ArgsHistorial),
 }
 
 /// Qué hacer si el destino ya existe y es distinto.
@@ -502,6 +510,7 @@ fn principal() -> u8 {
         OrdenCli::Verify(a) => verificar(a),
         OrdenCli::Resume(a) => reanudar(a),
         OrdenCli::List(a) => listar(&a),
+        OrdenCli::Historial(a) => historial::ejecutar(a),
     }
 }
 

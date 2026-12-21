@@ -38,7 +38,6 @@ export struct TarjetaUi {
     nombre-accesible: string,
     // «Copiando», «En pausa», «En cola: esperando al disco HDD»…
     estado: string,
-    fraccion: float,
     porcentaje: string,
     // «42 %» para el lector de pantalla.
     valor-barra: string,
@@ -176,6 +175,9 @@ component Linea {
 
 export component TarjetaCopia {
     in property <TarjetaUi> t;
+    // La fracción de la barra va aparte de `t`: cambia en cada tic y así no
+    // obliga a repintar toda la tarjeta (fase3 §1, CPU de la interfaz).
+    in property <float> fraccion;
 
     callback pausar(string);
     callback cancelar(string);
@@ -211,6 +213,9 @@ export component TarjetaCopia {
         }
 
         Tarjeta {
+            // Todo el ancho de la lista (fuera de un layout, iría centrada con
+            // su anchura preferida).
+            width: parent.width;
             titulo: root.t.nombre-accesible;
             desplegable: false;
 
@@ -224,6 +229,10 @@ export component TarjetaCopia {
                     font-size: Tema.texto-grande;
                     font-weight: Tema.peso-semi;
                     overflow: elide;
+                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                    min-width: 0px;
+                    preferred-width: 0px;
                     vertical-alignment: bottom;
                     horizontal-stretch: 1;
                 }
@@ -237,7 +246,11 @@ export component TarjetaCopia {
 
             BarraProgreso {
                 nombre: @tr("Progreso de la copia");
-                fraccion: root.t.fraccion;
+                fraccion: root.fraccion;
+                // Sin interpolar: a 10 tics por segundo el salto es pequeño y
+                // la animación obligaba a repintar sin parar (fase3 §1: nivel 1
+                // ≤ 2 % de CPU).
+                interpolar: false;
                 pausada: root.t.pausada || root.t.en-cola;
                 con-error: root.t.con-error;
                 valor-texto: root.t.valor-barra;
@@ -251,6 +264,10 @@ export component TarjetaCopia {
                     font-family: Tema.familia;
                     font-size: Tema.texto-normal;
                     overflow: elide;
+                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                    min-width: 0px;
+                    preferred-width: 0px;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     accessible-role: text;
@@ -291,6 +308,11 @@ export component TarjetaCopia {
                     font-family: Tema.familia;
                     font-size: Tema.texto-pequeno;
                     overflow: elide;
+                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
                     accessible-role: text;
                     accessible-label: @tr("Fichero actual: {}", root.t.fichero-actual);
                 }
@@ -365,7 +387,15 @@ export component TarjetaCopia {
                     color: Tema.texto-secundario;
                     font-family: Tema.familia;
                     font-size: Tema.texto-pequeno;
-                    wrap: word-wrap;
+                    // Lleva una ruta, larga y sin espacios: en una línea y cortada
+                    // (con el texto entero para el lector de pantalla), porque
+                    // partida desbarataba la disposición de la tarjeta.
+                    overflow: elide;
+                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
                     accessible-role: text;
                     accessible-label: root.t.exportado;
                 }

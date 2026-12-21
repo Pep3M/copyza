@@ -80,7 +80,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 
 ### Fase 3: interfaz y comodidad (5 semanas)
 - [x] Sistema de diseño: tipografía, números tabulares, color de acento, claro y oscuro, y movimiento informativo.
-- [ ] Ventana de copia con los niveles de información 0 a 3 desplegables.
+- [x] Ventana de copia con los niveles de información 0 a 3 desplegables.
 - [ ] Indicador de qué limita la copia y de la estrategia elegida, explicada en una frase.
 - [ ] Tiempo restante estabilizado y honesto.
 - [x] Panel de conflictos y errores no modal, con decisiones recordadas.

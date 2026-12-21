@@ -15,8 +15,8 @@
 // 1 000 conflictos cuestan lo mismo que 20. Van con el `ListView` de Slint tal
 // cual: el compilador solo virtualiza un `for` cuyo padre se llama
 // exactamente `ListView` (i-slint-compiler 1.19.1, object_tree.rs), así que
-// un componente que herede de él (como `ListaVirtual`) instancia todas las
-// filas. tests/conflictos.rs lo comprueba.
+// un componente que herede de él instancia todas las filas.
+// tests/conflictos.rs lo comprueba.
 //
 // Códigos de las decisiones (src/conflictos.rs, copyza_vista::decisiones):
 // 0 saltar, 1 reemplazar, 2 reemplazar si es más nuevo, 3 conservar ambos.
