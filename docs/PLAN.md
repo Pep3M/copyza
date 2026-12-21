@@ -58,7 +58,9 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Repartir el hash BLAKE3 de un fichero grande entre hilos para llegar al 90 % de dd hacia tmpfs.
 - [x] No calcular el hash al copiar cuando la verificación está desactivada.
 - [x] Emitir el aviso de sincronización lenta una sola vez por tarea.
-- [ ] Modo discreto con prioridad de E/S y CPU baja.
+- [x] Modo discreto con prioridad de E/S y CPU baja (Linux, macOS y Windows) y freno cuando otro programa usa el disco.
+- [ ] Modo discreto: que otro programa conserve el 70 % de su velocidad de lectura (hoy 51-69 %), frenando también sincronizaciones y metadatos.
+- [ ] Opción de la CLI para limitar la velocidad de copia (--limite).
 - [x] Estrategia y sincronización elegibles a mano (--estrategia, --sincronizacion) y medida de CPU en las comparativas.
 - [ ] Comparativas contra la línea base de la Fase 0 publicadas en docs/benchmarks.md.
 
