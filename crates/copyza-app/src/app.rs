@@ -314,6 +314,7 @@ impl App {
                 recordar,
                 reintentar,
                 idioma: self.idioma(),
+                zona: copyza_vista::fecha::Zona::Sistema,
             },
         );
     }

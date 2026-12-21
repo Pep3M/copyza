@@ -25,6 +25,7 @@
 pub mod ajustes;
 pub mod decisiones;
 pub mod estado;
+pub mod fecha;
 pub mod formato;
 pub mod grafico;
 pub mod historial;

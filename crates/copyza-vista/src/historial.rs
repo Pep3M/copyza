@@ -6,8 +6,7 @@
 //! La GUI carga el historial entero en el hilo de servicios
 //! ([`VistaHistorial::cargar`]) y busca en memoria ([`VistaHistorial::filtrar`]),
 //! que con 5 000 entradas tarda menos de un milisegundo en release. Las
-//! fechas van en UTC (el motor no tiene zona horaria; mostrar la hora local es
-//! trabajo pendiente) y lo dicen.
+//! fechas se escriben en la hora local de la [`Zona`] que se pasa.
 
 use std::fmt::Write as _;
 use std::io;
@@ -16,6 +15,7 @@ use std::path::{Path, PathBuf};
 use copyza_core::historial::Exportado;
 use copyza_core::{EnMemoria, EntradaHistorial, ErrorHistorial, Filtro, Historial, Resultado};
 
+use crate::fecha::{Zona, fecha_hora, fecha_hora_con_desfase};
 use crate::formato::{self, Idioma};
 use crate::textos;
 
@@ -28,17 +28,6 @@ fn t(idioma: Idioma, es: &'static str, en: &'static str) -> &'static str {
 
 const MS_DIA: i64 = 86_400_000;
 
-/// Fecha y hora en UTC: «21/12/2026 13:05» (es) o «2026-12-21 13:05» (en).
-pub fn fecha_hora(ms: i64, idioma: Idioma) -> String {
-    let (a, m, d) = civil(ms.div_euclid(MS_DIA));
-    let s = ms.rem_euclid(MS_DIA) / 1000;
-    let (h, min) = (s / 3600, (s / 60) % 60);
-    match idioma {
-        Idioma::Es => format!("{d:02}/{m:02}/{a:04} {h:02}:{min:02}"),
-        Idioma::En => format!("{a:04}-{m:02}-{d:02} {h:02}:{min:02}"),
-    }
-}
-
 /// Inicio del día `a-m-d` en ms desde 1970 (UTC), para los filtros de fecha.
 pub fn dia_ms(a: i64, m: i64, d: i64) -> i64 {
     let a = if m <= 2 { a - 1 } else { a };
@@ -47,19 +36,6 @@ pub fn dia_ms(a: i64, m: i64, d: i64) -> i64 {
     let dda = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
     let dde = ade * 365 + ade / 4 - ade / 100 + dda;
     (era * 146_097 + dde - 719_468) * MS_DIA
-}
-
-/// (año, mes, día) de unos días desde 1970 (algoritmo de Howard Hinnant).
-fn civil(dias: i64) -> (i64, i64, i64) {
-    let z = dias + 719_468;
-    let era = z.div_euclid(146_097);
-    let dde = z - era * 146_097;
-    let ade = (dde - dde / 1460 + dde / 36_524 - dde / 146_096) / 365;
-    let dda = dde - (365 * ade + ade / 4 - ade / 100);
-    let mp = (5 * dda + 2) / 153;
-    let d = dda - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (ade + era * 400 + i64::from(m <= 2), m, d)
 }
 
 /// Una fila de la lista del historial, ya con sus textos.
@@ -71,7 +47,7 @@ pub struct FilaHistorial {
     pub titulo: String,
     /// «1 234 ficheros · 3,4 GB · 1 min 20 s».
     pub resumen: String,
-    /// Fecha y hora de inicio (UTC).
+    /// Fecha y hora de inicio, en hora local.
     pub fecha: String,
     /// Resultado en palabras.
     pub resultado: String,
@@ -89,7 +65,7 @@ fn nombre(r: &Path) -> String {
 }
 
 /// La fila de una entrada.
-pub fn fila(e: &EntradaHistorial, idioma: Idioma) -> FilaHistorial {
+pub fn fila(e: &EntradaHistorial, idioma: Idioma, zona: Zona) -> FilaHistorial {
     let origen = match e.peticion.origenes.as_slice() {
         [uno] => nombre(&uno.0),
         v => match idioma {
@@ -123,9 +99,9 @@ pub fn fila(e: &EntradaHistorial, idioma: Idioma) -> FilaHistorial {
             (Idioma::En, _) => write!(resumen, " · {n} errors"),
         };
     }
-    let fecha = fecha_hora(i.inicio_ms, idioma);
+    let fecha = fecha_hora(i.inicio_ms, idioma, zona);
     let resultado = textos::resultado(i.resultado, idioma).to_owned();
-    let accesible = format!("{titulo}. {resultado}. {fecha} UTC. {resumen}");
+    let accesible = format!("{titulo}. {resultado}. {fecha}. {resumen}");
     FilaHistorial {
         clave: e.clave.clone(),
         titulo,
@@ -153,7 +129,7 @@ pub struct Detalle {
 }
 
 /// El detalle de una entrada.
-pub fn detalle(e: &EntradaHistorial, idioma: Idioma) -> Detalle {
+pub fn detalle(e: &EntradaHistorial, idioma: Idioma, zona: Zona) -> Detalle {
     let i = &e.informe;
     let p = &e.peticion;
     let mut datos: Vec<(String, String)> = Vec::new();
@@ -163,8 +139,8 @@ pub fn detalle(e: &EntradaHistorial, idioma: Idioma) -> Detalle {
         textos::resultado(i.resultado, idioma).to_owned(),
     );
     dato(
-        t(idioma, "Inicio (UTC)", "Started (UTC)"),
-        fecha_hora(i.inicio_ms, idioma),
+        t(idioma, "Inicio", "Started"),
+        fecha_hora_con_desfase(i.inicio_ms, idioma, zona),
     );
     dato(
         t(idioma, "Duración", "Duration"),
@@ -232,7 +208,7 @@ pub fn detalle(e: &EntradaHistorial, idioma: Idioma) -> Detalle {
         })
         .collect();
     Detalle {
-        titulo: fila(e, idioma).titulo,
+        titulo: fila(e, idioma, zona).titulo,
         datos,
         errores,
         errores_total: e.errores_total,
@@ -241,8 +217,8 @@ pub fn detalle(e: &EntradaHistorial, idioma: Idioma) -> Detalle {
 }
 
 /// Informe en texto legible, en el idioma de la interfaz.
-pub fn informe_texto(e: &EntradaHistorial, idioma: Idioma) -> String {
-    let d = detalle(e, idioma);
+pub fn informe_texto(e: &EntradaHistorial, idioma: Idioma, zona: Zona) -> String {
+    let d = detalle(e, idioma, zona);
     let mut s = String::new();
     let _ = writeln!(s, "Copyza · {}", d.titulo);
     let _ = writeln!(s, "{}", "=".repeat(d.titulo.chars().count() + 9));
@@ -304,10 +280,11 @@ pub fn exportar(
     e: &EntradaHistorial,
     carpeta: &Path,
     idioma: Idioma,
+    zona: Zona,
 ) -> Result<ExportadoVista, ErrorHistorial> {
     let Exportado { json, manifiesto } = h.exportar(e, carpeta)?;
     let texto = json.with_extension("txt");
-    std::fs::write(&texto, informe_texto(e, idioma)).map_err(|fuente: io::Error| {
+    std::fs::write(&texto, informe_texto(e, idioma, zona)).map_err(|fuente: io::Error| {
         ErrorHistorial::Io {
             ruta: texto.clone(),
             fuente,
@@ -377,8 +354,8 @@ impl VistaHistorial {
     }
 
     /// Las filas que pasan el filtro.
-    pub fn filas(&self, idioma: Idioma) -> Vec<FilaHistorial> {
-        self.visibles().map(|e| fila(e, idioma)).collect()
+    pub fn filas(&self, idioma: Idioma, zona: Zona) -> Vec<FilaHistorial> {
+        self.visibles().map(|e| fila(e, idioma, zona)).collect()
     }
 
     /// La entrada con esa clave.

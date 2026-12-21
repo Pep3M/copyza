@@ -30,6 +30,17 @@ blake3 = { version = "1.8.9", features = ["rayon"] }
 clap = { version = "4.6.10", features = ["derive"] }
 crossbeam-channel = "0.5.17"
 ctrlc = "3.5.4"
+# Zona horaria del sistema para las fechas de la interfaz (copyza-vista).
+# Solo lo necesario: la zona del sistema, /usr/share/zoneinfo en Unix y, en
+# Windows, que no la trae, la base de datos de zonas embebida (jiff-tzdb).
+# Lee TZ con std::env (sin carreras con otros hilos). chrono, que trae Slint,
+# está marcado como sin mantener (RUSTSEC-2026-0543).
+jiff = { version = "1.1.1", default-features = false, features = [
+    "std",
+    "tz-system",
+    "tzdb-zoneinfo",
+    "tzdb-bundle-platform",
+] }
 keepawake = "0.6.0"
 libc = "0.2.191"
 rayon-core = "1.13.0"
