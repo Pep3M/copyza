@@ -1591,6 +1591,7 @@ impl<'a> Planificador<'a> {
                 accion: Some(Accion::Renombrar),
                 llevado: Some(tamano),
                 fichero: true,
+                copiado: false,
                 evento: None,
             });
             return;
@@ -1644,6 +1645,7 @@ impl<'a> Planificador<'a> {
                         accion: Some(Accion::Renombrar),
                         llevado: Some(tamano),
                         fichero: true,
+                        copiado: false,
                         evento,
                     },
                 });
@@ -1719,6 +1721,7 @@ impl<'a> Planificador<'a> {
                 accion: Some(accion),
                 llevado: Some(tamano),
                 fichero: true,
+                copiado: false,
                 evento: None,
             });
             return;

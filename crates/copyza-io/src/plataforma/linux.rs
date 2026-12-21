@@ -382,6 +382,24 @@ pub(crate) fn vaciar_rango(
     }
 }
 
+/// `Dirty` más `Writeback` de `/proc/meminfo`, en bytes.
+pub(crate) fn bytes_sucios() -> Option<u64> {
+    sucios_de(&std::fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+fn sucios_de(meminfo: &str) -> Option<u64> {
+    let kb = |clave: &str| -> Option<u64> {
+        meminfo
+            .lines()
+            .find_map(|l| l.strip_prefix(clave))?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    };
+    Some((kb("Dirty:")? + kb("Writeback:")?) * 1024)
+}
+
 /// `sync_file_range(SYNC_FILE_RANGE_WRITE)` del fichero entero: arranca la
 /// escritura sin esperarla.
 pub(crate) fn adelantar_escritura(ruta: &Path) -> io::Result<()> {
@@ -400,6 +418,17 @@ pub(crate) fn adelantar_escritura(ruta: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sucios_de_meminfo() {
+        let m = "MemTotal:       28000000 kB\nDirty:             43796 kB\nWriteback:            24 kB\n";
+        assert_eq!(sucios_de(m), Some((43_796 + 24) * 1024));
+        assert_eq!(sucios_de("MemTotal: 1 kB\n"), None);
+        assert!(
+            bytes_sucios().is_some(),
+            "/proc/meminfo tiene Dirty y Writeback"
+        );
+    }
 
     /// En tmpfs no se reserva: reservar pondría a cero páginas de memoria que
     /// la copia va a escribir enseguida. Si `/dev/shm` no es tmpfs, no prueba

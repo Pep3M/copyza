@@ -125,6 +125,22 @@ pub struct MetricasMotor {
     /// sincronización agrupada).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cola_sincronizacion: Option<u32>,
+    /// Bytes que de verdad se copiaron (sin clonados, renombrados ni
+    /// saltados, que no cuestan tiempo por byte). `None` en una verificación
+    /// y en los eventos anteriores a la Fase 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes_copiados: Option<u64>,
+    /// Ficheros ya copiados que aún no cuentan en `ficheros_hechos` (falta
+    /// sincronizarlos, verificarlos o anotarlos).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ficheros_por_confirmar: Option<u64>,
+    /// Bytes copiados cuya verificación falta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes_por_verificar: Option<u64>,
+    /// Bytes copiados que siguen en la caché del sistema, sin llegar al
+    /// disco. Solo donde el sistema lo dice (Linux).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes_por_volcar: Option<u64>,
 }
 
 /// Progreso agregado. Se emite cada `intervalo_progreso_ms`.

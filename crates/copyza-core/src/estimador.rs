@@ -8,15 +8,27 @@
 //!
 //! Tres piezas:
 //!
-//! 1. **Modelo**: lo que queda tarda `a · bytes_restantes + b ·
-//!    ficheros_restantes`. Con ficheros grandes manda `a` (s/byte); con
-//!    pequeños, `b` (s/fichero); los clonados y renombrados, que mueven
-//!    bytes gratis, caen en `b`. `a` y `b` se ajustan por mínimos cuadrados
-//!    no negativos sobre incrementos de 1 s de tiempo activo, con olvido
-//!    exponencial (vida media de 20 s). Si los tres últimos incrementos se
-//!    salen del modelo por el mismo lado (un escalón de velocidad, la caché
-//!    SLC agotada), se olvida casi todo lo anterior: sin eso, con 20 s de
-//!    vida media, un escalón tardaría más de medio minuto en verse.
+//! 1. **Modelo**: todo lo que queda se mide en una sola unidad, el
+//!    **trabajo** (MiB equivalentes):
+//!
+//!    ```text
+//!    trabajo = bytes por copiar + bytes por volcar al disco
+//!            + ρ · bytes por verificar + κ · ficheros por terminar
+//!    ```
+//!
+//!    y tarda `c · trabajo`, con `c` (s por unidad) = tiempo activo / trabajo
+//!    hecho, con olvido exponencial (vida media de 40 s). Cuenta lo de
+//!    verdad hecho, no lo leído: con la caché de páginas la lectura va muy
+//!    por delante del disco, y lo que falta escribir (`bytes_por_volcar`), lo
+//!    que falta releer al verificar (`bytes_por_verificar`) y los ficheros
+//!    copiados sin anotar (`ficheros_por_confirmar`) siguen siendo trabajo.
+//!    Los bytes clonados, renombrados o saltados no cuestan por byte: la
+//!    parte de lo que falta que será copia de verdad se supone igual a la de
+//!    lo hecho. `ρ` y `κ` son fijos (un ajuste libre de coste por byte y por
+//!    fichero no se puede hacer: en casi todas las copias los dos avanzan
+//!    a la par). Si los tres últimos incrementos de 1 s se salen de `c` por
+//!    el mismo lado (×1,3), se olvida casi todo lo anterior (un escalón de
+//!    velocidad, la caché SLC agotada).
 //! 2. **Estabilizado**: el valor publicado baja un segundo por segundo. Solo
 //!    se corrige si la estimación del modelo se aleja más de un 10 % durante
 //!    3 s seguidos (5 s si es más del doble o menos de la mitad), y entonces
@@ -27,15 +39,17 @@
 //!    Una vez mostrado no se esconde por una muestra mala. Mientras la tarea
 //!    no avanza (pausa, cola, sin espacio, esperando decisiones) no hay
 //!    cuenta atrás: no se publica nada y ese tiempo no entra en el ajuste.
-//!
-//! La verificación no tiene término propio: los ficheros solo cuentan como
-//! hechos al confirmarse en el diario, ya verificados, así que el tramo final
-//! en el que solo se verifica lo cubre `b`.
 
 use std::time::Duration;
 
 /// Vida media del olvido, en segundos de tiempo activo.
-const VIDA_MEDIA_S: f64 = 20.0;
+const VIDA_MEDIA_S: f64 = 40.0;
+/// Coste de verificar un byte frente al de copiarlo (la relectura sin
+/// caché va más deprisa que la escritura).
+const RHO: f64 = 0.1;
+/// Coste fijo de un fichero, en MiB equivalentes (crear, sincronizar,
+/// renombrar y anotar).
+const KAPPA: f64 = 0.05;
 /// Duración de cada incremento del ajuste.
 const INCREMENTO_S: f64 = 1.0;
 /// Datos mínimos antes de publicar nada (salvo con el 2 % hecho).
@@ -83,6 +97,15 @@ pub struct EntradaEstimador {
     /// `false` si la tarea no avanza por algo ajeno a la copia: pausa, cola,
     /// sin espacio o esperando decisiones.
     pub activa: bool,
+    /// Bytes de verdad copiados (sin clonados, renombrados ni saltados). Sin
+    /// el dato, `bytes_hechos`.
+    pub bytes_copiados: Option<u64>,
+    /// Ficheros copiados que aún no cuentan en `ficheros_hechos`.
+    pub ficheros_por_confirmar: Option<u64>,
+    /// Bytes copiados por verificar.
+    pub bytes_por_verificar: Option<u64>,
+    /// Bytes copiados aún en la caché del sistema.
+    pub bytes_por_volcar: Option<u64>,
 }
 
 impl EntradaEstimador {
@@ -95,7 +118,38 @@ impl EntradaEstimador {
             ficheros_total: p.ficheros_total,
             total_definitivo: p.total_definitivo,
             activa: estado == crate::EstadoTarea::EnCurso,
+            bytes_copiados: p.motor.bytes_copiados,
+            ficheros_por_confirmar: p.motor.ficheros_por_confirmar,
+            bytes_por_verificar: p.motor.bytes_por_verificar,
+            bytes_por_volcar: p.motor.bytes_por_volcar,
         }
+    }
+
+    /// Trabajo hecho y por hacer (MiB equivalentes; ver el módulo).
+    #[allow(clippy::cast_precision_loss, reason = "basta con aproximar")]
+    fn trabajo(&self) -> (f64, f64) {
+        let mib = |b: u64| b as f64 / ESCALA_BYTES;
+        let hechos = self.bytes_hechos;
+        let copiados = self.bytes_copiados.unwrap_or(hechos).min(hechos);
+        let por_volcar = self.bytes_por_volcar.unwrap_or(0).min(copiados);
+        // Sin el dato (eventos de antes de la Fase 3), sin término de
+        // verificación.
+        let por_verificar = self.bytes_por_verificar.unwrap_or(0).min(copiados);
+        let ficheros = self.ficheros_hechos + self.ficheros_por_confirmar.unwrap_or(0);
+        let verificados = copiados.saturating_sub(por_verificar);
+        let hecho = mib(copiados - por_volcar) + RHO * mib(verificados) + KAPPA * ficheros as f64;
+        // De lo que falta, la parte que será copia de verdad, como en lo hecho.
+        let parte = if hechos == 0 {
+            1.0
+        } else {
+            copiados as f64 / hechos as f64
+        };
+        let por_copiar = parte * mib(self.bytes_total.saturating_sub(hechos));
+        let resto = por_copiar * (1.0 + RHO)
+            + mib(por_volcar)
+            + RHO * mib(por_verificar)
+            + KAPPA * self.ficheros_total.saturating_sub(ficheros) as f64;
+        (hecho, resto)
     }
 
     fn fraccion(&self) -> f64 {
@@ -123,85 +177,54 @@ pub struct Estimacion {
     pub restante_minimo_s: Option<u64>,
 }
 
-/// Sumas del ajuste por mínimos cuadrados ponderados de
-/// `Δt = a · Δbytes + b · Δficheros`.
+/// Sumas del ajuste `Δt = c · Δtrabajo` sobre incrementos de 1 s, con
+/// olvido.
 #[derive(Debug, Clone, Copy, Default)]
 struct Sumas {
+    /// Incrementos (con su peso).
+    n: f64,
+    /// Trabajo, tiempo y sus productos.
     w: f64,
-    bb: f64,
-    bf: f64,
-    ff: f64,
-    bt: f64,
-    ft: f64,
-    tt: f64,
     t: f64,
+    ww: f64,
+    wt: f64,
+    tt: f64,
     /// Tiempo con datos (s), sin olvido.
     datos_s: f64,
 }
 
 impl Sumas {
     fn olvidar(&mut self, factor: f64) {
+        self.n *= factor;
         self.w *= factor;
-        self.bb *= factor;
-        self.bf *= factor;
-        self.ff *= factor;
-        self.bt *= factor;
-        self.ft *= factor;
-        self.tt *= factor;
         self.t *= factor;
+        self.ww *= factor;
+        self.wt *= factor;
+        self.tt *= factor;
     }
 
-    fn sumar(&mut self, b: f64, f: f64, t: f64) {
-        self.w += 1.0;
-        self.bb += b * b;
-        self.bf += b * f;
-        self.ff += f * f;
-        self.bt += b * t;
-        self.ft += f * t;
-        self.tt += t * t;
+    fn sumar(&mut self, w: f64, t: f64) {
+        self.n += 1.0;
+        self.w += w;
         self.t += t;
+        self.ww += w * w;
+        self.wt += w * t;
+        self.tt += t * t;
         self.datos_s += t;
     }
 
-    /// Error cuadrático de `(a, b)`.
-    fn sse(&self, a: f64, b: f64) -> f64 {
-        (self.tt - 2.0 * (a * self.bt + b * self.ft)
-            + a * a * self.bb
-            + 2.0 * a * b * self.bf
-            + b * b * self.ff)
-            .max(0.0)
-    }
-
-    /// Mejor `(a, b)` con `a, b ≥ 0`, y su coeficiente de variación.
-    fn ajustar(&self) -> Option<(f64, f64, f64)> {
-        if self.w <= 0.0 || self.t <= 0.0 {
+    /// Segundos por unidad de trabajo (tiempo total entre trabajo total: los
+    /// incrementos sin avance cuentan) y coeficiente de variación de los
+    /// incrementos frente a esa recta.
+    fn ajustar(&self) -> Option<(f64, f64)> {
+        if self.n <= 0.0 || self.t <= 0.0 || self.w <= 0.0 {
             return None;
         }
-        let mut candidatos: Vec<(f64, f64)> = Vec::with_capacity(3);
-        // Un poco de regularización: con ficheros de tamaño parecido, bytes
-        // y ficheros son casi proporcionales y el sistema queda mal
-        // condicionado (cualquier punto de la recta predice lo mismo).
-        let r = 1e-9 * (self.bb + self.ff).max(1e-12);
-        let det = (self.bb + r) * (self.ff + r) - self.bf * self.bf;
-        if det > 0.0 {
-            let a = (self.bt * (self.ff + r) - self.ft * self.bf) / det;
-            let b = (self.ft * (self.bb + r) - self.bt * self.bf) / det;
-            if a >= 0.0 && b >= 0.0 {
-                candidatos.push((a, b));
-            }
-        }
-        if self.bb > 0.0 {
-            candidatos.push(((self.bt / self.bb).max(0.0), 0.0));
-        }
-        if self.ff > 0.0 {
-            candidatos.push((0.0, (self.ft / self.ff).max(0.0)));
-        }
-        let (a, b) = candidatos
-            .into_iter()
-            .min_by(|x, y| self.sse(x.0, x.1).total_cmp(&self.sse(y.0, y.1)))?;
-        let media = self.t / self.w;
-        let cv = (self.sse(a, b) / self.w).sqrt() / media.max(1e-9);
-        Some((a, b, cv))
+        let c = self.t / self.w;
+        let sse = (self.tt - 2.0 * c * self.wt + c * c * self.ww).max(0.0);
+        let media = self.t / self.n;
+        let cv = (sse / self.n).sqrt() / media.max(1e-9);
+        Some((c, cv))
     }
 }
 
@@ -210,8 +233,8 @@ impl Sumas {
 pub struct Estimador {
     /// Última muestra: instante (s) y contadores.
     ultima: Option<(f64, EntradaEstimador)>,
-    /// Incremento en curso: bytes, ficheros y tiempo activo.
-    pendiente: (f64, f64, f64),
+    /// Incremento en curso: trabajo y tiempo activo.
+    pendiente: (f64, f64),
     sumas: Sumas,
     /// Razones observado/previsto de los últimos incrementos.
     razones: [f64; 3],
@@ -249,17 +272,13 @@ impl Estimador {
             Some((t0, previa)) if previa.activa && e.activa && t > t0 => t - t0,
             _ => 0.0,
         };
+        let (hecho, resto) = e.trabajo();
         if let Some((_, previa)) = self.ultima
             && dt > 0.0
         {
-            #[allow(clippy::cast_precision_loss, reason = "basta con aproximar")]
-            {
-                self.pendiente.0 +=
-                    e.bytes_hechos.saturating_sub(previa.bytes_hechos) as f64 / ESCALA_BYTES;
-                self.pendiente.1 += e.ficheros_hechos.saturating_sub(previa.ficheros_hechos) as f64;
-            }
-            self.pendiente.2 += dt;
-            if self.pendiente.2 >= INCREMENTO_S {
+            self.pendiente.0 += (hecho - previa.trabajo().0).max(0.0);
+            self.pendiente.1 += dt;
+            if self.pendiente.1 >= INCREMENTO_S {
                 self.incremento();
             }
         }
@@ -278,12 +297,10 @@ impl Estimador {
         {
             *p = (*p - dt).max(0.0);
         }
-        let Some((a, b, cv)) = self.sumas.ajustar() else {
+        let Some((c, cv)) = self.sumas.ajustar() else {
             return self.publicar();
         };
-        #[allow(clippy::cast_precision_loss, reason = "basta con aproximar")]
-        let modelo = a * (e.bytes_total.saturating_sub(e.bytes_hechos) as f64 / ESCALA_BYTES)
-            + b * e.ficheros_total.saturating_sub(e.ficheros_hechos) as f64;
+        let modelo = c * resto;
         self.modelo = Some(modelo);
         match self.publicado {
             None => {
@@ -360,11 +377,16 @@ impl Estimador {
 
     /// Cierra el incremento pendiente y lo suma al ajuste.
     fn incremento(&mut self) {
-        let (b, f, t) = std::mem::take(&mut self.pendiente);
-        if let Some((a, k, _)) = self.sumas.ajustar() {
-            let previsto = a * b + k * f;
-            if previsto > 0.0 {
-                let razon = t / previsto;
+        let (w, t) = std::mem::take(&mut self.pendiente);
+        if let Some((c, _)) = self.sumas.ajustar() {
+            let previsto = c * w;
+            if t > 0.0 {
+                // Sin avance, el incremento es infinitamente lento.
+                let razon = if previsto > 0.0 {
+                    t / previsto
+                } else {
+                    f64::INFINITY
+                };
                 self.razones.rotate_left(1);
                 self.razones[2] = razon;
                 self.n_razones = (self.n_razones + 1).min(3);
@@ -378,7 +400,7 @@ impl Estimador {
             }
         }
         self.sumas.olvidar(0.5f64.powf(t / VIDA_MEDIA_S));
-        self.sumas.sumar(b, f, t);
+        self.sumas.sumar(w, t);
     }
 }
 
@@ -432,6 +454,7 @@ mod tests {
                     ficheros_total: self.total / self.tamano,
                     total_definitivo: true,
                     activa,
+                    ..EntradaEstimador::default()
                 };
                 let r = self.est.muestra(Duration::from_secs_f64(self.t), &e);
                 v.push((self.t, r));
@@ -556,30 +579,45 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ficheros_pequenos_mandan_por_fichero() {
-        // 100 000 ficheros de 1 KB a 5 000 ficheros/s: 20 s, aunque los bytes
-        // (100 MB a 5 MB/s) dirían lo mismo; se comprueba que con un
-        // clonado gigante en medio (bytes gratis) no se desploma.
+    /// 100 000 ficheros de 1 KB a 5 000 ficheros/s (20 s) y, a los
+    /// `t_clon` s, un fichero de 50 GB clonado de golpe (bytes gratis).
+    fn pequenos_con_clonado(t_clon: f64) -> Option<u64> {
         let mut est = Estimador::nuevo();
         let mut ultimo = None;
         for i in 1..=150u64 {
             let t = i as f64 * 0.1;
             let ficheros = (5_000.0 * t) as u64;
-            // A los 5 s se clona de golpe un fichero de 50 GB.
-            let extra = if t >= 5.0 { 50_000 * MB } else { 0 };
+            let extra = if t >= t_clon { 50_000 * MB } else { 0 };
             let e = EntradaEstimador {
                 bytes_hechos: ficheros * 1000 + extra,
                 bytes_total: 100_000 * 1000 + 50_000 * MB,
-                ficheros_hechos: ficheros + u64::from(t >= 5.0),
+                ficheros_hechos: ficheros + u64::from(t >= t_clon),
                 ficheros_total: 100_001,
                 total_definitivo: true,
                 activa: true,
+                bytes_copiados: Some(ficheros * 1000),
+                ..EntradaEstimador::default()
             };
             ultimo = est.muestra(Duration::from_secs_f64(t), &e).restante_s;
         }
-        let r = ultimo.expect("hay estimación");
+        ultimo
+    }
+
+    #[test]
+    fn ficheros_pequenos_mandan_por_fichero() {
+        // Con el clonado al principio (antes de publicar nada), los 50 GB no
+        // cuentan como trabajo: a los 15 s quedan ~5 s.
+        let r = pequenos_con_clonado(0.5).expect("hay estimación");
         assert!((4..=7).contains(&r), "a los 15 s quedan ~5 s: {r}");
+    }
+
+    #[test]
+    fn un_clonado_a_mitad_se_corrige_sin_saltos() {
+        // Si el clonado llega a mitad, antes nada dice que esos 50 GB no se
+        // copiarán: la estimación era muy alta y baja, sin saltos de más de
+        // ×1,5 por segundo, hacia lo que de verdad queda.
+        let r = pequenos_con_clonado(5.0).expect("hay estimación");
+        assert!(r < 60, "a los 15 s ya ha bajado mucho: {r}");
     }
 
     #[test]
@@ -598,6 +636,7 @@ mod tests {
                     ficheros_total: (b + 1000 * MB) / MB,
                     total_definitivo: false,
                     activa: true,
+                    ..EntradaEstimador::default()
                 },
             );
         }

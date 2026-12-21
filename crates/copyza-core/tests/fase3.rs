@@ -225,6 +225,29 @@ fn limita_el_limite_de_velocidad() {
         .filter(|e| matches!(&e.cuerpo, CuerpoEvento::Progreso(p) if p.restante_s.is_some()))
         .count();
     assert!(vistos > 0, "ningún progreso con restante_s");
+
+    // Y el trabajo pendiente de lo ya copiado, para el estimador.
+    let mut progresos = 0;
+    for e in &ev {
+        if let CuerpoEvento::Progreso(p) = &e.cuerpo {
+            progresos += 1;
+            let m = &p.motor;
+            let copiados = m.bytes_copiados.expect("bytes_copiados");
+            assert!(copiados <= p.bytes_hechos, "{m:?}");
+            assert!(
+                m.bytes_por_verificar.expect("por verificar") <= copiados,
+                "{m:?}"
+            );
+            assert!(
+                m.ficheros_por_confirmar.expect("por confirmar") <= 8,
+                "{m:?}"
+            );
+            if let Some(v) = m.bytes_por_volcar {
+                assert!(v <= copiados, "{m:?}");
+            }
+        }
+    }
+    assert!(progresos > 0);
 }
 
 #[test]
