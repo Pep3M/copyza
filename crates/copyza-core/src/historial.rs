@@ -573,6 +573,25 @@ impl Historial {
         }
     }
 
+    /// Anota varias entradas en una sola transacción (importar, pruebas de
+    /// rendimiento). No deja nada pendiente: si la base está ocupada, falla.
+    pub fn anotar_varias(&self, entradas: &[EntradaHistorial]) -> Result<(), ErrorHistorial> {
+        let base = self.abrir()?;
+        let tx = base.begin_write().map_err(bd)?;
+        let retencion = retencion_en(&tx)?;
+        {
+            let mut t = tx.open_table(tablas::ENTRADAS).map_err(bd)?;
+            for e in entradas {
+                let json = serde_json::to_vec(e)?;
+                t.insert(e.clave.as_str(), json.as_slice()).map_err(bd)?;
+            }
+        }
+        let podadas = podar(&tx, retencion)?;
+        tx.commit().map_err(bd)?;
+        self.borrar_manifiestos(&podadas);
+        Ok(())
+    }
+
     fn dejar_pendiente(&self, entrada: &EntradaHistorial) -> Result<PathBuf, ErrorHistorial> {
         let ruta = self
             .carpeta
