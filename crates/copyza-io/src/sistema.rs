@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use crate::plataforma;
 use crate::{
-    DiscoFisico, ErrorIo, EstadoEntrada, InfoVolumen, InformeMetadatos, OpcionesMetadatos,
-    Operacion, TipoEntrada,
+    DiscoFisico, ErrorIo, EstadoEntrada, IdVolumen, InfoVolumen, InformeMetadatos,
+    OpcionesMetadatos, Operacion, TipoEntrada,
 };
 
 /// Una entrada de una carpeta.
@@ -30,6 +30,17 @@ pub enum Reemplazo {
     /// MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH). En Windows quita
     /// antes el atributo de solo lectura del destino.
     Si,
+}
+
+/// Identidad de una carpeta: su volumen y su identificador en él (los de
+/// [`EstadoEntrada`]). Dos rutas con la misma identidad llevan a la misma
+/// carpeta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct IdentidadCarpeta {
+    /// Volumen ([`EstadoEntrada::volumen`]).
+    pub volumen: IdVolumen,
+    /// Identificador en el volumen ([`EstadoEntrada::id_fichero`]).
+    pub id_fichero: u128,
 }
 
 /// Qué hace [`SistemaFicheros::sincronizar_volumen`] en el volumen de una
@@ -87,6 +98,32 @@ pub trait SistemaFicheros: Send + Sync {
 
     /// Renombra dentro de un mismo volumen. Ver [`Reemplazo`].
     fn renombrar(&self, de: &Path, a: &Path, reemplazo: Reemplazo) -> Result<(), ErrorIo>;
+
+    /// Renombra el temporal `de` a su nombre final `a`, los dos en la misma
+    /// carpeta, **sin volver a resolver la ruta de la carpeta**: sobre un
+    /// descriptor de la carpeta abierto antes (Linux: `renameat2`; macOS:
+    /// `renameatx_np`) cuya identidad se comprobó al abrirlo y es `carpeta`.
+    /// Si alguien cambia después una carpeta de la ruta por un enlace, el
+    /// renombrado ocurre igual en la carpeta comprobada, nunca donde apunte
+    /// el enlace: no hay carrera entre comprobar y renombrar.
+    ///
+    /// `Ok(false)` si no lo puede garantizar: la carpeta abierta no es
+    /// `carpeta`, `de` no es un temporal del motor en la carpeta de `a`, la
+    /// plataforma no sabe hacerlo (Windows) o el sistema de ficheros no
+    /// admite el renombrado sin reemplazo sobre descriptores. Entonces no se
+    /// ha tocado nada y quien llama tiene que comprobar la ruta (§6.3 de la
+    /// Fase 1) y usar [`Self::renombrar`]. Es lo que hace la implementación
+    /// por defecto.
+    fn renombrar_en_carpeta(
+        &self,
+        de: &Path,
+        a: &Path,
+        carpeta: IdentidadCarpeta,
+        reemplazo: Reemplazo,
+    ) -> Result<bool, ErrorIo> {
+        let _ = (de, a, carpeta, reemplazo);
+        Ok(false)
+    }
 
     /// Borra un fichero o un enlace (no sigue enlaces).
     fn borrar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo>;
@@ -192,8 +229,8 @@ impl SistemaNativo {
 /// `true` si es el renombrado de un temporal del motor
 /// (`.copyza-<tarea>-<clave>.tmp`, siempre un fichero) a su nombre final en
 /// la misma carpeta: el único que no puede mover una carpeta y que no hace
-/// falta que vacíe la caché de descriptores de carpeta de Linux.
-#[cfg(target_os = "linux")]
+/// falta que vacíe la caché de descriptores de carpeta (Linux y macOS).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn es_temporal_a_su_nombre(de: &Path, a: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     de.parent() == a.parent()
@@ -263,7 +300,7 @@ impl SistemaFicheros for SistemaNativo {
     }
 
     fn renombrar(&self, de: &Path, a: &Path, reemplazo: Reemplazo) -> Result<(), ErrorIo> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if !es_temporal_a_su_nombre(de, a) {
             // Puede mover una carpeta: los descriptores de carpeta guardados
             // dejarían de corresponder a su ruta.
@@ -276,6 +313,28 @@ impl SistemaFicheros for SistemaNativo {
         .map_err(con(Operacion::Renombrar, a))
     }
 
+    fn renombrar_en_carpeta(
+        &self,
+        de: &Path,
+        a: &Path,
+        carpeta: IdentidadCarpeta,
+        reemplazo: Reemplazo,
+    ) -> Result<bool, ErrorIo> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            if !es_temporal_a_su_nombre(de, a) {
+                return Ok(false);
+            }
+            plataforma::renombrar_en_carpeta(de, a, carpeta, reemplazo == Reemplazo::Si)
+                .map_err(con(Operacion::Renombrar, a))
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            let _ = (de, a, carpeta, reemplazo);
+            Ok(false)
+        }
+    }
+
     fn borrar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo> {
         plataforma::borrar_fichero(ruta).map_err(con(Operacion::Borrar, ruta))
     }
@@ -284,7 +343,7 @@ impl SistemaFicheros for SistemaNativo {
         // macOS: `rmdir` borra los «._*» que encuentre (ver `plataforma`).
         #[cfg(target_os = "macos")]
         let r = plataforma::borrar_carpeta_vacia(ruta);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         plataforma::invalidar_carpetas();
         #[cfg(not(target_os = "macos"))]
         let r = fs::remove_dir(ruta);

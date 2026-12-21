@@ -619,6 +619,7 @@ impl BackendStd {
             via: Via::Flujo,
             datos_entregados: true,
             sincronizado: t.sincronizar,
+            tamano_destino: None,
         })
     }
 
@@ -661,6 +662,7 @@ impl BackendStd {
             via: Via::LecturaConCache,
             datos_entregados: true,
             sincronizado: false,
+            tamano_destino: None,
         })
     }
 }

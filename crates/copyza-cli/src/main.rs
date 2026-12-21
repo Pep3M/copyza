@@ -326,6 +326,13 @@ struct ArgsCopia {
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=256))]
     hilos: Option<u32>,
 
+    /// Velocidad máxima de copia, por segundo: 50M, 1,5G (o 1.5G), 800K o bytes sin
+    /// sufijo. Unidades del SI, como el resto de la salida (1M = 1 000 000 bytes); con
+    /// «i», binarias (1Mi = 1 048 576). Se puede añadir B y /s (50MB/s). Lo clonado y
+    /// lo renombrado no mueven datos y no cuentan
+    #[arg(long, value_name = "VELOCIDAD", value_parser = formato::velocidad_desde_texto)]
+    limite: Option<u64>,
+
     /// Copiar lo que apuntan los enlaces simbólicos en lugar de los enlaces
     #[arg(long)]
     seguir_enlaces: bool,
@@ -535,7 +542,14 @@ fn error_de_uso(e: &clap::Error) -> u8 {
                 format!("valor no válido «{valor}» para {arg} (válidos: {validos})")
             }
         }
-        ErrorKind::ValueValidation => format!("valor no válido «{valor}» para {arg}"),
+        // Los analizadores propios explican qué esperan; los de clap, no (y
+        // en inglés).
+        ErrorKind::ValueValidation => match std::error::Error::source(&e)
+            .and_then(|c| c.downcast_ref::<formato::ValorNoValido>())
+        {
+            Some(causa) => format!("valor no válido «{valor}» para {arg}: {causa}"),
+            None => format!("valor no válido «{valor}» para {arg}"),
+        },
         ErrorKind::MissingRequiredArgument => format!("faltan argumentos: {arg}"),
         ErrorKind::TooFewValues | ErrorKind::WrongNumberOfValues => {
             format!("faltan o sobran argumentos en {arg}")
@@ -627,6 +641,7 @@ fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
         estrategia: a.avanzadas.estrategia.into(),
         orden_fisico: a.avanzadas.orden_fisico.into(),
         discreto: a.avanzadas.discreto,
+        limite_bytes_s: a.limite,
         ..copyza_core::Opciones::default()
     };
     if let Some(s) = a.avanzadas.sincronizacion {

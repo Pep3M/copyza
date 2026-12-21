@@ -49,7 +49,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Cola automática por disco físico: encadenar en el mismo disco y paralelizar entre discos distintos.
 - [x] Camino rápido por fichero: caché de carpetas abiertas y metadatos por descriptor (io_uring medido y descartado, menos del 5 % de mejora).
 - [x] Quitar las comprobaciones statx repetidas: de 17,9 a 13,9 llamadas por fichero y de 9 000 a 12 900 ficheros pequeños/s.
-- [ ] Renombrar por descriptor de carpeta (renameat2) para bajar de 12 llamadas por fichero y acercarse a 20 000 ficheros/s.
+- [x] Renombrar por descriptor de carpeta (renameat2) y tamaño del temporal desde el backend: de 13,9 a 11,9 llamadas por fichero; 12 300 ficheros pequeños/s (el techo es Btrfs, no las llamadas).
 - [x] Mostrar en la CLI «En cola» cuando otra copia usa el mismo disco.
 - [x] Orden físico de lectura en HDD (FIEMAP, F_LOG2PHYS_EXT y FSCTL_GET_RETRIEVAL_POINTERS), sin coste en NVMe.
 - [ ] Medir el orden físico en un HDD real del usuario (meta: 1,5 veces más rápido en ficheros pequeños).
@@ -60,7 +60,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Emitir el aviso de sincronización lenta una sola vez por tarea.
 - [x] Modo discreto con prioridad de E/S y CPU baja (Linux, macOS y Windows) y freno cuando otro programa usa el disco.
 - [ ] Modo discreto: que otro programa conserve el 70 % de su velocidad de lectura (hoy 51-69 %), frenando también sincronizaciones y metadatos.
-- [ ] Opción de la CLI para limitar la velocidad de copia (--limite).
+- [x] Opción de la CLI para limitar la velocidad de copia (--limite).
 - [x] Estrategia y sincronización elegibles a mano (--estrategia, --sincronizacion) y medida de CPU en las comparativas.
 - [ ] Comparativas contra la línea base de la Fase 0 publicadas en docs/benchmarks.md.
 

@@ -16,6 +16,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+mod carpetas;
+
+pub(crate) use carpetas::{invalidar_carpetas, renombrar_en_carpeta};
+
 use super::LecturaAbierta;
 use super::unix::{anotar, aplicar_fechas, aplicar_permisos, aplicar_propietario};
 pub(crate) use super::unix::{

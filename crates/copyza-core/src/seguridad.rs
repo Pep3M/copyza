@@ -22,12 +22,18 @@
 //! misma carpeta. Si un componente intermedio pasa a ser un enlace, la ruta
 //! lleva a otra carpeta (otra identidad) y se vuelve a recorrer entera. Ver
 //! «Comprobaciones de enlaces» en `docs/investigacion/07-camino-por-fichero.md`.
+//!
+//! Para renombrar el temporal, la identidad recordada basta sin ese `lstat`:
+//! el verificador renombra sobre un descriptor de la carpeta cuya identidad
+//! se comprueba al abrirlo ([`CarpetasComprobadas::recordada`] y
+//! `SistemaFicheros::renombrar_en_carpeta`). Ver «Renombrar por descriptor de
+//! carpeta» en la misma investigación.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
-use copyza_io::{EstadoEntrada, IdVolumen, SistemaFicheros, TipoEntrada};
+use copyza_io::{EstadoEntrada, IdentidadCarpeta, SistemaFicheros, TipoEntrada};
 
 use crate::{ErrorCopia, Etapa, TipoError};
 
@@ -78,13 +84,13 @@ pub(crate) fn primera_no_carpeta(
     recorrer(sistema, base, carpeta).err()
 }
 
-/// Identidad de una carpeta: su volumen y su identificador en él.
-type Identidad = (IdVolumen, u128);
-
 /// Identidad de una entrada, si es una carpeta y el sistema da un
 /// identificador (no todos lo dan: entonces no se recuerda).
-fn identidad(e: &EstadoEntrada) -> Option<Identidad> {
-    (e.tipo == TipoEntrada::Carpeta && e.id_fichero != 0).then_some((e.volumen, e.id_fichero))
+fn identidad(e: &EstadoEntrada) -> Option<IdentidadCarpeta> {
+    (e.tipo == TipoEntrada::Carpeta && e.id_fichero != 0).then_some(IdentidadCarpeta {
+        volumen: e.volumen,
+        id_fichero: e.id_fichero,
+    })
 }
 
 /// Recorre con `lstat` cada componente de `carpeta` por debajo de `base`.
@@ -96,7 +102,7 @@ fn recorrer(
     sistema: &dyn SistemaFicheros,
     base: &Path,
     carpeta: &Path,
-) -> Result<Option<Identidad>, NoEsCarpeta> {
+) -> Result<Option<IdentidadCarpeta>, NoEsCarpeta> {
     let Ok(resto) = carpeta.strip_prefix(base) else {
         return Ok(None);
     };
@@ -134,7 +140,7 @@ const CARPETAS_RECORDADAS: usize = 4096;
 /// recorre otra vez entera, que es lo que decide.
 #[derive(Default)]
 pub(crate) struct CarpetasComprobadas {
-    carpetas: RwLock<HashMap<PathBuf, Identidad>>,
+    carpetas: RwLock<HashMap<PathBuf, IdentidadCarpeta>>,
 }
 
 impl CarpetasComprobadas {
@@ -146,13 +152,7 @@ impl CarpetasComprobadas {
         base: &Path,
         carpeta: &Path,
     ) -> Option<NoEsCarpeta> {
-        let recordada = self
-            .carpetas
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(carpeta)
-            .copied();
-        if let Some(id) = recordada {
+        if let Some(id) = self.recordada(carpeta) {
             if sistema
                 .estado(carpeta)
                 .is_ok_and(|e| identidad(&e) == Some(id))
@@ -163,13 +163,10 @@ impl CarpetasComprobadas {
         }
         match recorrer(sistema, base, carpeta) {
             Err(x) => Some(x),
-            // Con un solo componente, recorrer ya cuesta un `lstat`: no se
-            // gana nada recordándola.
-            Ok(Some(id))
-                if carpeta
-                    .strip_prefix(base)
-                    .is_ok_and(|r| r.components().nth(1).is_some()) =>
-            {
+            // También con un solo componente (recorrer cuesta lo mismo que
+            // comprobarla recordada): el renombrado por descriptor necesita
+            // su identidad.
+            Ok(Some(id)) => {
                 let mut carpetas = self.escribir();
                 if carpetas.len() >= CARPETAS_RECORDADAS {
                     carpetas.clear();
@@ -177,11 +174,24 @@ impl CarpetasComprobadas {
                 carpetas.insert(carpeta.to_path_buf(), id);
                 None
             }
-            Ok(_) => None,
+            Ok(None) => None,
         }
     }
 
-    fn escribir(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<PathBuf, Identidad>> {
+    /// Identidad con la que se recuerda `carpeta` (recorrida entera sin
+    /// enlaces), sin mirar el sistema de ficheros. Solo sirve para actuar
+    /// sobre un descriptor de la carpeta cuya identidad se compruebe igual
+    /// (`SistemaFicheros::renombrar_en_carpeta`); para actuar por ruta hay
+    /// que usar [`Self::primera_no_carpeta`].
+    pub(crate) fn recordada(&self, carpeta: &Path) -> Option<IdentidadCarpeta> {
+        self.carpetas
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(carpeta)
+            .copied()
+    }
+
+    fn escribir(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<PathBuf, IdentidadCarpeta>> {
         self.carpetas
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

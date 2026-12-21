@@ -2,6 +2,7 @@
 
 //! Números, tamaños y tiempos para la salida humana, al estilo español: coma
 //! decimal y espacio como separador de miles (`1 234`, `1,4 GB`, `2 min 5 s`).
+//! Y, al revés, velocidades escritas por el usuario (`--limite 50M`).
 
 /// Entero con espacio como separador de miles: `1234567` → `1 234 567`.
 pub fn entero(n: u64) -> String {
@@ -93,9 +94,137 @@ pub fn recortar_inicio(texto: &str, max: usize) -> String {
     s
 }
 
+/// Valor de una opción que no se entiende, con la explicación para el
+/// usuario (los analizadores propios de la CLI; el mensaje de error de uso lo
+/// muestra tras «valor no válido»).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValorNoValido(pub String);
+
+impl std::fmt::Display for ValorNoValido {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ValorNoValido {}
+
+/// Velocidad en bytes por segundo escrita por el usuario (`--limite`): un
+/// número (con punto o coma decimal) y un sufijo opcional `K`, `M`, `G` o
+/// `T`, en unidades del SI como el resto de la salida (`50M` = 50 000 000
+/// bytes/s), o binarias con `i` (`50Mi` = 50 × 1 048 576). Admite `B` y `/s`
+/// detrás (`50MB/s`) y mayúsculas o minúsculas. Tiene que ser mayor que cero.
+pub fn velocidad_desde_texto(texto: &str) -> Result<u64, ValorNoValido> {
+    let mal = || {
+        ValorNoValido(
+            "no es una velocidad: escribe un número con un sufijo opcional K, M, G o T (por \
+             ejemplo 50M, 1,5G o 800K)"
+                .to_owned(),
+        )
+    };
+    let mut s = texto.trim().to_lowercase();
+    for fin in ["/s", "b"] {
+        if let Some(sin) = s.strip_suffix(fin) {
+            s = sin.trim_end().to_owned();
+        }
+    }
+    let binaria = match s.strip_suffix('i') {
+        Some(sin) => {
+            s = sin.to_owned();
+            true
+        }
+        None => false,
+    };
+    let exponente = match s.chars().last() {
+        Some('k') => 1,
+        Some('m') => 2,
+        Some('g') => 3,
+        Some('t') => 4,
+        _ if binaria => return Err(mal()),
+        _ => 0,
+    };
+    if exponente > 0 {
+        s.pop();
+    }
+    let numero = s.trim_end().replace(',', ".");
+    if numero.is_empty()
+        || !numero.chars().all(|c| c.is_ascii_digit() || c == '.')
+        || numero.matches('.').count() > 1
+        || !numero.chars().any(|c| c.is_ascii_digit())
+    {
+        return Err(mal());
+    }
+    let x: f64 = numero.parse().map_err(|_| mal())?;
+    let base: f64 = if binaria { 1024.0 } else { 1000.0 };
+    let bytes = (x * base.powi(exponente)).round();
+    if bytes < 1.0 {
+        return Err(ValorNoValido(
+            "el límite tiene que ser mayor que cero".to_owned(),
+        ));
+    }
+    // Más de 18 EB/s no es un límite: se rechaza en lugar de saturar.
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "comprobado el rango justo antes"
+    )]
+    let bytes = (bytes < u64::MAX as f64).then_some(bytes as u64);
+    if let Some(bytes) = bytes {
+        Ok(bytes)
+    } else {
+        Err(ValorNoValido("el límite es demasiado grande".to_owned()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn velocidades_validas() {
+        for (texto, bytes) in [
+            ("1234", 1234),
+            ("50M", 50_000_000),
+            ("50m", 50_000_000),
+            ("50MB", 50_000_000),
+            ("50MB/s", 50_000_000),
+            ("50 MB/s", 50_000_000),
+            ("1.5G", 1_500_000_000),
+            ("1,5G", 1_500_000_000),
+            ("800K", 800_000),
+            ("800k", 800_000),
+            ("2T", 2_000_000_000_000),
+            ("2Mi", 2 * 1_048_576),
+            ("2MiB/s", 2 * 1_048_576),
+            ("0.5Ki", 512),
+            ("100B", 100),
+        ] {
+            assert_eq!(velocidad_desde_texto(texto), Ok(bytes), "{texto}");
+        }
+    }
+
+    #[test]
+    fn velocidades_no_validas() {
+        for texto in [
+            "",
+            "abc",
+            "M",
+            "5X",
+            "-5M",
+            "1.2.3M",
+            "5Mx",
+            "i",
+            "5i",
+            "0",
+            "0M",
+            "0,0001",
+            "1e3",
+            "∞",
+            "99999999999T",
+        ] {
+            assert!(velocidad_desde_texto(texto).is_err(), "{texto}");
+        }
+    }
 
     #[test]
     fn enteros_con_miles() {

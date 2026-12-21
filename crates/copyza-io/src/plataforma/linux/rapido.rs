@@ -13,6 +13,10 @@
 //!   `fsetxattr`, `fchmod`, `futimens`), y solo lo necesario: los xattrs se
 //!   listan con un `flistxattr` (vacío en el caso normal) y se piden solo
 //!   los que se van a copiar.
+//! - El temporal se renombra a su nombre final con `renameat2` sobre el
+//!   descriptor de su carpeta, después de comprobar una vez (por carpeta y
+//!   hilo) que el descriptor es la carpeta que el motor comprobó (ver
+//!   [`renombrar_en_carpeta`]).
 
 use std::cell::RefCell;
 use std::ffi::OsStr;
@@ -24,12 +28,14 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rustix::fs::{AtFlags, CWD, Mode, OFlags, Timespec, Timestamps, XattrFlags};
+use rustix::fs::{
+    AtFlags, CWD, Mode, OFlags, RenameFlags, StatxFlags, Timespec, Timestamps, XattrFlags,
+};
 use rustix::io::Errno;
 
 use super::super::unix::anotar;
 use super::es_root;
-use crate::{InformeMetadatos, OpcionesMetadatos, ParteMetadatos};
+use crate::{IdVolumen, IdentidadCarpeta, InformeMetadatos, OpcionesMetadatos, ParteMetadatos};
 
 /// Carpetas abiertas por hilo. Pocas: los lotes llegan agrupados por carpeta
 /// (orden del escáner) y así no se gastan descriptores (16 por hilo).
@@ -52,6 +58,10 @@ struct Carpeta {
     /// Si un fichero creado aquí con `modo` queda con `modo & !umask` (ver
     /// [`modo_fiable`]). Se calcula la primera vez que hace falta.
     modo_fiable: Option<bool>,
+    /// Identidad de la carpeta a la que apunta `fd` (`None` si no se pudo
+    /// saber). Se calcula la primera vez que hace falta: es la del
+    /// descriptor, que no cambia aunque cambie la ruta.
+    identidad: Option<Option<IdentidadCarpeta>>,
 }
 
 thread_local! {
@@ -102,6 +112,13 @@ impl CacheCarpetas {
     /// enlaces legítimos (`/home` → `/var/home`), y lo de debajo ya lo
     /// comprueba el motor con `lstat` antes de cada fichero (§6.3 de fase1).
     fn carpeta(&mut self, ruta: &Path) -> Option<BorrowedFd<'_>> {
+        let i = self.abrir(ruta)?;
+        Some(self.entradas[i].fd.as_fd())
+    }
+
+    /// Lo mismo que [`Self::carpeta`], con el índice de la carpeta (la
+    /// última de `entradas`).
+    fn abrir(&mut self, ruta: &Path) -> Option<usize> {
         let i = match self.buscar(ruta) {
             Some(i) => i,
             None => {
@@ -129,6 +146,7 @@ impl CacheCarpetas {
                     ruta: ruta.to_path_buf(),
                     fd,
                     modo_fiable: None,
+                    identidad: None,
                 });
                 self.entradas.len() - 1
             }
@@ -137,8 +155,82 @@ impl CacheCarpetas {
             let e = self.entradas.remove(i);
             self.entradas.push(e);
         }
-        self.entradas.last().map(|c| c.fd.as_fd())
+        Some(self.entradas.len() - 1)
     }
+}
+
+/// Identidad (volumen e inodo) de la carpeta a la que apunta `fd`, calculada
+/// igual que la de [`super::estado`] (`statx`; el volumen con `makedev`, como
+/// `MetadataExt::dev`). `None` si no es una carpeta o no se puede saber.
+fn identidad_de(fd: BorrowedFd<'_>) -> Option<IdentidadCarpeta> {
+    let s = rustix::fs::statx(
+        fd,
+        "",
+        AtFlags::EMPTY_PATH,
+        StatxFlags::TYPE | StatxFlags::INO,
+    )
+    .ok()?;
+    (u32::from(s.stx_mode) & libc::S_IFMT == libc::S_IFDIR).then(|| IdentidadCarpeta {
+        volumen: IdVolumen(rustix::fs::makedev(s.stx_dev_major, s.stx_dev_minor)),
+        id_fichero: u128::from(s.stx_ino),
+    })
+}
+
+/// Renombra el temporal `de` a `a` (los dos en la misma carpeta) con
+/// `renameat2` sobre el descriptor de la carpeta de la caché, si ese
+/// descriptor es la carpeta `carpeta` (la que comprobó el motor). La ruta de
+/// la carpeta no se vuelve a resolver: aunque alguien la cambie por un
+/// enlace después de abrirla, el renombrado ocurre en la carpeta comprobada.
+///
+/// Abrir la carpeta (si no está en la caché del hilo) y comprobar su
+/// identidad cuesta un `openat` y un `statx` por carpeta y hilo; después,
+/// solo el `renameat2`.
+///
+/// `Ok(false)` sin tocar nada si no se puede garantizar: el descriptor es de
+/// otra carpeta (se olvida, para abrirla otra vez la próxima), la carpeta no
+/// se puede abrir o el sistema de ficheros no admite `RENAME_NOREPLACE`.
+pub(crate) fn renombrar_en_carpeta(
+    de: &Path,
+    a: &Path,
+    carpeta: IdentidadCarpeta,
+    reemplazar: bool,
+) -> io::Result<bool> {
+    let (Some(madre), Some(nombre_de), Some(nombre_a)) =
+        (a.parent(), de.file_name(), a.file_name())
+    else {
+        return Ok(false);
+    };
+    if de.parent() != Some(madre) || !madre.is_absolute() {
+        return Ok(false);
+    }
+    CARPETAS.with(|c| {
+        let mut c = c.borrow_mut();
+        let Some(i) = c.abrir(madre) else {
+            return Ok(false);
+        };
+        let identidad = {
+            let e = &mut c.entradas[i];
+            *e.identidad
+                .get_or_insert_with(|| identidad_de(e.fd.as_fd()))
+        };
+        if identidad != Some(carpeta) {
+            c.entradas.remove(i);
+            return Ok(false);
+        }
+        let dir = c.entradas[i].fd.as_fd();
+        let r = if reemplazar {
+            rustix::fs::renameat(dir, nombre_de, dir, nombre_a)
+        } else {
+            rustix::fs::renameat_with(dir, nombre_de, dir, nombre_a, RenameFlags::NOREPLACE)
+        };
+        match r {
+            Ok(()) => Ok(true),
+            // Sin RENAME_NOREPLACE (algunos sistemas de red o FUSE): lo
+            // resuelve el renombrado por ruta, con sus alternativas.
+            Err(Errno::INVAL | Errno::OPNOTSUPP | Errno::NOSYS) if !reemplazar => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    })
 }
 
 /// Llama a `f` con el descriptor de la carpeta de `ruta` y su último

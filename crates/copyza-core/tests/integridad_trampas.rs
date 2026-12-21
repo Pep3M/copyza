@@ -25,8 +25,8 @@ use copyza_core::{
     Verificacion, es_temporal,
 };
 use copyza_io::{
-    EntradaCarpeta, ErrorIo, EstadoEntrada, InfoVolumen, InformeMetadatos, OpcionesMetadatos,
-    Reemplazo, SincronizacionVolumen, SistemaFicheros,
+    EntradaCarpeta, ErrorIo, EstadoEntrada, IdentidadCarpeta, InfoVolumen, InformeMetadatos,
+    OpcionesMetadatos, Reemplazo, SincronizacionVolumen, SistemaFicheros,
 };
 
 /// El contenido `contenido` se puede leer en `o/rel`, en `d/rel` o (por
@@ -382,8 +382,10 @@ fn destino_ruta_que_es_un_enlace_al_origen() {
 }
 
 /// Sistema nativo que, la primera vez que el verificador mira un temporal de
-/// `hondo`, cambia la carpeta intermedia `sub` (ya comprobada y recordada)
-/// por un enlace a una carpeta ajena con otra `hondo` dentro.
+/// `hondo` o va a renombrarlo, cambia la carpeta intermedia `sub` (ya
+/// comprobada y recordada) por un enlace a una carpeta ajena con otra
+/// `hondo` dentro. No sabe renombrar por descriptor de carpeta (como
+/// Windows): el verificador tiene que comprobar la ruta.
 struct Cambiazo {
     interior: Arc<dyn SistemaFicheros>,
     sub: PathBuf,
@@ -391,18 +393,34 @@ struct Cambiazo {
     hecho: AtomicBool,
 }
 
-impl SistemaFicheros for Cambiazo {
-    fn estado(&self, ruta: &Path) -> Result<EstadoEntrada, ErrorIo> {
-        let r = self.interior.estado(ruta);
-        if ruta.parent() == Some(&self.sub.join("hondo"))
-            && ruta.file_name().is_some_and(es_temporal)
+impl Cambiazo {
+    fn cambiar_si_toca(&self, temporal: &Path) {
+        if temporal.parent() == Some(&self.sub.join("hondo"))
+            && temporal.file_name().is_some_and(es_temporal)
             && !self.hecho.swap(true, Ordering::SeqCst)
         {
             let real = self.sub.with_file_name("sub-real");
             fs::rename(&self.sub, real).expect("apartar sub");
             symlink(&self.ajena, &self.sub).expect("enlace");
         }
+    }
+}
+
+impl SistemaFicheros for Cambiazo {
+    fn estado(&self, ruta: &Path) -> Result<EstadoEntrada, ErrorIo> {
+        let r = self.interior.estado(ruta);
+        self.cambiar_si_toca(ruta);
         r
+    }
+    fn renombrar_en_carpeta(
+        &self,
+        de: &Path,
+        _a: &Path,
+        _carpeta: IdentidadCarpeta,
+        _r: Reemplazo,
+    ) -> Result<bool, ErrorIo> {
+        self.cambiar_si_toca(de);
+        Ok(false)
     }
     fn listar(&self, c: &Path) -> Result<Vec<EntradaCarpeta>, ErrorIo> {
         self.interior.listar(c)
@@ -474,8 +492,9 @@ fn carpeta_intermedia_cambiada_por_un_enlace_a_mitad_de_copia() {
             hecho: AtomicBool::new(false),
         });
         let mut op = opciones(&j);
-        // Sin releer: el verificador mira el tamaño del temporal (y ahí se
-        // hace el cambio) y después lo renombra.
+        // Sin releer: el verificador mira (o no, si el backend ya lo sabe)
+        // el tamaño del temporal y después lo renombra; el cambio se hace en
+        // lo primero que llegue.
         op.verificacion = Verificacion::Ninguna;
         let motor = Motor::con(copyza_io::backend_por_defecto(), sistema.clone());
         let t_ = motor
