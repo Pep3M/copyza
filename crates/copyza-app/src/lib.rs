@@ -11,6 +11,9 @@
 
 pub mod argumentos;
 pub mod escritorio;
+// --- I: historial ---
+pub mod historial;
+// --- fin I ---
 mod provisional;
 
 use std::process::ExitCode;

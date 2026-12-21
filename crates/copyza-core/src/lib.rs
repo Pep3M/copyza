@@ -27,6 +27,7 @@ mod error;
 mod escaner;
 mod evento;
 mod hilo_diario;
+pub mod historial;
 mod informe;
 mod lectura;
 mod limitador;
@@ -68,6 +69,12 @@ pub use opciones::{
 };
 pub use plan::{Accion, MotivoEstrategia};
 pub use ruta::RutaEvento;
+
+// --- I: historial (fase3 §3.4) ---
+pub use historial::{
+    EnMemoria, Entorno, EntradaHistorial, ErrorHistorial, Filtro, Historial, InformeExportado,
+};
+// --- fin I ---
 
 // Tipos de los crates de abajo que aparecen en la API pública.
 pub use copyza_hash::{Algoritmo, Huella};

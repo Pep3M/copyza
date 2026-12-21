@@ -956,10 +956,12 @@ dependencies = [
  "keepawake",
  "notify-rust",
  "rfd",
+ "serde_json",
  "skrifa 0.50.0",
  "slint",
  "slint-build",
  "sys-locale",
+ "tempfile",
 ]
 
 [[package]]
