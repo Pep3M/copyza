@@ -209,32 +209,15 @@ fn limita_el_limite_de_velocidad() {
     let l = limitas(&ev);
     assert_eq!(l.first(), Some(&Limitante::Limite), "{l:?}");
 
-    // Tiempo restante en vivo: con la velocidad fijada por el límite, de la
-    // mitad hasta que se ha leído todo, la estimación queda cerca de lo que
-    // de verdad quedaba y nunca sube más de un segundo.
-    let fin = ev.last().expect("fin").ms;
-    let mut previo: Option<u64> = None;
-    let mut vistos = 0;
-    for e in &ev {
-        if let CuerpoEvento::Progreso(p) = &e.cuerpo
-            && p.bytes_hechos * 2 >= p.bytes_total
-            && p.bytes_hechos < p.bytes_total
-            && let Some(r) = p.restante_s
-        {
-            vistos += 1;
-            let real = fin.saturating_sub(e.ms) as f64 / 1000.0;
-            assert!(
-                (r as f64 - real).abs() <= 2.0 + 0.3 * real,
-                "en {} ms: {r} s frente a {real:.1} s",
-                e.ms
-            );
-            if let Some(a) = previo {
-                assert!(r <= a + 1, "subió de {a} a {r}");
-            }
-            previo = Some(r);
-        }
-    }
-    assert!(vistos > 10, "pocas estimaciones: {vistos}");
+    // El tiempo restante llega en vivo. Su exactitud se prueba con trazas
+    // y reloj simulado (tests de `estimador.rs` y `copyza-bench
+    // estimacion`): aquí dependería de lo puntual que sea el `sleep` del
+    // freno en la máquina (en macOS de la CI no lo es).
+    let vistos = ev
+        .iter()
+        .filter(|e| matches!(&e.cuerpo, CuerpoEvento::Progreso(p) if p.restante_s.is_some()))
+        .count();
+    assert!(vistos > 0, "ningún progreso con restante_s");
 }
 
 #[test]
