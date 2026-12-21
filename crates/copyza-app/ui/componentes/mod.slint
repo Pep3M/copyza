@@ -10,4 +10,8 @@ export { Cifra, Dato } from "cifra.slint";
 export { Tarjeta, Desplegar } from "tarjeta.slint";
 export { GraficoVelocidad } from "grafico.slint";
 export { CampoRuta, AvisoEnLinea, TipoAvisoUi } from "campo.slint";
-export { ListaVirtual } from "lista.slint";
+// Sin «ListaVirtual»: Slint 1.19.1 solo virtualiza un `for` cuyo padre es
+// exactamente un `ListView` (no un componente que herede de él), y con 1 000
+// filas pasaba de 0,8 s a 17 s. Para listas largas, `ListView` de
+// std-widgets directamente, con `accessible-role: list` en sus filas o en su
+// contenedor.
