@@ -18,11 +18,6 @@
 name: Comparativas
 
 on:
-  # Un flujo nuevo solo se puede lanzar a mano cuando ya está en main: hasta
-  # entonces corre al empujar un cambio suyo a la rama del paquete.
-  push:
-    branches: [fase2-i]
-    paths: [.github/workflows/bench.yml]
   workflow_dispatch:
     inputs:
       escala:
