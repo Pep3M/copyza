@@ -167,12 +167,14 @@ pub struct Opciones {
     pub estrategia: EstrategiaPedida,
     /// Orden físico de lectura (Fase 2; aún sin efecto).
     pub orden_fisico: OrdenFisico,
-    /// Modo discreto: prioridad baja de E/S y de CPU para convivir con otros
-    /// programas (Fase 2, §3.8 de `docs/diseno/fase2.md`; aún sin efecto).
+    /// Modo discreto: prioridad baja de E/S y de CPU en todos los hilos del
+    /// motor y, si el planificador de E/S del disco la ignora, freno cuando
+    /// otro programa lee del mismo disco (§3.8 de `docs/diseno/fase2.md`).
     pub discreto: bool,
-    /// Límite de velocidad de escritura en bytes por segundo; `None` = sin
-    /// límite (Fase 2, lo usa el limitador del modo discreto; aún sin
-    /// efecto).
+    /// Límite de velocidad de copia en bytes por segundo; `None` = sin
+    /// límite. Se aplica siempre; con `discreto`, es también la velocidad a
+    /// la que se baja cuando hay competencia (sin él, el 30 % de lo medido
+    /// sin competencia).
     pub limite_bytes_s: Option<u64>,
     /// Reintentos.
     pub reintentos: PoliticaReintentos,

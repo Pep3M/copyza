@@ -393,7 +393,7 @@ struct ArgsAvanzadas {
     )]
     orden_fisico: OrdenFisicoCli,
 
-    /// Prioridad baja de disco y CPU para no molestar a otros programas. Aún sin efecto
+    /// Prioridad baja de disco y CPU para no molestar a otros programas
     #[arg(long)]
     discreto: bool,
 }

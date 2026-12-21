@@ -216,10 +216,15 @@ fn recorrer_adelantado(
         let _ = tx_libres.send(buffers.tomar());
     }
     let parar = AtomicBool::new(false);
+    // Modo discreto: el lector auxiliar lleva la prioridad de su ejecutor.
+    let prioridad_baja = crate::prioridad::prioridad_bajada();
     std::thread::scope(|s| {
         let lector = std::thread::Builder::new()
             .name("copyza-lector".into())
             .spawn_scoped(s, || {
+                if prioridad_baja {
+                    let _ = crate::prioridad::bajar_prioridad_hilo();
+                }
                 leer_por_delante(tramos, leer, &rx_libres, &tx_llenos, &parar);
                 drop(tx_llenos);
                 rx_libres

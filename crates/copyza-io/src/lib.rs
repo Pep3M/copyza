@@ -26,6 +26,7 @@ mod flujo;
 mod metadatos;
 mod nombres;
 mod plataforma;
+mod prioridad;
 mod sistema;
 mod trabajo;
 mod volumen;
@@ -45,6 +46,10 @@ pub use metadatos::{
     EstadoEntrada, InformeMetadatos, OpcionesMetadatos, ParteMetadatos, TipoEntrada,
 };
 pub use nombres::{clave_sin_mayusculas, validar_nombre, validar_ruta};
+pub use prioridad::{
+    BytesEs, PrioridadBaja, bajar_prioridad_hilo, bytes_disco, bytes_proceso, prioridad_hilo,
+    prioridad_hilo_actual, respeta_prioridad,
+};
 pub use sistema::{
     EntradaCarpeta, Reemplazo, SincronizacionVolumen, SistemaFicheros, SistemaNativo,
 };
