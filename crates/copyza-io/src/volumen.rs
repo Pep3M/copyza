@@ -59,8 +59,13 @@ pub struct ReglasNombres {
     /// Exige que el nombre sea Unicode válido (NTFS, FAT, exFAT, APFS).
     pub exige_unicode: bool,
     /// Máximo de un nombre, en las unidades del sistema (bytes en Unix,
-    /// unidades UTF-16 en NTFS/FAT/exFAT).
+    /// unidades UTF-16 en NTFS/FAT/exFAT y HFS+; ver `nombre_en_utf16`).
     pub max_nombre: usize,
+    /// `max_nombre` cuenta unidades UTF-16 y no bytes: NTFS, FAT, exFAT y
+    /// HFS+ (que guarda 255 unidades UTF-16 del nombre descompuesto, NFD;
+    /// APFS, en cambio, 255 bytes UTF-8). Las rutas se miden aparte.
+    #[serde(default)]
+    pub nombre_en_utf16: bool,
     /// Máximo de la ruta completa, si lo hay (4096 en Linux, 1024 en macOS,
     /// 32 767 en Windows con `\\?\`).
     pub max_ruta: Option<usize>,
@@ -86,6 +91,7 @@ impl ReglasNombres {
             sin_punto_o_espacio_final: false,
             exige_unicode: false,
             max_nombre: 255,
+            nombre_en_utf16: false,
             max_ruta: Some(4096),
             distingue_mayusculas: Some(true),
             appledouble: false,
@@ -96,6 +102,7 @@ impl ReglasNombres {
             sin_punto_o_espacio_final: true,
             exige_unicode: true,
             max_nombre: 255,
+            nombre_en_utf16: true,
             max_ruta: Some(32_767),
             distingue_mayusculas: Some(false),
             appledouble: false,
@@ -108,6 +115,7 @@ impl ReglasNombres {
             | TipoSistemaFicheros::Smb => windows,
             TipoSistemaFicheros::Apfs | TipoSistemaFicheros::Hfs => Self {
                 exige_unicode: true,
+                nombre_en_utf16: *tipo == TipoSistemaFicheros::Hfs,
                 max_ruta: Some(1024),
                 distingue_mayusculas: Some(false),
                 ..posix

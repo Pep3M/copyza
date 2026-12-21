@@ -97,15 +97,17 @@ pub(crate) fn regiones_datos(fichero: &File, tamano: u64) -> io::Result<Option<V
             Ok(d) => d,
             // ENXIO: no hay más datos desde `pos` (el resto es hueco).
             Err(Errno::NXIO) => break,
-            Err(Errno::INVAL | Errno::OPNOTSUPP | Errno::NOSYS) => return Ok(None),
+            Err(e) if no_sabe_de_huecos(e) => return Ok(None),
             Err(e) => return Err(e.into()),
         };
         if datos >= tamano {
             break;
         }
-        let hueco = rustix::fs::seek(fichero, SeekFrom::Hole(datos))
-            .map_err(io::Error::from)?
-            .min(tamano);
+        let hueco = match rustix::fs::seek(fichero, SeekFrom::Hole(datos)) {
+            Ok(h) => h.min(tamano),
+            Err(e) if no_sabe_de_huecos(e) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
         if hueco <= datos {
             // No debería pasar; mejor copiar todo que perder datos.
             return Ok(None);
@@ -117,6 +119,18 @@ pub(crate) fn regiones_datos(fichero: &File, tamano: u64) -> io::Result<Option<V
         return Ok(None);
     }
     Ok(Some(regiones))
+}
+
+/// Errores de SEEK_DATA/SEEK_HOLE que significan «este sistema de ficheros
+/// no sabe de huecos»: se copia entero. ENOTTY es el de HFS+ en macOS: XNU
+/// atiende SEEK_DATA/SEEK_HOLE con un ioctl del sistema de ficheros
+/// (`FSIOC_FIOSEEKDATA`/`FSIOC_FIOSEEKHOLE`) que HFS+ no implementa.
+fn no_sabe_de_huecos(e: Errno) -> bool {
+    // ENOTSUP es otro código en macOS (en Linux es el mismo que EOPNOTSUPP).
+    matches!(
+        e,
+        Errno::INVAL | Errno::OPNOTSUPP | Errno::NOSYS | Errno::NOTTY
+    ) || (cfg!(target_os = "macos") && e == Errno::NOTSUP)
 }
 
 /// En Unix basta con no escribir los huecos y fijar el tamaño.

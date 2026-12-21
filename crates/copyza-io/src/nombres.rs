@@ -34,7 +34,7 @@ fn motivo_nombre(nombre: &OsStr, reglas: &ReglasNombres) -> Option<MotivoNombre>
     if reglas.exige_unicode && texto.is_none() {
         return Some(MotivoNombre::CodificacionNoRepresentable);
     }
-    if longitud(nombre, reglas) > reglas.max_nombre {
+    if longitud(nombre, reglas.nombre_en_utf16) > reglas.max_nombre {
         return Some(MotivoNombre::NombreDemasiadoLargo);
     }
     // Sin Unicode válido solo se pueden mirar los bytes ASCII; en Unix
@@ -84,10 +84,18 @@ fn es_reservado_windows(nombre: &str) -> bool {
     )
 }
 
-/// Longitud de un nombre o una ruta en las unidades del destino: unidades
-/// UTF-16 si es un sistema de ficheros de Windows y bytes en el resto.
-fn longitud(texto: &OsStr, reglas: &ReglasNombres) -> usize {
-    if reglas.caracteres_windows {
+/// Longitud de un nombre o una ruta en unidades UTF-16 o en bytes. Los
+/// nombres se miden como diga `nombre_en_utf16`; las rutas, en UTF-16 solo
+/// en los sistemas de Windows (en macOS, `PATH_MAX` son bytes también en
+/// HFS+).
+///
+/// En HFS+ el límite es del nombre descompuesto (NFD): un nombre leído de un
+/// HFS+ ya llega así, pero uno en NFC de otro sitio puede ocupar más al
+/// descomponerse. Esta comprobación no lo hace (haría falta
+/// `unicode-normalization`); si no cabe, lo rechaza el sistema al crearlo
+/// con ENAMETOOLONG, que también es `NombreInvalido`.
+fn longitud(texto: &OsStr, utf16: bool) -> usize {
+    if utf16 {
         match texto.to_str() {
             Some(s) => s.encode_utf16().count(),
             None => unidades_nativas(texto),
@@ -122,7 +130,7 @@ fn unidades_nativas(texto: &OsStr) -> usize {
 /// Comprueba la longitud de una ruta de destino completa.
 pub fn validar_ruta(ruta: &Path, reglas: &ReglasNombres) -> Result<(), ErrorIo> {
     match reglas.max_ruta {
-        Some(maximo) if longitud(ruta.as_os_str(), reglas) > maximo => {
+        Some(maximo) if longitud(ruta.as_os_str(), reglas.caracteres_windows) > maximo => {
             Err(ErrorIo::NombreInvalido {
                 ruta: ruta.to_path_buf(),
                 motivo: MotivoNombre::RutaDemasiadoLarga,
