@@ -184,6 +184,11 @@ pub enum TipoAviso {
     /// escribe mucho en el mismo sistema de ficheros): el grupo siguiente se
     /// sincroniza fichero a fichero.
     SincronizacionLenta,
+    /// La escritura en el destino cayó por debajo de la mitad de lo que iba
+    /// durante 5 s o más, tras al menos 1 GiB (caché SLC agotada de un SSD
+    /// QLC/TLC o de una memoria USB). El texto lleva la velocidad antes y
+    /// después. Sale una vez por tarea. Nivel 2 de la interfaz.
+    CaidaVelocidad,
 }
 
 /// Contenido de un evento. En JSON, el campo `tipo` dice la variante.

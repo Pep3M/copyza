@@ -224,6 +224,7 @@ fn emitir_espacio_si_toca(ctx: &Contexto) {
 struct ObsCopia<'a> {
     ctx: &'a Contexto,
     origenes: Vec<PathBuf>,
+    tamanos: Vec<u64>,
     hashes: Vec<Option<HashEnFlujo>>,
     contados: Vec<u64>,
     primero: Vec<bool>,
@@ -265,6 +266,10 @@ impl Observador for ObsCopia<'_> {
         }
         self.contados[i] += datos.len() as u64;
         sumar(&self.ctx.c.bytes_hechos, datos.len() as u64);
+        let tamano = self.tamanos.get(i).copied().unwrap_or(0);
+        self.ctx
+            .ritmo
+            .registrar_trozo(tamano, datos.len() as u64, Instant::now());
         self.control()
     }
 
@@ -411,6 +416,7 @@ fn copiar(
     let mut obs = ObsCopia {
         ctx,
         origenes: piezas.iter().map(|p| p.entrada.origen.clone()).collect(),
+        tamanos: piezas.iter().map(|p| p.entrada.estado.tamano).collect(),
         hashes: (0..n)
             .map(|_| Some(nuevo_hash(opciones.algoritmo)))
             .collect(),

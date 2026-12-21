@@ -370,6 +370,7 @@ pub(crate) fn nuevo_contexto(
         sinc: Default::default(),
         discos: Arc::new(Discos::nuevo(peticion_hilos)),
         verificadores: std::sync::atomic::AtomicU32::new(0),
+        ritmo: Default::default(),
         #[cfg(feature = "pruebas")]
         fallos: piezas.fallos,
     }
@@ -640,6 +641,7 @@ fn coordinar(
         .map(|o| crate::DiscosRuta::de(&*ctx.sistema, o))
         .collect();
     let discos_destino = crate::DiscosRuta::de(&*ctx.sistema, &destino_tarea);
+    ctx.ritmo.fijar_discos(&discos_destino.discos);
     let discos = DiscosTarea {
         origenes: discos_origenes.iter().map(|d| d.discos.clone()).collect(),
         destino: discos_destino.discos.clone(),
