@@ -259,6 +259,11 @@ impl App {
         // --- G: bandeja, notificaciones e instancia única ---
         // --- H: al terminar ---
         // --- I: historial ---
+        crate::historial::conectar_app(
+            ui,
+            app.compartido().config.carpeta_diarios.as_deref(),
+            idioma,
+        );
         // --- J: favoritos y perfiles ---
         Ok(app)
     }

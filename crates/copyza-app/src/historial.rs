@@ -373,3 +373,30 @@ where
 {
     ui.global::<HistorialUi<'_>>().invoke_cargar();
 }
+
+/// Conecta el panel del historial de la ventana principal (botón
+/// «Historial» y, cuando lo ponga el paquete F, Ctrl+H) con `historial`.
+pub fn conectar_ventana(
+    ui: &crate::VentanaPrincipal,
+    historial: Historial,
+    elegir_carpeta: ElegirCarpeta,
+    idioma: Idioma,
+    trabajos: Trabajos,
+) {
+    conectar(ui, historial, elegir_carpeta, idioma, trabajos);
+    let debil = ui.as_weak();
+    ui.on_abrir_historial(move || {
+        if let Some(v) = debil.upgrade() {
+            abrir(&v);
+        }
+    });
+}
+
+/// Lo que llama `App::conectar`: el historial de la carpeta de diarios de la
+/// aplicación, con el diálogo de `rfd` y los trabajos en otro hilo.
+pub fn conectar_app(ui: &crate::VentanaPrincipal, carpeta_diarios: Option<&Path>, idioma: Idioma) {
+    match Historial::para_diarios(carpeta_diarios) {
+        Ok(h) => conectar_ventana(ui, h, con_rfd(), idioma, Trabajos::Hilos),
+        Err(e) => avisar(ui, e.to_string(), true),
+    }
+}

@@ -16,6 +16,8 @@ import { TarjetaCopia, TarjetaUi, DatoUi } from "copia.slint";
 // --- G: bandeja (import) ---
 // --- H: al terminar (import) ---
 // --- I: historial (import) ---
+import { PanelHistorial } from "historial.slint";
+export { HistorialUi, FilaHistorialUi, DatoHistorialUi, VentanaHistorial } from "historial.slint";
 // --- J: ajustes y perfiles (import) ---
 
 export { Tema, Esquema, TarjetaUi, DatoUi }
@@ -27,11 +29,6 @@ export struct PendienteUi {
     titulo: string,
     detalle: string,
 }
-
-// --- I: historial ---
-import { PanelHistorial } from "historial.slint";
-export { HistorialUi, FilaHistorialUi, DatoHistorialUi, VentanaHistorial } from "historial.slint";
-// --- fin I ---
 
 export component VentanaPrincipal inherits Window {
     title: tarjetas.length == 0 ? "Copyza" : @tr("Copyza · {}", titulo-progreso);
@@ -74,6 +71,8 @@ export component VentanaPrincipal inherits Window {
     // --- G: bandeja (propiedades y callbacks) ---
     // --- H: al terminar (propiedades y callbacks) ---
     // --- I: historial (propiedades y callbacks) ---
+    in-out property <bool> historial-abierto: false;
+    callback abrir-historial();
     // --- J: ajustes y perfiles (propiedades y callbacks) ---
 
     VerticalLayout {
@@ -226,6 +225,21 @@ export component VentanaPrincipal inherits Window {
         // --- G: bandeja ---
         // --- H: al terminar (cuenta atrás) ---
         // --- I: historial (vista) ---
+        if !root.historial-abierto: HorizontalLayout {
+            alignment: end;
+            Boton {
+                texto: @tr("Historial");
+                pulsado => {
+                    root.historial-abierto = true;
+                    root.abrir-historial();
+                }
+            }
+        }
+        if root.historial-abierto: PanelHistorial {
+            vertical-stretch: 1;
+            min-height: 320px;
+            cerrar => { root.historial-abierto = false; }
+        }
         // --- J: ajustes y perfiles (vista) ---
     }
 }
