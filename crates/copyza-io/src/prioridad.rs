@@ -10,8 +10,10 @@
 //!   usa `nice 19` y no `SCHED_IDLE`: con la CPU llena, `SCHED_IDLE` puede
 //!   dejar la copia parada del todo, y el modo discreto pide que avance.
 //!   La prioridad de E/S solo la respeta `bfq` ([`respeta_prioridad`]).
-//! - macOS: QoS `QOS_CLASS_BACKGROUND` y
-//!   `setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_THROTTLE)`.
+//! - macOS: QoS `QOS_CLASS_BACKGROUND`, que baja la CPU y frena la E/S del
+//!   hilo; si no se puede, solo
+//!   `setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_THROTTLE)`
+//!   (las dos juntas no: la política de E/S de un hilo le borra la QoS).
 //! - Windows: `SetThreadPriority(THREAD_MODE_BACKGROUND_BEGIN)`, que baja a
 //!   la vez la CPU, la E/S y la memoria del hilo.
 //!
@@ -273,16 +275,22 @@ mod sistema {
     }
 
     pub(super) fn bajar() -> PrioridadBaja {
-        // Primero la E/S: `setiopolicy_np` de un hilo le quita la QoS
-        // (Libc borra la QoS guardada del hilo cuando el núcleo la cambia),
-        // así que la QoS se pide después. La QoS de fondo no toca la
-        // política de E/S pedida (y por sí sola ya frena la E/S).
+        // La QoS de fondo baja la CPU y pone la E/S del hilo en el nivel
+        // más frenado. No se combina con `setiopolicy_np`: la política de
+        // E/S de un hilo le borra la QoS, y con ella puesta el sistema ya no
+        // deja pedir QoS (visto en la CI). `setiopolicy_np` queda para
+        // cuando la QoS no se puede pedir.
+        // SAFETY: solo cambia la QoS del hilo que llama; enteros por valor.
+        if unsafe { pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0) } == 0 {
+            return PrioridadBaja {
+                es: true,
+                cpu: true,
+            };
+        }
         // SAFETY: solo cambia la política de E/S del hilo que llama.
         let es =
             unsafe { setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_THROTTLE) } == 0;
-        // SAFETY: solo cambia la QoS del hilo que llama; enteros por valor.
-        let cpu = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0) } == 0;
-        PrioridadBaja { es, cpu }
+        PrioridadBaja { es, cpu: false }
     }
 
     pub(super) fn consultar_actual() -> Option<PrioridadBaja> {
@@ -296,9 +304,10 @@ mod sistema {
         if politica < 0 {
             return None;
         }
+        let fondo = qos == QOS_CLASS_BACKGROUND;
         Some(PrioridadBaja {
-            es: politica == IOPOL_THROTTLE,
-            cpu: qos == QOS_CLASS_BACKGROUND,
+            es: fondo || politica == IOPOL_THROTTLE,
+            cpu: fondo,
         })
     }
 }
