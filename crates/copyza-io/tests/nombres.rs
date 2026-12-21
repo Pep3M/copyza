@@ -98,6 +98,32 @@ fn tabla_de_nombres_hacia_ext4() {
     );
 }
 
+/// HFS+ cuenta 255 unidades UTF-16 (del nombre descompuesto); APFS, 255
+/// bytes UTF-8. El nombre largo del corpus `mezcla` tal como lo devuelve un
+/// HFS+ (NFD: «n» + tilde combinante) ocupa 314 bytes y 254 unidades.
+#[test]
+fn nombres_largos_en_hfs_y_apfs() {
+    let hfs = ReglasNombres::para(&TipoSistemaFicheros::Hfs);
+    let apfs = ReglasNombres::para(&TipoSistemaFicheros::Apfs);
+    let nfd = format!("{}{}.txt", "n\u{303}".repeat(60), "x".repeat(130));
+    assert_eq!(nfd.len(), 314);
+    assert_eq!(nfd.encode_utf16().count(), 254);
+    assert_eq!(motivo(OsStr::new(&nfd), &hfs), None);
+    assert_eq!(
+        motivo(OsStr::new(&nfd), &apfs),
+        Some(MotivoNombre::NombreDemasiadoLargo)
+    );
+    // 255 «ñ» (510 bytes) caben en HFS+; 256 «a», no.
+    assert_eq!(motivo(OsStr::new(&"ñ".repeat(255)), &hfs), None);
+    assert_eq!(
+        motivo(OsStr::new(&"a".repeat(256)), &hfs),
+        Some(MotivoNombre::NombreDemasiadoLargo)
+    );
+    // La ruta sigue en bytes (PATH_MAX de macOS: 1024).
+    let ruta = PathBuf::from(format!("/{}", "ñ".repeat(600)));
+    assert!(validar_ruta(&ruta, &hfs).is_err());
+}
+
 #[test]
 fn longitud_de_ruta() {
     let ext4 = ReglasNombres::para(&TipoSistemaFicheros::Ext4);

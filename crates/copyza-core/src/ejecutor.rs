@@ -419,6 +419,7 @@ fn copiar(
             entregar_datos: entregar,
             sincronizar: !agrupada || p.entrada.estado.tamano >= UMBRAL_FSYNC_PROPIO,
             conservar_huecos: true,
+            escritura_suave: opciones.discreto,
             metadatos: hay_metadatos(&opciones.metadatos).then_some(opciones.metadatos),
         })
         .collect();
@@ -495,10 +496,20 @@ fn copiar(
                     por_volumen: false,
                     tamano_temporal: h.tamano_destino,
                 };
+                if agrupada {
+                    ctx.sinc.entra(&escrito);
+                }
                 if let Err(e) = tx_verificar.send(escrito) {
+                    if agrupada {
+                        ctx.sinc.sale(&e.0);
+                    }
                     cola.fetch_sub(1, Ordering::Relaxed);
                     borrar_temporal(ctx, &e.0.pieza.temporal);
                     resolver_en_vuelo(ctx);
+                } else if agrupada && opciones.discreto {
+                    // Que la escritura diferida no se acumule (ver
+                    // `ATRASO_DISCRETO`).
+                    crate::sincronizador::esperar_atraso(ctx);
                 }
             }
             Err(e) => {

@@ -81,6 +81,35 @@ fn el_limite_de_bytes_por_segundo_se_respeta() {
     assert!(tardo < Duration::from_secs(20), "{tardo:?}");
 }
 
+/// Sin límite, más bytes de los que el modo discreto deja sin sincronizar
+/// (64 MiB) y ficheros que se vacían por tramos mientras se escriben: el
+/// ejecutor espera al sincronizador y la copia termina entera (sin
+/// atascarse: la espera la deshace el grupo siguiente).
+#[test]
+fn discreto_no_se_adelanta_al_sincronizador_y_termina() {
+    let t = tempfile::tempdir().expect("tmp");
+    let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+    for i in 0..10u64 {
+        escribir(&o.join(format!("f{i}")), &datos(9 * MIB as usize + 77, i));
+    }
+    for i in 0..200u64 {
+        escribir(&o.join(format!("p{i}")), &datos(3000, i));
+    }
+    let antes = mapa(&o, false);
+    let mut op = opciones(&j);
+    op.discreto = true;
+    op.estrategia = EstrategiaPedida::Flujo;
+    // Backend nativo: el de pruebas no vacía por tramos.
+    let (_, r) = ejecutar(
+        Motor::nuevo()
+            .iniciar(peticion(&o, &d, op))
+            .expect("inicia"),
+    );
+    let inf = r.expect("informe");
+    assert_eq!(inf.resultado, Resultado::Completada, "{:?}", inf.errores);
+    assert_eq!(antes, mapa(&d.join("o"), false));
+}
+
 /// Hilos `copyza-*` vistos: tid → (nombre, veces visto, baja la última vez).
 #[cfg(target_os = "linux")]
 type Vistos = Arc<Mutex<HashMap<u32, (String, u32, bool)>>>;

@@ -12,6 +12,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::calma;
 use crate::corpus::{Conjunto, Manifiesto, bytes_humanos};
 
 const CATALOGO: &str = include_str!("../herramientas.toml");
@@ -94,6 +95,11 @@ pub struct Medida {
     pub cpu_usuario_s: Option<f64>,
     /// CPU de sistema (núcleo) de la copia, en segundos.
     pub cpu_sistema_s: Option<f64>,
+    /// Lo que se esperó antes de la copia a que el disco de destino volviera
+    /// a su latencia de escritura mínima (`calma::Sonda`), en segundos.
+    pub espera_disco_s: Option<f64>,
+    /// Latencia de escritura de la última sonda antes de la copia, en ms.
+    pub latencia_disco_ms: Option<f64>,
     pub ok: bool,
     pub error: Option<String>,
 }
@@ -148,6 +154,7 @@ struct Informe<'a> {
     metodo_cache: MetodoCache,
     incluye_sync: bool,
     metodo_sync: MetodoSync,
+    espera_disco: bool,
     corpus: Vec<Manifiesto>,
     medidas: &'a [Medida],
 }
@@ -161,6 +168,8 @@ pub struct Opciones<'a> {
     pub vaciar_cache: bool,
     pub verificar: bool,
     pub sync: bool,
+    /// Antes de cada copia, esperar a que el disco de destino se calme.
+    pub esperar_disco: bool,
     pub salida: &'a Path,
     pub maquina: Option<&'a str>,
 }
@@ -548,6 +557,7 @@ pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
     let destino_raiz = fs::canonicalize(o.destino)?;
     let metodo_sync = elegir_metodo_sync(o.sync, &destino_raiz);
 
+    let mut sonda = o.esperar_disco.then(|| calma::Sonda::nueva(o.destino));
     let mut medidas = Vec::new();
     for (m, origen) in manifiestos.iter().zip(&origenes) {
         let origen = origen.as_path();
@@ -557,41 +567,49 @@ pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
             m.ficheros,
             bytes_humanos(m.bytes)
         );
-        for h in &o.herramientas {
-            for rep in 1..=o.repeticiones {
-                let destino = destino_raiz.join(format!("{}-{}", m.conjunto.nombre(), h.nombre));
-                borrar(&destino);
-                sincronizar(metodo_sync, &destino_raiz);
-                vaciar_cache(metodo_cache, origen);
-                let r = medir(h, origen, &destino, metodo_sync)
-                    .and_then(|s| comprobar(origen, &destino, o.verificar).map(|()| s));
-                let (segundos, cpu, ok, error) = match r {
-                    Ok((s, cpu)) => (s, cpu, true, None),
-                    Err(e) => (0.0, None, false, Some(e)),
-                };
-                match &error {
-                    None => eprintln!(
-                        "  {:<26} #{rep}  {:>8.2} s  {:>9.1} MB/s  {:>9.0} ficheros/s  CPU {}",
-                        h.nombre,
-                        segundos,
-                        m.bytes as f64 / 1e6 / segundos,
-                        m.ficheros as f64 / segundos,
-                        texto_cpu(cpu)
-                    ),
-                    Some(e) => eprintln!("  {:<26} #{rep}  FALLO: {e}", h.nombre),
-                }
-                medidas.push(Medida {
-                    herramienta: h.nombre.clone(),
-                    conjunto: m.conjunto,
-                    repeticion: rep,
+        // Ronda a ronda y girando quién empieza (ver `calma`): con las
+        // repeticiones seguidas, la primera herramienta de cada conjunto se
+        // llevaba lo que el disco arrastraba de las escrituras anteriores.
+        for (rep, i) in calma::orden(o.herramientas.len(), o.repeticiones) {
+            let h = &o.herramientas[i];
+            let destino = destino_raiz.join(format!("{}-{}", m.conjunto.nombre(), h.nombre));
+            borrar(&destino);
+            sincronizar(metodo_sync, &destino_raiz);
+            let espera = sonda.as_mut().map(calma::Sonda::esperar);
+            vaciar_cache(metodo_cache, origen);
+            let r = medir(h, origen, &destino, metodo_sync)
+                .and_then(|s| comprobar(origen, &destino, o.verificar).map(|()| s));
+            let (segundos, cpu, ok, error) = match r {
+                Ok((s, cpu)) => (s, cpu, true, None),
+                Err(e) => (0.0, None, false, Some(e)),
+            };
+            let texto_espera = espera.map_or(String::new(), |e| {
+                format!("  (esperó {:.1} s al disco)", e.segundos)
+            });
+            match &error {
+                None => eprintln!(
+                    "  {:<26} #{rep}  {:>8.2} s  {:>9.1} MB/s  {:>9.0} ficheros/s  CPU {}{texto_espera}",
+                    h.nombre,
                     segundos,
-                    cpu_usuario_s: cpu.map(|c| c.usuario),
-                    cpu_sistema_s: cpu.map(|c| c.sistema),
-                    ok,
-                    error,
-                });
-                borrar(&destino);
+                    m.bytes as f64 / 1e6 / segundos,
+                    m.ficheros as f64 / segundos,
+                    texto_cpu(cpu)
+                ),
+                Some(e) => eprintln!("  {:<26} #{rep}  FALLO: {e}", h.nombre),
             }
+            medidas.push(Medida {
+                herramienta: h.nombre.clone(),
+                conjunto: m.conjunto,
+                repeticion: rep,
+                segundos,
+                cpu_usuario_s: cpu.map(|c| c.usuario),
+                cpu_sistema_s: cpu.map(|c| c.sistema),
+                espera_disco_s: espera.map(|e| e.segundos),
+                latencia_disco_ms: espera.map(|e| e.latencia_ms),
+                ok,
+                error,
+            });
+            borrar(&destino);
         }
     }
 
@@ -614,6 +632,7 @@ pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
         metodo_cache,
         incluye_sync: metodo_sync != MetodoSync::Ninguno,
         metodo_sync,
+        espera_disco: o.esperar_disco,
         corpus: manifiestos.clone(),
         medidas: &medidas,
     };
@@ -742,10 +761,13 @@ mod tests {
             segundos: 1.0,
             cpu_usuario_s: Some(0.5),
             cpu_sistema_s: None,
+            espera_disco_s: Some(2.0),
+            latencia_disco_ms: None,
             ok: true,
             error: None,
         };
         let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v["espera_disco_s"], 2.0);
         assert_eq!(v["cpu_usuario_s"], 0.5);
         assert!(v["cpu_sistema_s"].is_null());
     }

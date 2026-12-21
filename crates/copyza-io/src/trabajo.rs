@@ -58,6 +58,15 @@ pub struct Trabajo {
     /// Conservar los huecos de un fichero disperso (SEEK_DATA/SEEK_HOLE,
     /// FSCTL_QUERY_ALLOCATED_RANGES).
     pub conservar_huecos: bool,
+    /// Modo discreto: en el flujo, no dejar más de unos MiB del temporal
+    /// pendientes de llegar al disco (en Linux, `sync_file_range` cada
+    /// pocos MiB, esperando al tramo anterior). Así la escritura sale
+    /// repartida al ritmo de la copia, y no en una ráfaga al sincronizar un
+    /// fichero grande que quita el disco a otros programas. No sustituye a
+    /// [`Trabajo::sincronizar`] ni a la sincronización de volumen: solo
+    /// reparte la escritura (no hace duraderos los metadatos). En otros
+    /// sistemas no hace nada.
+    pub escritura_suave: bool,
     /// Metadatos que el backend **puede** aplicar al temporal sobre los
     /// descriptores ya abiertos (`fchmod`, `futimens`, `fsetxattr`…), sin
     /// volver a buscar las rutas (Fase 2, §3.3). Si los aplica, lo dice con

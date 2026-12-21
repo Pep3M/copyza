@@ -8,7 +8,7 @@
 //!
 //! - Datos: `preparar_origen`, `reservar`, `regiones_datos`,
 //!   `marcar_disperso`, `leer_en`, `escribir_en`, `abrir_lectura`,
-//!   `expulsar_cache`, `es_rechazo_sin_cache`. Linux trabaja sobre
+//!   `expulsar_cache`, `es_rechazo_sin_cache`, `vaciar_rango`. Linux trabaja sobre
 //!   descriptores (`abrir_origen`, `crear_temporal`, `clonar_en`,
 //!   `copiar_en_nucleo_en`, `planear_metadatos`/`aplicar_metadatos`,
 //!   `borrar_temporal`; ver `linux/rapido.rs`); macOS y Windows, por ruta
@@ -40,6 +40,23 @@ pub(crate) use linux::*;
 pub(crate) use macos::*;
 #[cfg(windows)]
 pub(crate) use windows::*;
+
+/// Arranca la escritura al disco de `[desde, desde + longitud)` y, con
+/// `esperar`, espera a que termine (`Trabajo::escritura_suave`). Fuera de
+/// Linux no hace nada.
+#[cfg(not(target_os = "linux"))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "misma firma en todos los sistemas"
+)]
+pub(crate) fn vaciar_rango(
+    _fichero: &File,
+    _desde: u64,
+    _longitud: u64,
+    _esperar: bool,
+) -> std::io::Result<()> {
+    Ok(())
+}
 
 /// Un fichero abierto para leer, con lo que hace falta para leerlo bien.
 pub(crate) struct LecturaAbierta {

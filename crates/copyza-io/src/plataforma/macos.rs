@@ -3,9 +3,9 @@
 //! macOS: `clonefile` (clonar; exige que el destino no exista y copia también
 //! los metadatos), `fcopyfile` con COPYFILE_DATA (en el núcleo) y con
 //! COPYFILE_XATTR/COPYFILE_ACL (ACL, xattrs, resource fork, etiquetas de
-//! Finder), `fcntl_nocache` + `fcntl_fullfsync` (sin caché, mejor esfuerzo),
-//! `F_PREALLOCATE`, `renamex_np(RENAME_EXCL)` y `setattrlist` para la fecha de
-//! creación. Funciones de libc que rustix no tiene.
+//! Finder), `fcntl_nocache` + `msync(MS_INVALIDATE)` (sin caché, mejor
+//! esfuerzo), `F_PREALLOCATE`, `renamex_np(RENAME_EXCL)` y `setattrlist` para
+//! la fecha de creación. Funciones de libc que rustix no tiene.
 
 use std::ffi::{CStr, CString};
 use std::fs::{self, File, OpenOptions};
@@ -106,14 +106,21 @@ pub(crate) fn reservar(destino: &File, tamano: u64) -> io::Result<()> {
 }
 
 /// Sin caché en macOS es **mejor esfuerzo**: `F_NOCACHE` no expulsa las
-/// páginas que ya están en caché, así que antes se vacía al disco
-/// (`F_FULLFSYNC`) y se invalida un `mmap` del fichero con
-/// `msync(MS_INVALIDATE)`. Si algo falla, se dice que fue con caché.
+/// páginas que ya están en caché, así que se proyecta el fichero y se
+/// expulsan con `msync(MS_SYNC | MS_INVALIDATE)`: primero escribe en el
+/// disco las páginas sucias que hubiera y luego las descarta, y la lectura
+/// siguiente va al disco. Si algo falla, se dice que fue con caché.
+///
+/// No hace `F_FULLFSYNC` (hasta la Fase 2 lo hacía, uno por fichero): vaciar
+/// la caché de escritura del disco no cambia lo que se lee (el disco
+/// devuelve lo mismo desde su caché que desde el medio) y la durabilidad ya
+/// la da el sincronizador, con un `F_FULLFSYNC` por grupo **antes** de la
+/// verificación. Era lo que hacía la relectura de ficheros pequeños de 3 a
+/// 20 veces más lenta (docs/diseno/fase2.md, «macOS: relectura sin caché»).
 pub(crate) fn abrir_lectura(ruta: &Path, sin_cache: bool) -> io::Result<LecturaAbierta> {
     let fichero = File::open(ruta)?;
     let mut sin_cache_ok = false;
     if sin_cache {
-        let _ = rustix::fs::fcntl_fullfsync(&fichero);
         let nocache = rustix::fs::fcntl_nocache(&fichero, true).is_ok();
         sin_cache_ok = nocache && invalidar_cache(&fichero);
     }
@@ -165,7 +172,10 @@ fn invalidar_cache(fichero: &File) -> bool {
         if p == libc::MAP_FAILED {
             return false;
         }
-        let ok = libc::msync(p, longitud, libc::MS_INVALIDATE) == 0;
+        // MS_SYNC explícito: sin él, XNU también escribe las páginas sucias
+        // antes de descartarlas (msync() sin MS_ASYNC es síncrono), pero así
+        // no depende de ese detalle.
+        let ok = libc::msync(p, longitud, libc::MS_SYNC | libc::MS_INVALIDATE) == 0;
         libc::munmap(p, longitud);
         ok
     }
