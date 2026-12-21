@@ -48,7 +48,8 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Detectar el disco físico de cada volumen (LVM, LUKS, RAID, particiones) y si es HDD, SSD, NVMe o USB.
 - [x] Cola automática por disco físico: encadenar en el mismo disco y paralelizar entre discos distintos.
 - [x] Camino rápido por fichero: caché de carpetas abiertas y metadatos por descriptor (io_uring medido y descartado, menos del 5 % de mejora).
-- [ ] Quitar las comprobaciones statx repetidas para llegar a 20 000 ficheros pequeños/s y 12 llamadas al sistema por fichero.
+- [x] Quitar las comprobaciones statx repetidas: de 17,9 a 13,9 llamadas por fichero y de 9 000 a 12 900 ficheros pequeños/s.
+- [ ] Renombrar por descriptor de carpeta (renameat2) para bajar de 12 llamadas por fichero y acercarse a 20 000 ficheros/s.
 - [x] Mostrar en la CLI «En cola» cuando otra copia usa el mismo disco.
 - [ ] Orden físico de lectura en HDD (FIEMAP y FSCTL_GET_RETRIEVAL_POINTERS).
 - [x] Reserva previa del tamaño y fsync agrupados con el diario como garantía.
