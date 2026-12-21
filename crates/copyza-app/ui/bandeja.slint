@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Bandeja del sistema (fase3 §7.G) y la confirmación de «Salir» con copias en
+// marcha. El icono y la descripción los pone src/bandeja.rs.
+
+import { Tema } from "tema.slint";
+import { Boton } from "componentes/boton.slint";
+
+export component Bandeja inherits SystemTrayIcon {
+    in property <image> icono;
+    in property <string> descripcion: "Copyza";
+    // En macOS sale escrito al lado del icono: allí va vacío.
+    in property <string> nombre;
+    in property <bool> hay-activas;
+    in property <bool> todas-pausadas;
+
+    callback mostrar();
+    callback pausar-todas();
+    callback salir();
+
+    icon: icono;
+    tooltip: descripcion;
+    title: nombre;
+    clicked => { root.mostrar(); }
+
+    Menu {
+        MenuItem {
+            title: @tr("Mostrar Copyza");
+            activated => { root.mostrar(); }
+        }
+        MenuItem {
+            title: root.todas-pausadas ? @tr("Reanudar todas") : @tr("Pausar todas");
+            enabled: root.hay-activas;
+            activated => { root.pausar-todas(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: @tr("Salir");
+            activated => { root.salir(); }
+        }
+    }
+}
+
+// En la propia ventana, no en un diálogo modal: las copias siguen mientras se
+// decide.
+export component ConfirmarSalida inherits Rectangle {
+    callback salir();
+    callback seguir();
+
+    border-radius: Tema.radio;
+    background: Tema.superficie;
+    border-width: 1px;
+    border-color: Tema.aviso;
+    accessible-role: groupbox;
+    accessible-label: pregunta.text;
+
+    VerticalLayout {
+        padding: Tema.e3;
+        spacing: Tema.e3;
+        pregunta := Text {
+            text: @tr("Hay copias en marcha. Si sales, se cancelan y podrás reanudarlas al volver a abrir Copyza.");
+            color: Tema.texto;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        HorizontalLayout {
+            spacing: Tema.e2;
+            alignment: end;
+            Boton {
+                texto: @tr("Salir y cancelar");
+                pulsado => { root.salir(); }
+            }
+            Boton {
+                texto: @tr("Seguir copiando");
+                principal: true;
+                pulsado => { root.seguir(); }
+            }
+        }
+    }
+}

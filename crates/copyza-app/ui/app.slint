@@ -14,6 +14,8 @@ import { TarjetaCopia, TarjetaUi, DatoUi } from "copia.slint";
 // --- E: conflictos (import) ---
 // --- F: nueva copia, soltar, vista previa y atajos (import) ---
 // --- G: bandeja (import) ---
+import { ConfirmarSalida } from "bandeja.slint";
+export { Bandeja } from "bandeja.slint";
 // --- H: al terminar (import) ---
 // --- I: historial (import) ---
 import { PanelHistorial } from "historial.slint";
@@ -69,6 +71,11 @@ export component VentanaPrincipal inherits Window {
     // --- E: conflictos (propiedades y callbacks) ---
     // --- F: nueva copia, soltar, vista previa y atajos (propiedades y callbacks) ---
     // --- G: bandeja (propiedades y callbacks) ---
+    // «Salir» (menú de la bandeja, Ctrl+Q): con copias, antes lo pregunta.
+    callback salir();
+    // Ya confirmado: cancela las copias y termina.
+    callback salir-de-verdad();
+    in-out property <bool> confirmar-salida: false;
     // --- H: al terminar (propiedades y callbacks) ---
     // --- I: historial (propiedades y callbacks) ---
     in-out property <bool> historial-abierto: false;
@@ -223,6 +230,10 @@ export component VentanaPrincipal inherits Window {
         }
         // --- E: conflictos (panel) ---
         // --- G: bandeja ---
+        if root.confirmar-salida && root.hay-activas: ConfirmarSalida {
+            salir => { root.salir-de-verdad(); }
+            seguir => { root.confirmar-salida = false; }
+        }
         // --- H: al terminar (cuenta atrás) ---
         // --- I: historial (vista) ---
         if !root.historial-abierto: HorizontalLayout {

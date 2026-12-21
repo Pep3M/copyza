@@ -962,6 +962,7 @@ dependencies = [
  "slint-build",
  "sys-locale",
  "tempfile",
+ "zbus",
 ]
 
 [[package]]
