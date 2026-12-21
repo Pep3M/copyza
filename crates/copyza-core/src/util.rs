@@ -37,6 +37,15 @@ pub(crate) fn huella_desde_texto(texto: &str) -> Option<Huella> {
 /// Hash en flujo del algoritmo pedido. Es la única puerta del motor a
 /// copyza-hash para calcular huellas, así que cambiar de implementación (p. ej.
 /// el BLAKE3 por subárboles del paquete A) se hace solo aquí.
-pub(crate) fn nuevo_hash(alg: Algoritmo) -> HashEnFlujo {
-    HashEnFlujo::nuevo(alg)
+///
+/// Un fichero grande puede repartir su BLAKE3 entre los hilos de hash del
+/// proceso (`HashEnFlujo::para_fichero`), salvo en modo discreto: esos
+/// hilos no llevan la prioridad baja, y el modo discreto no debe ocupar más
+/// núcleos.
+pub(crate) fn nuevo_hash(alg: Algoritmo, tamano: u64, discreto: bool) -> HashEnFlujo {
+    if discreto {
+        HashEnFlujo::nuevo(alg)
+    } else {
+        HashEnFlujo::para_fichero(alg, tamano)
+    }
 }

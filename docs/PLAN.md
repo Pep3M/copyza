@@ -55,7 +55,8 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Medir el orden físico en un HDD real del usuario (meta: 1,5 veces más rápido en ficheros pequeños).
 - [x] Reserva previa del tamaño y fsync agrupados con el diario como garantía.
 - [x] Tamaño de bloque y buffers adaptativos, con detección de la caída de velocidad de los USB (caché SLC).
-- [ ] Repartir el hash BLAKE3 de un fichero grande entre hilos para llegar al 90 % de dd hacia tmpfs.
+- [x] Repartir el hash BLAKE3 de un fichero grande entre hilos (copia y verificación): `grandes` hacia tmpfs de 3,5 a 2,5 s, del 47 % al 57 % de dd.
+- [ ] Llegar al 90 % de dd hacia tmpfs en `grandes`: la copia sola, sin verificar, ya va al 70-80 %; falta no releer o solapar la verificación.
 - [x] No calcular el hash al copiar cuando la verificación está desactivada.
 - [x] Emitir el aviso de sincronización lenta una sola vez por tarea.
 - [x] Modo discreto con prioridad de E/S y CPU baja (Linux, macOS y Windows) y freno cuando otro programa usa el disco.
