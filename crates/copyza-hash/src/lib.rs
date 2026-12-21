@@ -11,7 +11,9 @@ mod error;
 mod flujo;
 mod huella;
 pub mod manifiesto;
+mod reparto;
 
 pub use error::ErrorHash;
 pub use flujo::{HashEnFlujo, hash_bytes, hash_fichero, hash_lector};
 pub use huella::{Algoritmo, Huella};
+pub use reparto::UMBRAL_REPARTO;

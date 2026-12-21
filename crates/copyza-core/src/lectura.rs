@@ -73,7 +73,11 @@ pub(crate) fn huella_de(
     };
     let mut obs = ObsHash {
         ctx,
-        hash: Some(nuevo_hash(ctx.peticion.opciones.algoritmo)),
+        hash: Some(nuevo_hash(
+            ctx.peticion.opciones.algoritmo,
+            tamano,
+            ctx.peticion.opciones.discreto,
+        )),
         contar_verificados,
         resultado: None,
     };

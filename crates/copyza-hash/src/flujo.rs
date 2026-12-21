@@ -15,6 +15,9 @@ use crate::{Algoritmo, ErrorHash, Huella};
 pub struct HashEnFlujo {
     estado: Estado,
     bytes: u64,
+    /// Puede repartir los trozos grandes entre los hilos de hash del proceso
+    /// (ver [`HashEnFlujo::para_fichero`]).
+    repartir: bool,
 }
 
 enum Estado {
@@ -31,7 +34,22 @@ impl HashEnFlujo {
             Algoritmo::Xxh3_128 => Estado::Xxh3(Box::default()),
             Algoritmo::Sha256 => Estado::Sha256(Box::default()),
         };
-        Self { estado, bytes: 0 }
+        Self {
+            estado,
+            bytes: 0,
+            repartir: false,
+        }
+    }
+
+    /// Como [`HashEnFlujo::nuevo`], para un fichero de `tamano` bytes: con
+    /// BLAKE3 y desde [`UMBRAL_REPARTO`](crate::UMBRAL_REPARTO), cada trozo
+    /// grande se reparte entre los hilos de hash del proceso si hay plaza
+    /// (como mucho 2 ficheros a la vez y 4 hilos). La huella es la misma y
+    /// los trozos se siguen hasheando en orden, antes de volver.
+    pub fn para_fichero(algoritmo: Algoritmo, tamano: u64) -> Self {
+        let mut h = Self::nuevo(algoritmo);
+        h.repartir = algoritmo == Algoritmo::Blake3 && tamano >= crate::UMBRAL_REPARTO;
+        h
     }
 
     /// Algoritmo de este hash.
@@ -46,6 +64,7 @@ impl HashEnFlujo {
     /// Añade el siguiente trozo. Los trozos tienen que llegar en orden.
     pub fn actualizar(&mut self, datos: &[u8]) {
         match &mut self.estado {
+            Estado::Blake3(h) if self.repartir => crate::reparto::actualizar(h, datos),
             Estado::Blake3(h) => {
                 h.update(datos);
             }
