@@ -1,0 +1,24 @@
+[package]
+name = "copyza-vista"
+description = "Lógica de la interfaz de Copyza sin Slint: estado de las tareas, puente de eventos, formato, textos y ajustes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+copyza-core.workspace = true
+crossbeam-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# Tareas de verdad con los dobles de `copyza_core::pruebas`.
+copyza-core = { workspace = true, features = ["pruebas"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
