@@ -31,6 +31,7 @@ fn trabajo(origen: &Path, destino: &Path, tamano: u64, estrategia: Estrategia) -
         entregar_datos: true,
         sincronizar: true,
         conservar_huecos: true,
+        escritura_suave: false,
         metadatos: None,
     }
 }

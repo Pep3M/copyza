@@ -127,6 +127,7 @@ pub(crate) fn copiar_en_flujo(
     };
     // Entrega en orden: el hueco que haya antes, el trozo y la escritura.
     let mut pos = 0u64;
+    let mut suave = EscrituraSuave::default();
     let mut entregar = |desplazamiento: u64, datos: &[u8]| -> Result<(), ErrorIo> {
         if desplazamiento > pos {
             avisar_hueco(obs, t.id, pos, desplazamiento - pos)?;
@@ -137,6 +138,9 @@ pub(crate) fn copiar_en_flujo(
         plataforma::escribir_en(destino, datos, desplazamiento)
             .map_err(|e| ErrorIo::sistema(Operacion::Escribir, &t.destino, e))?;
         pos = desplazamiento + datos.len() as u64;
+        if t.escritura_suave {
+            suave.tras_escribir(destino, pos);
+        }
         Ok(())
     };
     let plaza = (datos >= UMBRAL_DOBLE_BUFFER)
@@ -154,6 +158,36 @@ pub(crate) fn copiar_en_flujo(
         avisar_hueco(obs, t.id, pos, t.tamano - pos)?;
     }
     Ok(())
+}
+
+/// Tramo de la escritura suave ([`Trabajo::escritura_suave`]).
+const TRAMO_SUAVE: u64 = 8 << 20;
+
+/// Escritura suave: cada [`TRAMO_SUAVE`] escritos, arranca la escritura al
+/// disco del tramo nuevo y espera a la del anterior. Como mucho quedan dos
+/// tramos pendientes, y el ejecutor no escribe más deprisa que el disco.
+/// Es solo un reparto de la escritura: un fallo se ignora (lo verá la
+/// sincronización de siempre).
+#[derive(Default)]
+struct EscrituraSuave {
+    /// Hasta dónde se arrancó la escritura.
+    arrancado: u64,
+    /// Tramo arrancado y aún sin esperar.
+    pendiente: Option<(u64, u64)>,
+}
+
+impl EscrituraSuave {
+    fn tras_escribir(&mut self, destino: &File, pos: u64) {
+        if pos < self.arrancado + TRAMO_SUAVE {
+            return;
+        }
+        let nuevo = (self.arrancado, pos - self.arrancado);
+        let _ = plataforma::vaciar_rango(destino, nuevo.0, nuevo.1, false);
+        if let Some((desde, longitud)) = self.pendiente.replace(nuevo) {
+            let _ = plataforma::vaciar_rango(destino, desde, longitud, true);
+        }
+        self.arrancado = pos;
+    }
 }
 
 fn avisar_hueco(

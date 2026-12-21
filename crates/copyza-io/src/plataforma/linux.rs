@@ -349,6 +349,39 @@ pub(crate) fn sincronizar_fichero(ruta: &Path) -> io::Result<()> {
     rustix::fs::fdatasync(&f).map_err(Into::into)
 }
 
+/// `sync_file_range` de `[desde, desde + longitud)`: arranca su escritura
+/// al disco y, con `esperar`, espera a que termine (sin tocar metadatos: no
+/// es un `fsync`).
+pub(crate) fn vaciar_rango(
+    fichero: &File,
+    desde: u64,
+    longitud: u64,
+    esperar: bool,
+) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let banderas = if esperar {
+        libc::SYNC_FILE_RANGE_WAIT_BEFORE
+            | libc::SYNC_FILE_RANGE_WRITE
+            | libc::SYNC_FILE_RANGE_WAIT_AFTER
+    } else {
+        libc::SYNC_FILE_RANGE_WRITE
+    };
+    let (Ok(desde), Ok(longitud)) = (
+        libc::off64_t::try_from(desde),
+        libc::off64_t::try_from(longitud),
+    ) else {
+        return Ok(());
+    };
+    // SAFETY: `fichero` es un descriptor válido mientras dura la llamada;
+    // `sync_file_range` no toca memoria del proceso.
+    let r = unsafe { libc::sync_file_range(fichero.as_raw_fd(), desde, longitud, banderas) };
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
 /// `sync_file_range(SYNC_FILE_RANGE_WRITE)` del fichero entero: arranca la
 /// escritura sin esperarla.
 pub(crate) fn adelantar_escritura(ruta: &Path) -> io::Result<()> {

@@ -74,6 +74,13 @@ pub(crate) const UMBRAL_ADELANTAR: u64 = 1 << 20;
 const SINCRONIZACION_LENTA: Duration = Duration::from_secs(2);
 /// Hilos para sincronizar fichero a fichero.
 const HILOS_POR_FICHERO: usize = 8;
+/// Con `--discreto`, bytes escritos y aún sin sincronizar que puede llevar
+/// de adelanto la tarea. Lo que pasa de aquí es escritura diferida que el
+/// núcleo vacía a toda velocidad, freno o no: cuando otro programa empieza a
+/// leer, ese atraso le quita el disco durante segundos (en el portátil de
+/// desarrollo, el disco seguía escribiendo a 140-160 MB/s con la copia
+/// frenada a 55-90 MB/s).
+pub(crate) const ATRASO_DISCRETO: u64 = 64 << 20;
 
 /// Estado compartido de la sincronización agrupada (en el [`Contexto`]).
 ///
@@ -96,6 +103,8 @@ pub(crate) struct EstadoSincronizacion {
     /// por tarea (en copias grandes con otro programa escribiendo saldría
     /// en cada grupo).
     avisada_lenta: AtomicBool,
+    /// Bytes escritos que esperan en el sincronizador ([`atraso`]).
+    atrasados: AtomicU64,
 }
 
 impl EstadoSincronizacion {
@@ -145,6 +154,25 @@ impl EstadoSincronizacion {
         *bloquear(&self.modos)
             .entry(volumen)
             .or_insert_with(|| ctx.sistema.sincronizacion_volumen(ruta))
+    }
+
+    /// Un escrito entra en el sincronizador.
+    pub(crate) fn entra(&self, e: &Escrito) {
+        self.atrasados.fetch_add(atraso(e), Ordering::Relaxed);
+    }
+
+    /// Un escrito sale del sincronizador (sincronizado, fallido o
+    /// descartado).
+    pub(crate) fn sale(&self, e: &Escrito) {
+        let n = atraso(e);
+        if n > 0 {
+            restar(&self.atrasados, n);
+        }
+    }
+
+    /// Bytes escritos y aún sin sincronizar.
+    pub(crate) fn atrasados(&self) -> u64 {
+        self.atrasados.load(Ordering::Relaxed)
     }
 
     fn degradar(&self, volumen: IdVolumen) {
@@ -202,8 +230,29 @@ pub(crate) fn sincronizador(
     });
 }
 
+/// Con `--discreto`, el ejecutor espera aquí antes de seguir escribiendo
+/// mientras la tarea lleve más de [`ATRASO_DISCRETO`] sin sincronizar (sale
+/// antes si se cancela). El sincronizador cierra un grupo como mucho cada
+/// [`MAX_ESPERA`], así que la espera siempre termina.
+pub(crate) fn esperar_atraso(ctx: &Contexto) {
+    while ctx.sinc.atrasados() > ATRASO_DISCRETO && !ctx.cancelado() {
+        ctx.mando.dormir(Duration::from_millis(10));
+    }
+}
+
+/// Bytes de un escrito que esperan a la sincronización del grupo: los que
+/// se escribieron (no los clonados) y que el ejecutor no sincronizó.
+fn atraso(e: &Escrito) -> u64 {
+    if e.sincronizado {
+        0
+    } else {
+        bytes_pendientes(e)
+    }
+}
+
 /// Pasa un fichero a los verificadores.
 fn pasar(ctx: &Contexto, e: Escrito, tx_ver: &Sender<Escrito>) {
+    ctx.sinc.sale(&e);
     ctx.c.cola_sincronizacion.fetch_sub(1, Ordering::Relaxed);
     ctx.c.cola_verificacion.fetch_add(1, Ordering::Relaxed);
     if let Err(e) = tx_ver.send(e) {
@@ -216,6 +265,7 @@ fn pasar(ctx: &Contexto, e: Escrito, tx_ver: &Sender<Escrito>) {
 /// simulado, que no limpia nada) y deja de estar en vuelo.
 fn descartar(ctx: &Contexto, e: Escrito, en_cola: bool) {
     if en_cola {
+        ctx.sinc.sale(&e);
         ctx.c.cola_sincronizacion.fetch_sub(1, Ordering::Relaxed);
     }
     if !ctx.abortado() {
@@ -333,6 +383,7 @@ fn sincronizar_grupos(
             pasar(ctx, e, tx_ver);
         }
         for (e, io) in mal {
+            ctx.sinc.sale(&e);
             ctx.c.cola_sincronizacion.fetch_sub(1, Ordering::Relaxed);
             let _ = ctx.sistema.borrar_fichero(&e.pieza.temporal);
             restar(&ctx.c.bytes_hechos, e.pieza.entrada.estado.tamano);

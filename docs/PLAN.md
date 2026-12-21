@@ -56,11 +56,13 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Reserva previa del tamaño y fsync agrupados con el diario como garantía.
 - [x] Tamaño de bloque y buffers adaptativos, con detección de la caída de velocidad de los USB (caché SLC).
 - [x] Repartir el hash BLAKE3 de un fichero grande entre hilos (copia y verificación): `grandes` hacia tmpfs de 3,5 a 2,5 s, del 47 % al 57 % de dd.
-- [ ] Llegar al 90 % de dd hacia tmpfs en `grandes`: la copia sola, sin verificar, ya va al 70-80 %; falta no releer o solapar la verificación.
+- [x] Sin reserva previa en tmpfs (fallocate ponía a cero cada página antes de escribirla): `grandes` hacia tmpfs de 3,6 a 3,3 s con verificación y de 2,9 a 2,5 s sin ella.
+- [ ] Llegar al 90 % de dd hacia tmpfs en `grandes` (hoy el 53 % con verificación y el 67-70 % sin ella): aquí no se puede, porque escribir 4,3 GB en tmpfs ya cuesta ~2,1 s y no escala con hilos; falta medirlo en una máquina con memoria holgada y solapar el hash de la copia con la escritura (la relectura solapada se probó y no gana).
 - [x] No calcular el hash al copiar cuando la verificación está desactivada.
 - [x] Emitir el aviso de sincronización lenta una sola vez por tarea.
 - [x] Modo discreto con prioridad de E/S y CPU baja (Linux, macOS y Windows) y freno cuando otro programa usa el disco.
-- [ ] Modo discreto: que otro programa conserve el 70 % de su velocidad de lectura (hoy 51-69 %), frenando también sincronizaciones y metadatos.
+- [x] Modo discreto que frena también sincronizaciones y metadatos: freno cada 200 ms, coste por fichero, como mucho 64 MiB sin sincronizar y vaciado por tramos de 8 MiB (el lector conserva el 45-90 %, mediana ~61 %, antes 28-83 %).
+- [ ] Modo discreto: que otro programa conserve el 70 % de su velocidad de lectura. En este QLC no se puede medir: con la copia parada del todo el lector sigue al 55-69 % por lo que el disco vuelca de su caché SLC; falta medirlo en un disco no QLC o en un HDD (caso 5) y decidir si --discreto arranca ya frenado en discos QLC o USB.
 - [x] Opción de la CLI para limitar la velocidad de copia (--limite).
 - [x] Estrategia y sincronización elegibles a mano (--estrategia, --sincronizacion) y medida de CPU en las comparativas.
 - [x] Comparativas contra la línea base de la Fase 0 publicadas en docs/benchmarks.md.
@@ -71,7 +73,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Medir en un HDD del usuario: muchos ficheros ≥ 2 veces TeraCopy o rsync, y dos copias a la vez (protocolo, caso 2).
 - [ ] Probar el aviso de caída de velocidad en una memoria USB real (protocolo, caso 3).
 - [ ] Arreglar la copia en HFS+ (macOS): con verificación o por flujo falla con ENOTTY al leer y rechaza un nombre de mezcla que cp sí copia (CI de comparativas).
-- [ ] Averiguar por qué la verificación normal cuesta un 55 % en pequenos aunque todo se clone (12,1 s frente a 7,7 s sin verificar).
+- [x] Averiguar por qué la verificación normal cuesta un 55 % en pequenos aunque todo se clone (12,1 s frente a 7,7 s sin verificar): era un artefacto de la tanda (copyza medía siempre primero, justo tras escrituras masivas, con el QLC ocupado); copyza-bench ahora intercala las herramientas y espera a que el disco se calme, y las dos variantes empatan.
 - [ ] Windows con ficheros pequeños: que copyza-bench vacíe la caché de escritura del volumen tras cada copia y revisar la sincronización agrupada en Windows (en la CI, 12-36 veces más lento que Robocopy, y igual con --sincronizacion fichero).
 - [ ] macOS: abaratar la relectura sin caché de los ficheros pequeños (en la CI, el flujo verificado va 3-20 veces más lento que sin verificar).
 
