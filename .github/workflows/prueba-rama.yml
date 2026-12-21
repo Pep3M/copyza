@@ -45,8 +45,9 @@ jobs:
       - name: Paquetes del sistema para Slint (Linux)
         if: runner.os == 'Linux'
         # fontconfig se enlaza al compilar (yeslogic-fontconfig-sys, por
-        # fontique); xvfb, para la prueba de humo de la ventana.
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libfontconfig1-dev libxkbcommon-dev xvfb
+        # fontique); xvfb y libxkbcommon-x11 (winit la carga al abrir una
+        # ventana en X11), para la prueba de humo.
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 xvfb
       - id: clippy
         continue-on-error: true
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

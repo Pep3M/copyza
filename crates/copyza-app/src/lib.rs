@@ -73,7 +73,21 @@ pub fn ejecutar() -> ExitCode {
 }
 
 fn abrir_ventana(args: &Argumentos, _permiso: Permiso) -> ExitCode {
-    let resultado = elegir_renderizador().and_then(|()| ventana(args));
+    // Una biblioteca del sistema que falta (libxkbcommon-x11, por ejemplo)
+    // hace que winit entre en pánico al abrir la ventana: se recoge aquí y se
+    // sale con un mensaje y un código, como sin pantalla (fase3 §5.2). El
+    // pánico se desenrolla (nunca `abort`), así que no deja volcado.
+    let resultado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        elegir_renderizador().and_then(|()| ventana(args))
+    }))
+    .unwrap_or_else(|panico| {
+        let motivo = panico
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| panico.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "pánico sin mensaje".to_owned());
+        Err(slint::PlatformError::Other(motivo))
+    });
     match resultado {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
