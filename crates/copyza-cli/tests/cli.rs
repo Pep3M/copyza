@@ -952,3 +952,83 @@ fn sincronizacion_discreto_y_orden_fisico_se_aceptan() {
         sin_temporales(&e.ruta(&destino));
     }
 }
+
+// ---- --limite (Fase 2) ----
+
+/// `--limite` frena la copia de datos a la velocidad pedida (aproximada: el
+/// freno deja una ráfaga de 0,1 s) y está en la ayuda de cp y mv.
+#[test]
+fn limite_de_velocidad_se_respeta() {
+    for orden in ["cp", "mv"] {
+        let out = copyza(&[orden, "--help"]);
+        esperar_codigo(&out, EXITO);
+        assert!(
+            texto(&out.stdout).contains("--limite <VELOCIDAD>"),
+            "{orden}"
+        );
+    }
+    let e = Entorno::nuevo();
+    // 2 MB a 1 MB/s: unos 2 s. Por flujo, para que los datos pasen por el
+    // freno (lo clonado no paga).
+    let datos: Vec<u8> = (0..2_000_000u32).map(|i| (i % 251) as u8).collect();
+    e.escribir("origen/grande.bin", &datos);
+    let inicio = std::time::Instant::now();
+    let out = copyza(&[
+        "cp",
+        "--limite",
+        "1M",
+        "--estrategia",
+        "flujo",
+        "--diarios",
+        &e.diarios(),
+        &e.s("origen"),
+        &e.s("destino"),
+    ]);
+    let tardo = inicio.elapsed();
+    esperar_codigo(&out, EXITO);
+    assert_eq!(
+        fs::read(e.ruta("destino/grande.bin")).expect("copiado"),
+        datos
+    );
+    assert!(
+        tardo >= std::time::Duration::from_millis(1700),
+        "2 MB a 1 MB/s en {tardo:?}"
+    );
+    assert!(
+        tardo < std::time::Duration::from_secs(20),
+        "2 MB a 1 MB/s en {tardo:?}"
+    );
+}
+
+/// Un `--limite` que no es una velocidad es un error de uso que explica qué
+/// se espera, y no se copia nada.
+#[test]
+fn limite_no_valido_es_error_de_uso() {
+    let e = Entorno::nuevo();
+    e.arbol("origen");
+    for orden in ["cp", "mv"] {
+        for valor in ["rapido", "5X", "-5M", "0", "1.2.3M"] {
+            let opcion = format!("--limite={valor}");
+            let out = copyza(&[
+                orden,
+                &opcion,
+                "--diarios",
+                &e.diarios(),
+                &e.s("origen"),
+                &e.s("destino"),
+            ]);
+            esperar_codigo(&out, USO);
+            let err = texto(&out.stderr);
+            assert!(
+                err.contains("--limite") && err.contains(valor),
+                "{orden} {valor}: {err}"
+            );
+            assert!(
+                err.contains("no es una velocidad") || err.contains("mayor que cero"),
+                "{orden} {valor}: {err}"
+            );
+        }
+    }
+    assert!(!e.ruta("destino").exists());
+    assert!(e.ruta("origen/hola.txt").exists());
+}

@@ -114,6 +114,13 @@ pub struct Hecho {
     pub datos_entregados: bool,
     /// `true` si el destino quedó sincronizado con el disco.
     pub sincronizado: bool,
+    /// Tamaño del destino escrito, si el backend lo sabe sin preguntar otra
+    /// vez al sistema de ficheros: medido sobre el descriptor (copia en el
+    /// núcleo), por ruta justo después de escribirlo (clonado y núcleo en
+    /// macOS y Windows) o, en el clonado de Linux, el del origen (ver
+    /// `copiar_uno`). `None` en las lecturas, en el flujo y si no se sabe: el
+    /// motor lo mira con `estado` antes de renombrar.
+    pub tamano_destino: Option<u64>,
 }
 
 /// Respuesta del observador tras cada trozo.

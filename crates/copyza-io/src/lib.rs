@@ -51,7 +51,8 @@ pub use prioridad::{
     prioridad_hilo_actual, respeta_prioridad,
 };
 pub use sistema::{
-    EntradaCarpeta, Reemplazo, SincronizacionVolumen, SistemaFicheros, SistemaNativo,
+    EntradaCarpeta, IdentidadCarpeta, Reemplazo, SincronizacionVolumen, SistemaFicheros,
+    SistemaNativo,
 };
 pub use trabajo::{Control, Estrategia, Hecho, IdTrabajo, Lectura, Observador, Trabajo, Via};
 pub use volumen::{IdVolumen, InfoVolumen, ReglasNombres, TipoSistemaFicheros};

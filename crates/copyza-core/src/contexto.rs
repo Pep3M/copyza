@@ -212,6 +212,9 @@ pub(crate) struct Escrito {
     /// El ejecutor ya lo sincronizó (`fsync` propio): no espera a ningún
     /// grupo del sincronizador.
     pub sincronizado: bool,
+    /// Tamaño del temporal según el backend ([`copyza_io::Hecho::tamano_destino`]).
+    /// `None`: el verificador lo mira con `estado`.
+    pub tamano_temporal: Option<u64>,
 }
 
 /// Lo que se cuenta cuando el diario confirma un mensaje.

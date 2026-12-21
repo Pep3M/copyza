@@ -21,7 +21,7 @@ mod rapido;
 
 pub(crate) use rapido::{
     abrir_origen, aplicar_metadatos, borrar_temporal, clonar_en, copiar_en_nucleo_en,
-    crear_temporal, invalidar_carpetas, planear_metadatos,
+    crear_temporal, invalidar_carpetas, planear_metadatos, renombrar_en_carpeta,
 };
 
 use super::LecturaAbierta;

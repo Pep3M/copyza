@@ -332,19 +332,27 @@ fn copiar_uno(
     if Firma::de(&origen, &t.origen)? != inicial {
         return Err(origen_cambiado(&t.origen));
     }
-    if via == Via::EnNucleo {
+    let tamano_destino = match via {
         // No hemos visto los datos, pero al menos el tamaño tiene que cuadrar
-        // (`copy_file_range` para si el origen encoge). FICLONE clona el
-        // fichero entero o nada, y el motor vuelve a mirar el tamaño del
-        // temporal antes de renombrarlo.
-        let tamano = destino
-            .metadata()
-            .map_err(|e| ErrorIo::sistema(Operacion::Estado, &t.destino, e))?
-            .len();
-        if tamano != t.tamano {
-            return Err(origen_cambiado(&t.origen));
+        // (`copy_file_range` para si el origen encoge).
+        Via::EnNucleo => {
+            let tamano = destino
+                .metadata()
+                .map_err(|e| ErrorIo::sistema(Operacion::Estado, &t.destino, e))?
+                .len();
+            if tamano != t.tamano {
+                return Err(origen_cambiado(&t.origen));
+            }
+            Some(tamano)
         }
-    }
+        // FICLONE clona el fichero entero o nada, de una vez (bloquea los dos
+        // ficheros), y aquí el temporal era nuevo y vacío (`O_EXCL`): queda
+        // con el tamaño del origen en el momento del clonado, que es
+        // `t.tamano` porque la firma del origen (tamaño y fecha) es la misma
+        // antes y después. Así el motor no lo vuelve a mirar con un `statx`.
+        Via::Clonado => Some(t.tamano),
+        _ => None,
+    };
     let metadatos =
         plataforma::aplicar_metadatos(plan, &origen, &m, &destino, &t.destino, modo_fiable);
     if t.sincronizar {
@@ -358,6 +366,7 @@ fn copiar_uno(
             via,
             datos_entregados: via == Via::Flujo,
             sincronizado: t.sincronizar,
+            tamano_destino,
         },
         metadatos,
     ))
@@ -408,7 +417,7 @@ fn copiar_uno(
     if Firma::de(&origen, &t.origen)? != inicial {
         return Err(origen_cambiado(&t.origen));
     }
-    if escrito.is_none() {
+    let tamano_destino = if escrito.is_none() {
         // Clonado o en el núcleo: no hemos visto los datos, pero al menos el
         // tamaño tiene que cuadrar.
         let tamano = std::fs::metadata(&t.destino)
@@ -417,7 +426,10 @@ fn copiar_uno(
         if tamano != t.tamano {
             return Err(origen_cambiado(&t.origen));
         }
-    }
+        Some(tamano)
+    } else {
+        None
+    };
     if t.sincronizar {
         match &escrito {
             Some(destino) => destino.sync_all(),
@@ -431,6 +443,7 @@ fn copiar_uno(
             via,
             datos_entregados: escrito.is_some(),
             sincronizado: t.sincronizar,
+            tamano_destino,
         },
         None,
     ))
@@ -467,5 +480,6 @@ fn leer_uno(
         },
         datos_entregados: true,
         sincronizado: false,
+        tamano_destino: None,
     })
 }

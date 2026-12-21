@@ -485,6 +485,7 @@ fn copiar(
                     via: h.via,
                     metadatos: obs.metadatos[i].take(),
                     sincronizado: h.sincronizado,
+                    tamano_temporal: h.tamano_destino,
                 };
                 if let Err(e) = tx_verificar.send(escrito) {
                     cola.fetch_sub(1, Ordering::Relaxed);
@@ -615,18 +616,24 @@ fn verificar_uno(ctx: &Contexto, e: Escrito, buffers: &mut PoolDeBuffers, s: &Sa
     );
     let comprobacion: Result<(Option<Huella>, bool), Box<ErrorCopia>> = (|| {
         if !necesita_hash {
-            // Solo tamaño: el sistema de ficheros garantiza el contenido.
-            let t = ctx
-                .sistema
-                .estado(&p.temporal)
-                .map_err(|io| Box::new(error_io(Etapa::Verificacion, &io, p.intentos + 1)))?;
-            if t.tamano != tamano {
+            // Solo tamaño: el sistema de ficheros garantiza el contenido. Si
+            // el backend ya lo sabe, sin volver a preguntar.
+            let t = match e.tamano_temporal {
+                Some(t) => t,
+                None => {
+                    ctx.sistema
+                        .estado(&p.temporal)
+                        .map_err(|io| Box::new(error_io(Etapa::Verificacion, &io, p.intentos + 1)))?
+                        .tamano
+                }
+            };
+            if t != tamano {
                 return Err(Box::new(ErrorCopia::nuevo(
                     Etapa::Verificacion,
                     TipoError::VerificacionFallida,
                     p.entrada.origen.clone(),
                     Some(p.destino.clone()),
-                    format!("el destino tiene {} bytes y el origen {tamano}", t.tamano),
+                    format!("el destino tiene {t} bytes y el origen {tamano}"),
                     p.intentos + 1,
                 )));
             }
@@ -721,19 +728,36 @@ fn verificar_uno(ctx: &Contexto, e: Escrito, buffers: &mut PoolDeBuffers, s: &Sa
     }
 
     // 3. Renombrado atómico al nombre final, nunca a través de un enlace en
-    //    la ruta de destino (§6.3).
+    //    la ruta de destino (§6.3). Si la carpeta ya se recorrió entera, sobre
+    //    un descriptor suyo con la identidad recordada: sin volver a mirar la
+    //    ruta y sin carrera entre comprobar y renombrar. Si no se puede, se
+    //    comprueba la ruta y se renombra por ella.
     punto_de_fallo!(ctx, AntesDeRenombrar);
-    if let Some(x) = ctx.destino_con_enlace(&madre(&p.destino)) {
-        borrar_temporal(ctx, &p.temporal);
-        let err = x.error(
-            Etapa::Renombrado,
-            p.entrada.origen.clone(),
-            Some(p.destino.clone()),
-        );
-        manejar_error(ctx, p, err, false, s);
-        return;
-    }
-    if let Err(io) = ctx.sistema.renombrar(&p.temporal, &p.destino, p.reemplazo) {
+    let carpeta = madre(&p.destino);
+    let por_descriptor = match ctx.carpetas_comprobadas.recordada(&carpeta) {
+        Some(id) => ctx
+            .sistema
+            .renombrar_en_carpeta(&p.temporal, &p.destino, id, p.reemplazo),
+        None => Ok(false),
+    };
+    let renombrado = match por_descriptor {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            if let Some(x) = ctx.destino_con_enlace(&carpeta) {
+                borrar_temporal(ctx, &p.temporal);
+                let err = x.error(
+                    Etapa::Renombrado,
+                    p.entrada.origen.clone(),
+                    Some(p.destino.clone()),
+                );
+                manejar_error(ctx, p, err, false, s);
+                return;
+            }
+            ctx.sistema.renombrar(&p.temporal, &p.destino, p.reemplazo)
+        }
+        Err(io) => Err(io),
+    };
+    if let Err(io) = renombrado {
         borrar_temporal(ctx, &p.temporal);
         if io.clase() == ClaseError::YaExiste {
             // Alguien creó el destino entre el plan y ahora: vuelve a pasar

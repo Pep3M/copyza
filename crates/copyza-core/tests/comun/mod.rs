@@ -272,6 +272,7 @@ impl Backend for BackendClonador {
                     via: copyza_io::Via::Clonado,
                     datos_entregados: false,
                     sincronizado: false,
+                    tamano_destino: None,
                 })
                 .map_err(|e| {
                     copyza_io::ErrorIo::sistema(copyza_io::Operacion::Escribir, &t.destino, e)
