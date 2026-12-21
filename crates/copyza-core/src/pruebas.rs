@@ -21,7 +21,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use copyza_io::{
     Backend, Capacidades, EntradaCarpeta, ErrorIo, EstadoEntrada, Hecho, IdTrabajo, IdVolumen,
@@ -1119,6 +1119,52 @@ pub(crate) fn latencia_forzada() -> Option<std::time::Duration> {
     (ms > 0).then(|| std::time::Duration::from_millis(ms))
 }
 
+/// Compuerta para [`BackendConLatencia::con_compuerta`]: los lotes esperan
+/// en ella hasta que se abre, y el test puede esperar a que llegue el
+/// primero. Así un test retiene una tarea a mitad de copia (con sus discos
+/// tomados) el tiempo que necesite, sin depender del ritmo de la máquina.
+#[derive(Debug, Default)]
+pub struct Compuerta {
+    /// `(lotes que han llegado, abierta)`.
+    estado: Mutex<(u64, bool)>,
+    cambio: Condvar,
+}
+
+impl Compuerta {
+    /// Cerrada.
+    pub fn nueva() -> Arc<Self> {
+        Arc::default()
+    }
+
+    /// Espera a que llegue un lote (hasta `limite`; `false` si no llega).
+    pub fn esperar_lote(&self, limite: std::time::Duration) -> bool {
+        let e = bloquear(&self.estado);
+        let (e, _) = self
+            .cambio
+            .wait_timeout_while(e, limite, |e| e.0 == 0)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        e.0 > 0
+    }
+
+    /// Deja pasar a todos los lotes, los que esperan y los que lleguen.
+    pub fn abrir(&self) {
+        bloquear(&self.estado).1 = true;
+        self.cambio.notify_all();
+    }
+
+    fn pasar(&self) {
+        let mut e = bloquear(&self.estado);
+        e.0 += 1;
+        self.cambio.notify_all();
+        while !e.1 {
+            e = self
+                .cambio
+                .wait(e)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+}
+
 /// Lo que [`BackendConLatencia`] ha visto de un disco.
 #[derive(Debug, Default)]
 struct UsoDisco {
@@ -1139,6 +1185,7 @@ pub struct BackendConLatencia {
     discos: Vec<(PathBuf, String)>,
     /// Por disco.
     uso: Mutex<HashMap<String, UsoDisco>>,
+    compuerta: Option<Arc<Compuerta>>,
 }
 
 impl BackendConLatencia {
@@ -1149,7 +1196,16 @@ impl BackendConLatencia {
             latencia,
             discos: Vec::new(),
             uso: Mutex::default(),
+            compuerta: None,
         }
+    }
+
+    /// Cada lote espera en `compuerta` hasta que se abra (antes de la
+    /// latencia y de copiar).
+    #[must_use]
+    pub fn con_compuerta(mut self, compuerta: Arc<Compuerta>) -> Self {
+        self.compuerta = Some(compuerta);
+        self
     }
 
     /// Las rutas bajo `prefijo` están en el disco `nombre`.
@@ -1241,6 +1297,9 @@ impl Backend for BackendConLatencia {
     }
 
     fn copiar_lote(&self, lote: &[Trabajo], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
+        if let Some(c) = &self.compuerta {
+            c.pasar();
+        }
         let discos = self.entrar(lote);
         std::thread::sleep(
             self.latencia

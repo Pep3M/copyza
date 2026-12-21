@@ -144,8 +144,8 @@ fn sin_prefijo_appledouble(nombre: &OsStr) -> Option<OsString> {
 }
 
 /// Discos de un volumen de origen, su clase más lenta y su grupo de
-/// ejecutores (cuando ya se calculó).
-type DiscosOrigen = (Vec<DiscoFisico>, Option<ClaseDisco>, Option<usize>);
+/// ejecutores con `true` si ya se pidió como ordenado.
+type DiscosOrigen = (Vec<DiscoFisico>, Option<ClaseDisco>, Option<(usize, bool)>);
 
 /// Discos físicos de los orígenes (de su raíz) y del destino, detectados
 /// por el coordinador al empezar.
@@ -308,21 +308,39 @@ impl<'a> Planificador<'a> {
 
     /// Grupo de ejecutores de una entrada: el de su clave de cola (se
     /// calcula una vez por volumen de origen).
+    ///
+    /// Si el grupo se creó cuando aún no se sabía si el origen sale en orden
+    /// físico (el primer fichero planificado no tenía posición: uno vacío,
+    /// soltado solo de la ventana) y ahora se sabe, sube a los ejecutores de
+    /// «ordenado» (un HDD, de 1 a 2). Si no, cuántos ejecutores tiene una
+    /// copia dependería de qué fichero llega primero al planificador.
     fn grupo_de(&mut self, e: &Entrada) -> usize {
         let k = (e.indice, e.estado.volumen);
-        if let Some((_, _, Some(g))) = self.discos_origen.get(&k) {
-            return *g;
-        }
-        let (origen, _) = self.discos_de_origen(e);
         let ordenado = self.orden.ordenado(e.estado.volumen);
-        let g: std::sync::Arc<Grupo> =
-            self.ctx
-                .discos
-                .grupo(&origen, &self.discos.destino, ordenado);
+        let g = match self.discos_origen.get(&k) {
+            Some((_, _, Some((g, ya)))) if *ya || !ordenado => return *g,
+            Some((_, _, Some((g, _)))) => *g,
+            _ => {
+                let (origen, _) = self.discos_de_origen(e);
+                let g: std::sync::Arc<Grupo> =
+                    self.ctx
+                        .discos
+                        .grupo(&origen, &self.discos.destino, ordenado);
+                g.indice
+            }
+        };
         if let Some(c) = self.discos_origen.get_mut(&k) {
-            c.2 = Some(g.indice);
+            c.2 = Some((g, ordenado));
         }
-        g.indice
+        // El grupo pudo crearse sin orden (por este volumen o por otro con
+        // los mismos discos): si ahora va ordenado, sube.
+        if ordenado
+            && self.ctx.discos.ordenar(g)
+            && let Some(colas) = &mut self.colas
+        {
+            colas.completar(self.ctx, g);
+        }
+        g
     }
 
     /// Una entrada del escáner: pasa por la ventana de orden físico.

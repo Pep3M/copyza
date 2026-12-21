@@ -10,7 +10,10 @@
 //! - `hilos` manda sobre la clase;
 //! - dos tareas sobre el mismo HDD se encadenan (la segunda emite `estado
 //!   en_cola`) y cancelar la que espera la termina limpia; en SSD no se
-//!   encadenan.
+//!   encadenan. La primera tarea se retiene a mitad de copia con una
+//!   [`Compuerta`] hasta que el test ha visto lo que quería: con un plazo
+//!   (latencia) en su lugar, en una máquina cargada la primera podía
+//!   terminar antes de que la segunda llegara a esperarla.
 
 mod comun;
 
@@ -19,7 +22,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use comun::*;
-use copyza_core::pruebas::{BackendConLatencia, BackendStd, SistemaStd, disco_simulado};
+use copyza_core::pruebas::{BackendConLatencia, BackendStd, Compuerta, SistemaStd, disco_simulado};
 use copyza_core::{
     ClaseDisco, CuerpoEvento, Destino, EstadoTarea, Evento, Motor, Operacion, Peticion, Resultado,
 };
@@ -164,20 +167,25 @@ fn hilos_manda_sobre_la_clase() {
 }
 
 /// Una tarea que copia `n` ficheros de 1 MiB del disco `disco` (clase
-/// `clase`) a otra carpeta del mismo disco, con `latencia` por fichero.
+/// `clase`) a otra carpeta del mismo disco. Con `compuerta`, sus lotes
+/// esperan en ella (la tarea se queda copiando, con el disco tomado, hasta
+/// que el test la abre).
 fn tarea_en_disco(
     t: &Path,
     nombre: &str,
     disco: &str,
     clase: ClaseDisco,
     n: usize,
-    latencia: Duration,
+    compuerta: Option<Arc<Compuerta>>,
 ) -> (copyza_core::Tarea, PathBuf, PathBuf) {
     let origen = t.join(nombre);
     sembrar(&origen, n, 7);
     let destino = t.join(format!("{nombre}-destino"));
     let sistema = SistemaStd::nuevo().con_discos(t, vec![disco_simulado(disco, clase)]);
-    let backend = BackendConLatencia::nuevo(Arc::new(BackendStd::nuevo()), latencia);
+    let mut backend = BackendConLatencia::nuevo(Arc::new(BackendStd::nuevo()), Duration::ZERO);
+    if let Some(c) = compuerta {
+        backend = backend.con_compuerta(c);
+    }
     let motor = Motor::con(Arc::new(backend), Arc::new(sistema));
     let tarea = motor
         .iniciar(peticion(&origen, &destino, opciones(&t.join("diarios"))))
@@ -185,7 +193,9 @@ fn tarea_en_disco(
     (tarea, origen, destino)
 }
 
-/// Espera eventos de `tarea` hasta que `f` se cumpla en uno (o pasen 30 s).
+/// Espera eventos de `tarea` hasta que `f` se cumpla en uno. El plazo de
+/// 30 s no marca ningún ritmo: solo evita colgar la batería si el motor
+/// nunca lo emite.
 fn esperar_evento(
     eventos: &mut Vec<Evento>,
     tarea: &copyza_core::Tarea,
@@ -217,24 +227,28 @@ fn en_cola(c: &CuerpoEvento) -> bool {
 fn dos_tareas_en_el_mismo_hdd_se_encadenan() {
     let t = tempfile::tempdir().expect("tmp");
     let disco = "colas-encadenar";
-    // La primera tiene el disco ~1,2 s.
+    // La primera tiene el disco hasta que se abra la compuerta: su primer
+    // lote llega a copiarse, así que ya tomó el cerrojo del disco.
+    let compuerta = Compuerta::nueva();
     let (t1, _, _) = tarea_en_disco(
         t.path(),
         "uno",
         disco,
         ClaseDisco::Hdd,
         12,
-        Duration::from_millis(100),
+        Some(compuerta.clone()),
     );
-    let mut ev1 = Vec::new();
-    esperar_evento(&mut ev1, &t1, |c| matches!(c, CuerpoEvento::Progreso(_)));
+    assert!(
+        compuerta.esperar_lote(Duration::from_secs(30)),
+        "la primera no llegó a copiar"
+    );
     // La segunda espera en cola…
-    let (t2, o2, d2) = tarea_en_disco(t.path(), "dos", disco, ClaseDisco::Hdd, 3, Duration::ZERO);
+    let (t2, o2, d2) = tarea_en_disco(t.path(), "dos", disco, ClaseDisco::Hdd, 3, None);
     let mut ev2 = Vec::new();
     esperar_evento(&mut ev2, &t2, en_cola);
     // … y una tercera, cancelada mientras espera, termina limpia y sin
     // copiar nada.
-    let (t3, _, d3) = tarea_en_disco(t.path(), "tres", disco, ClaseDisco::Hdd, 3, Duration::ZERO);
+    let (t3, _, d3) = tarea_en_disco(t.path(), "tres", disco, ClaseDisco::Hdd, 3, None);
     let mut ev3 = Vec::new();
     esperar_evento(&mut ev3, &t3, en_cola);
     let cancelada = Instant::now();
@@ -253,9 +267,24 @@ fn dos_tareas_en_el_mismo_hdd_se_encadenan() {
     assert!(temporales(&d3).is_empty());
     sobre_correcto(&ev3);
 
+    // La segunda sigue en cola mientras la primera tenga el disco: no ha
+    // pasado a `en_curso`.
+    let mientras: Vec<Evento> = t2.eventos().try_iter().collect();
+    ev2.extend(mientras);
+    assert!(
+        !ev2.iter().any(|e| matches!(
+            e.cuerpo,
+            CuerpoEvento::Estado {
+                estado: EstadoTarea::EnCurso
+            }
+        )),
+        "la segunda empezó con el disco tomado: {:?}",
+        tipos(&ev2)
+    );
+
     // La primera termina; entonces empieza la segunda.
-    let (resto1, inf1) = ejecutar(t1);
-    ev1.extend(resto1);
+    compuerta.abrir();
+    let (ev1, inf1) = ejecutar(t1);
     assert_eq!(inf1.expect("informe 1").resultado, Resultado::Completada);
     assert!(!hay(&ev1, en_cola), "la primera no tenía que esperar");
     let (resto2, inf2) = ejecutar(t2);
@@ -286,20 +315,25 @@ fn dos_tareas_en_el_mismo_hdd_se_encadenan() {
 fn en_ssd_no_se_encadenan() {
     let t = tempfile::tempdir().expect("tmp");
     let disco = "colas-ssd";
+    // La primera se queda copiando hasta que la segunda haya terminado.
+    let compuerta = Compuerta::nueva();
     let (t1, _, _) = tarea_en_disco(
         t.path(),
         "uno",
         disco,
         ClaseDisco::Ssd,
         6,
-        Duration::from_millis(100),
+        Some(compuerta.clone()),
     );
-    let mut ev1 = Vec::new();
-    esperar_evento(&mut ev1, &t1, |c| matches!(c, CuerpoEvento::Progreso(_)));
-    let (t2, _, _) = tarea_en_disco(t.path(), "dos", disco, ClaseDisco::Ssd, 2, Duration::ZERO);
+    assert!(
+        compuerta.esperar_lote(Duration::from_secs(30)),
+        "la primera no llegó a copiar"
+    );
+    let (t2, _, _) = tarea_en_disco(t.path(), "dos", disco, ClaseDisco::Ssd, 2, None);
     let (ev2, inf2) = ejecutar(t2);
     assert_eq!(inf2.expect("informe 2").resultado, Resultado::Completada);
     assert!(!hay(&ev2, en_cola));
+    compuerta.abrir();
     let (_, inf1) = ejecutar(t1);
     assert_eq!(inf1.expect("informe 1").resultado, Resultado::Completada);
 }

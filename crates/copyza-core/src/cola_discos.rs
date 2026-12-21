@@ -10,6 +10,11 @@
 //!   tiene un semáforo con su paralelismo, y [`BackendEnCola`] toma un
 //!   permiso de cada disco de la clave (en orden, sin interbloqueos) antes de
 //!   cada lote. `--hilos N` sustituye al paralelismo de todas las clases.
+//!   Un grupo de un HDD empieza con 1 ejecutor si su origen aún no sale en
+//!   orden físico y pasa a 2 cuando lo sabe ([`Discos::ordenar`],
+//!   [`Colas::completar`]): el primer fichero puede planificarse antes de
+//!   que la ventana de orden haya visto ninguna posición (un fichero vacío,
+//!   que no la tiene).
 //! - **Entre tareas** (dos `copyza cp`, dos ventanas): en discos HDD y USB,
 //!   un cerrojo por disco ([`esperar_discos`]). La segunda tarea espera en
 //!   estado `en_cola` y empieza cuando la primera suelta el disco. En SSD y
@@ -25,8 +30,9 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions, TryLockError};
+use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -171,8 +177,11 @@ pub(crate) struct Grupo {
     pub clase: ClaseDisco,
     pub clase_origen: Option<ClaseDisco>,
     pub clase_destino: Option<ClaseDisco>,
-    /// Ejecutores del grupo.
-    pub hilos: usize,
+    /// Ejecutores del grupo (sube de 1 a 2 en un HDD al saberse que su
+    /// origen sale en orden físico: [`Discos::ordenar`]).
+    hilos: AtomicUsize,
+    /// Su origen sale en orden físico (o ya no se mira: `--hilos N`).
+    ordenado: AtomicBool,
     /// Discos de la clave, en el orden de `clave`, con `true` si es de
     /// destino.
     discos: Vec<(Arc<DiscoEnCola>, bool, bool)>,
@@ -190,6 +199,11 @@ impl Drop for Permisos<'_> {
 }
 
 impl Grupo {
+    /// Ejecutores del grupo.
+    pub(crate) fn hilos(&self) -> usize {
+        self.hilos.load(Ordering::SeqCst)
+    }
+
     fn adquirir(&self, mando: &EstadoMando) -> Option<Permisos<'_>> {
         let mut p = Permisos(&self.discos, 0);
         for (d, _, _) in &self.discos {
@@ -307,11 +321,30 @@ impl Discos {
             clase,
             clase_origen: mas_lenta(origen),
             clase_destino: mas_lenta(destino),
-            hilos: self.paralelismo(clase, ordenado),
+            hilos: AtomicUsize::new(self.paralelismo(clase, ordenado)),
+            ordenado: AtomicBool::new(ordenado || self.hilos_fijos.is_some()),
             discos,
         });
         grupos.push(Arc::clone(&g));
         g
+    }
+
+    /// El origen del grupo `i`, creado sin orden físico, resulta salir
+    /// ordenado: sus discos pasan al paralelismo de «ordenado» (un HDD, de 1
+    /// a 2). `true` si el grupo tiene ahora más ejecutores; hay que
+    /// lanzarlos ([`Colas::completar`]). Solo cambia algo la primera vez.
+    pub(crate) fn ordenar(&self, i: usize) -> bool {
+        let Some(g) = self.grupo_numero(i) else {
+            return false;
+        };
+        if g.ordenado.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        for (d, _, _) in &g.discos {
+            d.subir_permisos(self.paralelismo(d.clase, true));
+        }
+        let nuevos = self.paralelismo(g.clase, true);
+        g.hilos.fetch_max(nuevos, Ordering::SeqCst) < nuevos
     }
 
     /// El grupo número `i`.
@@ -426,8 +459,10 @@ impl Backend for BackendEnCola {
 
 // ---- canales de lotes por grupo ----
 
-/// Lanza los ejecutores de un grupo nuevo, que leen de `rx`.
-pub(crate) type Lanzador = Box<dyn FnMut(Arc<Grupo>, Receiver<Lote>) + Send>;
+/// Lanza los ejecutores de un grupo, que leen de `rx`: los números del
+/// rango (todos al crear el grupo; los que falten si luego sube,
+/// [`Colas::completar`]).
+pub(crate) type Lanzador = Box<dyn FnMut(Arc<Grupo>, Receiver<Lote>, Range<usize>) + Send>;
 
 /// Piezas que el planificador puede tener esperando a que la cola de su
 /// grupo tenga sitio. Con un solo grupo no se usa (se envía bloqueando, como
@@ -439,6 +474,9 @@ const MAX_PENDIENTES: usize = 16_384;
 /// ejecutores al enviarle su primer lote.
 pub(crate) struct Colas {
     canales: Vec<Option<Sender<Lote>>>,
+    /// Por grupo, el otro extremo de su canal (para lanzar más ejecutores)
+    /// y cuántos se han lanzado.
+    receptores: Vec<Option<(Receiver<Lote>, usize)>>,
     pendientes: Vec<VecDeque<Lote>>,
     /// Piezas en `pendientes`.
     n_pendientes: usize,
@@ -454,6 +492,7 @@ impl Colas {
     pub(crate) fn nuevas(lanzar: Lanzador, varias: bool) -> Self {
         Self {
             canales: Vec::new(),
+            receptores: Vec::new(),
             pendientes: Vec::new(),
             n_pendientes: 0,
             varias,
@@ -465,17 +504,36 @@ impl Colas {
     fn preparar(&mut self, ctx: &Contexto, i: usize) -> bool {
         if self.canales.len() <= i {
             self.canales.resize_with(i + 1, || None);
+            self.receptores.resize_with(i + 1, || None);
             self.pendientes.resize_with(i + 1, VecDeque::new);
         }
         if self.canales[i].is_none() {
             let Some(g) = ctx.discos.grupo_numero(i) else {
                 return false;
             };
-            let (tx, rx) = bounded(4 * g.hilos.max(1));
-            (self.lanzar)(g, rx);
+            let hilos = g.hilos();
+            let (tx, rx) = bounded(4 * hilos.max(1));
+            (self.lanzar)(g, rx.clone(), 0..hilos);
             self.canales[i] = Some(tx);
+            self.receptores[i] = Some((rx, hilos));
         }
         true
+    }
+
+    /// Lanza los ejecutores que le falten al grupo `i` si ya tiene canal (si
+    /// no, se lanzan todos con su primer lote).
+    pub(crate) fn completar(&mut self, ctx: &Contexto, i: usize) {
+        let (Some(Some((rx, lanzados))), Some(g)) =
+            (self.receptores.get_mut(i), ctx.discos.grupo_numero(i))
+        else {
+            return;
+        };
+        let hilos = g.hilos();
+        if *lanzados < hilos {
+            let rango = *lanzados..hilos;
+            *lanzados = hilos;
+            (self.lanzar)(g, rx.clone(), rango);
+        }
     }
 
     fn descartar(ctx: &Contexto, lote: &Lote) {
@@ -700,8 +758,8 @@ mod tests {
         let g3 = d.grupo(std::slice::from_ref(&a), std::slice::from_ref(&c), false);
         assert_eq!(g1.indice, g3.indice);
         assert_ne!(g1.indice, g2.indice);
-        assert_eq!((g1.clase, g1.hilos), (ClaseDisco::Hdd, 1));
-        assert_eq!((g2.clase, g2.hilos), (ClaseDisco::Ssd, 4));
+        assert_eq!((g1.clase, g1.hilos()), (ClaseDisco::Hdd, 1));
+        assert_eq!((g2.clase, g2.hilos()), (ClaseDisco::Ssd, 4));
         assert_eq!(g1.clase_origen, Some(ClaseDisco::Hdd));
         assert_eq!(g1.clase_destino, Some(ClaseDisco::Ssd));
         // El SSD compartido tiene un solo semáforo con 4 permisos.
@@ -712,7 +770,52 @@ mod tests {
         assert_eq!(ssd[0].permisos(), 1);
         // --hilos manda.
         let fijo = Discos::nuevo(3);
-        assert_eq!(fijo.grupo(&[a], &[c], false).hilos, 3);
+        let g = fijo.grupo(&[a], &[c], false);
+        assert_eq!(g.hilos(), 3);
+        // Con --hilos, saber que el origen va ordenado no cambia nada.
+        assert!(!fijo.ordenar(g.indice));
+        assert_eq!(g.hilos(), 3);
+    }
+
+    /// Un grupo de un HDD creado sin orden (el primer fichero planificado no
+    /// tenía posición) sube a 2 ejecutores y 2 permisos al saberse ordenado,
+    /// una sola vez; uno de un SSD no cambia.
+    #[test]
+    fn un_hdd_sube_a_dos_al_saberse_ordenado() {
+        let p = crate::pruebas::PREFIJO_DISCO_SIMULADO;
+        let hdd = DiscoFisico::nuevo(format!("{p}hdd"), ClaseDisco::Hdd);
+        let nvme = DiscoFisico::nuevo(format!("{p}nvme"), ClaseDisco::Nvme);
+        let ssd = DiscoFisico::nuevo(format!("{p}ssd"), ClaseDisco::Ssd);
+        let d = Discos::nuevo(0);
+        let g = d.grupo(
+            std::slice::from_ref(&hdd),
+            std::slice::from_ref(&nvme),
+            false,
+        );
+        assert_eq!(g.hilos(), 1);
+        assert!(d.ordenar(g.indice));
+        assert_eq!(g.hilos(), 2);
+        let semaforo = |id: &IdDisco| {
+            d.discos()
+                .into_iter()
+                .find(|x| &x.id == id)
+                .map(|x| x.permisos())
+        };
+        assert_eq!(semaforo(&hdd.id), Some(2));
+        assert_eq!(semaforo(&nvme.id), Some(8));
+        assert!(!d.ordenar(g.indice), "solo la primera vez");
+        let g2 = d.grupo(
+            std::slice::from_ref(&ssd),
+            std::slice::from_ref(&nvme),
+            false,
+        );
+        assert!(!d.ordenar(g2.indice));
+        assert_eq!(g2.hilos(), 4);
+        // Creado ya ordenado: nada que subir.
+        let otro = Discos::nuevo(0);
+        let g3 = otro.grupo(&[hdd], &[nvme], true);
+        assert_eq!(g3.hilos(), 2);
+        assert!(!otro.ordenar(g3.indice));
     }
 
     #[test]

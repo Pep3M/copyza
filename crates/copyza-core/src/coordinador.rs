@@ -780,8 +780,8 @@ fn coordinar(
         let ctx_l = Arc::clone(&ctx);
         let din = Arc::clone(&dinamicos);
         Some(Colas::nuevas(
-            Box::new(move |g, rx| {
-                for i in 0..g.hilos {
+            Box::new(move |g, rx, numeros| {
+                for i in numeros {
                     let (c, rx, tv, s, g) = (
                         Arc::clone(&ctx_l),
                         rx.clone(),
