@@ -39,6 +39,9 @@ export component VentanaPrincipal inherits Window {
 
     // --- Estado (lo escribe Rust desde la instantánea del puente) ---
     in property <[TarjetaUi]> tarjetas;
+    // Fracción de la barra de cada tarjeta, en el mismo orden (va aparte para
+    // que un tic que solo mueve la barra no repinte la tarjeta entera).
+    in property <[float]> fracciones;
     in property <[PendienteUi]> pendientes;
     // Progreso de todas para el título: «42 %».
     in property <string> titulo-progreso;
@@ -183,8 +186,9 @@ export component VentanaPrincipal inherits Window {
             VerticalLayout {
                 spacing: Tema.e3;
                 alignment: start;
-                for t in root.tarjetas: TarjetaCopia {
+                for t[i] in root.tarjetas: TarjetaCopia {
                     t: t;
+                    fraccion: root.fracciones[i];
                     pausar(id) => { root.pausar(id); }
                     cancelar(id) => { root.cancelar(id); }
                     cerrar(id) => { root.cerrar(id); }

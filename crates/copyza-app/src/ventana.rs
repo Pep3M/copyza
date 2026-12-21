@@ -45,6 +45,15 @@ fn generacion(g: u64) -> i32 {
     i32::try_from(g & 0x7fff_ffff).unwrap_or_default()
 }
 
+/// Fracción hecha de la barra (va aparte de la fila: ver [`aplicar`]).
+pub fn fraccion(t: &InstantaneaTarea) -> f32 {
+    if t.informe.as_ref().map(|i| i.resultado) == Some(Resultado::Completada) {
+        1.0
+    } else {
+        t.barra.permil as f32 / 1000.0
+    }
+}
+
 /// Fila de la tarjeta de una tarea con el nivel `nivel` abierto.
 pub fn tarjeta(t: &InstantaneaTarea, nivel: Nivel, idioma: Idioma) -> TarjetaUi {
     let es = idioma == Idioma::Es;
@@ -129,7 +138,6 @@ pub fn tarjeta(t: &InstantaneaTarea, nivel: Nivel, idioma: Idioma) -> TarjetaUi 
         titulo: titulo.into(),
         nombre_accesible: nombre_accesible.into(),
         estado: estado.into(),
-        fraccion: permil as f32 / 1000.0,
         porcentaje: porcentaje.into(),
         valor_barra: valor_barra.into(),
         restante: restante.into(),
@@ -478,14 +486,36 @@ fn con_modelo<R>(ui: &VentanaPrincipal, f: impl FnOnce(&VecModel<TarjetaUi>) -> 
     f(&m)
 }
 
+/// Llama a `f` con el modelo de las fracciones de las barras, como
+/// [`con_modelo`].
+fn con_fracciones<R>(ui: &VentanaPrincipal, f: impl FnOnce(&VecModel<f32>) -> R) -> R {
+    let actual = ui.get_fracciones();
+    if let Some(m) = actual.as_any().downcast_ref::<VecModel<f32>>() {
+        return f(m);
+    }
+    let m = Rc::new(VecModel::<f32>::default());
+    ui.set_fracciones(ModelRc::from(m.clone()));
+    f(&m)
+}
+
 /// Lleva una instantánea a la ventana. `nivel` es el nivel con el que se abre
 /// una tarjeta nueva.
 pub fn aplicar(ui: &VentanaPrincipal, inst: &Instantanea, idioma: Idioma, nivel: Nivel) {
-    con_modelo(ui, |modelo| aplicar_filas(modelo, inst, idioma, nivel));
+    con_fracciones(ui, |fracciones| {
+        con_modelo(ui, |modelo| {
+            aplicar_filas(modelo, fracciones, inst, idioma, nivel)
+        });
+    });
     resumen(ui, inst, idioma);
 }
 
-fn aplicar_filas(modelo: &VecModel<TarjetaUi>, inst: &Instantanea, idioma: Idioma, nivel: Nivel) {
+fn aplicar_filas(
+    modelo: &VecModel<TarjetaUi>,
+    fracciones: &VecModel<f32>,
+    inst: &Instantanea,
+    idioma: Idioma,
+    nivel: Nivel,
+) {
     let mismas = modelo.row_count() == inst.tareas.len()
         && modelo
             .iter()
@@ -493,6 +523,10 @@ fn aplicar_filas(modelo: &VecModel<TarjetaUi>, inst: &Instantanea, idioma: Idiom
             .all(|(f, t)| f.id == id_texto(t.id));
     if mismas {
         for (i, t) in inst.tareas.iter().enumerate() {
+            let f = fraccion(t);
+            if fracciones.row_data(i) != Some(f) {
+                fracciones.set_row_data(i, f);
+            }
             let Some(vieja) = modelo.row_data(i) else {
                 continue;
             };
@@ -500,8 +534,12 @@ fn aplicar_filas(modelo: &VecModel<TarjetaUi>, inst: &Instantanea, idioma: Idiom
                 continue;
             }
             let mut nueva = tarjeta(t, Nivel::de_numero(nivel_de(&vieja)), idioma);
-            nueva.exportado = vieja.exportado;
-            modelo.set_row_data(i, nueva);
+            nueva.exportado = vieja.exportado.clone();
+            // Con la barra aparte, la mayoría de los tics no cambian nada
+            // más que la barra: la fila se deja como está y no se repinta.
+            if !igual_salvo_generacion(&vieja, &nueva) {
+                modelo.set_row_data(i, nueva);
+            }
         }
     } else {
         let viejas: Vec<TarjetaUi> = modelo.iter().collect();
@@ -520,8 +558,21 @@ fn aplicar_filas(modelo: &VecModel<TarjetaUi>, inst: &Instantanea, idioma: Idiom
                 }
             })
             .collect();
+        fracciones.set_vec(inst.tareas.iter().map(fraccion).collect::<Vec<_>>());
         modelo.set_vec(filas);
     }
+}
+
+/// `true` si dos filas enseñan lo mismo (la generación no se ve).
+fn igual_salvo_generacion(a: &TarjetaUi, b: &TarjetaUi) -> bool {
+    let (mut x, mut y) = (a.clone(), b.clone());
+    x.generacion = 0;
+    y.generacion = 0;
+    let mx: Vec<DatoUi> = x.motor.iter().collect();
+    let my: Vec<DatoUi> = y.motor.iter().collect();
+    x.motor = ModelRc::default();
+    y.motor = ModelRc::default();
+    x == y && mx == my
 }
 
 fn nivel_de(f: &TarjetaUi) -> u8 {

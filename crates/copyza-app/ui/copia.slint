@@ -38,7 +38,6 @@ export struct TarjetaUi {
     nombre-accesible: string,
     // «Copiando», «En pausa», «En cola: esperando al disco HDD»…
     estado: string,
-    fraccion: float,
     porcentaje: string,
     // «42 %» para el lector de pantalla.
     valor-barra: string,
@@ -176,6 +175,9 @@ component Linea {
 
 export component TarjetaCopia {
     in property <TarjetaUi> t;
+    // La fracción de la barra va aparte de `t`: cambia en cada tic y así no
+    // obliga a repintar toda la tarjeta (fase3 §1, CPU de la interfaz).
+    in property <float> fraccion;
 
     callback pausar(string);
     callback cancelar(string);
@@ -236,7 +238,11 @@ export component TarjetaCopia {
 
             BarraProgreso {
                 nombre: @tr("Progreso de la copia");
-                fraccion: root.t.fraccion;
+                fraccion: root.fraccion;
+                // Sin interpolar: a 10 tics por segundo el salto es pequeño y
+                // la animación obligaba a repintar sin parar (fase3 §1: nivel 1
+                // ≤ 2 % de CPU).
+                interpolar: false;
                 pausada: root.t.pausada || root.t.en-cola;
                 con-error: root.t.con-error;
                 valor-texto: root.t.valor-barra;
