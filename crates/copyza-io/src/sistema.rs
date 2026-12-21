@@ -61,6 +61,16 @@ pub trait SistemaFicheros: Send + Sync {
     /// el orden del sistema.
     fn listar(&self, carpeta: &Path) -> Result<Vec<EntradaCarpeta>, ErrorIo>;
 
+    /// Solo los nombres de una carpeta, sin `.` ni `..` y sin el `lstat` de
+    /// cada entrada (para buscar temporales sin una llamada por fichero).
+    fn listar_nombres(&self, carpeta: &Path) -> Result<Vec<OsString>, ErrorIo> {
+        Ok(self
+            .listar(carpeta)?
+            .into_iter()
+            .map(|e| e.nombre)
+            .collect())
+    }
+
     /// Datos del volumen que contiene `ruta` (que tiene que existir).
     fn volumen(&self, ruta: &Path) -> Result<InfoVolumen, ErrorIo>;
 
@@ -194,6 +204,13 @@ impl SistemaFicheros for SistemaNativo {
 
     fn listar(&self, carpeta: &Path) -> Result<Vec<EntradaCarpeta>, ErrorIo> {
         plataforma::listar(carpeta)
+    }
+
+    fn listar_nombres(&self, carpeta: &Path) -> Result<Vec<OsString>, ErrorIo> {
+        let error = con(Operacion::Listar, carpeta);
+        fs::read_dir(carpeta)
+            .and_then(|l| l.map(|e| e.map(|e| e.file_name())).collect())
+            .map_err(error)
     }
 
     fn volumen(&self, ruta: &Path) -> Result<InfoVolumen, ErrorIo> {

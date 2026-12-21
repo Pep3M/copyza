@@ -15,11 +15,18 @@ mod apoyo_integridad;
 
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use apoyo_integridad::*;
 use copyza_core::{
     Destino, ErrorMotor, Etapa, Informe, Motor, Operacion, Resolucion, Resultado, TipoError,
+    Verificacion, es_temporal,
+};
+use copyza_io::{
+    EntradaCarpeta, ErrorIo, EstadoEntrada, InfoVolumen, InformeMetadatos, OpcionesMetadatos,
+    Reemplazo, SincronizacionVolumen, SistemaFicheros,
 };
 
 /// El contenido `contenido` se puede leer en `o/rel`, en `d/rel` o (por
@@ -371,5 +378,140 @@ fn destino_ruta_que_es_un_enlace_al_origen() {
             Some(&b"unico"[..]),
             "{operacion:?}"
         );
+    }
+}
+
+/// Sistema nativo que, la primera vez que el verificador mira un temporal de
+/// `hondo`, cambia la carpeta intermedia `sub` (ya comprobada y recordada)
+/// por un enlace a una carpeta ajena con otra `hondo` dentro.
+struct Cambiazo {
+    interior: Arc<dyn SistemaFicheros>,
+    sub: PathBuf,
+    ajena: PathBuf,
+    hecho: AtomicBool,
+}
+
+impl SistemaFicheros for Cambiazo {
+    fn estado(&self, ruta: &Path) -> Result<EstadoEntrada, ErrorIo> {
+        let r = self.interior.estado(ruta);
+        if ruta.parent() == Some(&self.sub.join("hondo"))
+            && ruta.file_name().is_some_and(|n| es_temporal(n))
+            && !self.hecho.swap(true, Ordering::SeqCst)
+        {
+            let real = self.sub.with_file_name("sub-real");
+            fs::rename(&self.sub, real).expect("apartar sub");
+            symlink(&self.ajena, &self.sub).expect("enlace");
+        }
+        r
+    }
+    fn listar(&self, c: &Path) -> Result<Vec<EntradaCarpeta>, ErrorIo> {
+        self.interior.listar(c)
+    }
+    fn volumen(&self, r: &Path) -> Result<InfoVolumen, ErrorIo> {
+        self.interior.volumen(r)
+    }
+    fn crear_carpeta(&self, r: &Path) -> Result<(), ErrorIo> {
+        self.interior.crear_carpeta(r)
+    }
+    fn leer_enlace(&self, r: &Path) -> Result<PathBuf, ErrorIo> {
+        self.interior.leer_enlace(r)
+    }
+    fn crear_enlace(&self, o: &Path, r: &Path, c: bool) -> Result<(), ErrorIo> {
+        self.interior.crear_enlace(o, r, c)
+    }
+    fn renombrar(&self, de: &Path, a: &Path, r: Reemplazo) -> Result<(), ErrorIo> {
+        self.interior.renombrar(de, a, r)
+    }
+    fn borrar_fichero(&self, r: &Path) -> Result<(), ErrorIo> {
+        self.interior.borrar_fichero(r)
+    }
+    fn borrar_carpeta_vacia(&self, r: &Path) -> Result<(), ErrorIo> {
+        self.interior.borrar_carpeta_vacia(r)
+    }
+    fn sincronizar_carpeta(&self, c: &Path) -> Result<(), ErrorIo> {
+        self.interior.sincronizar_carpeta(c)
+    }
+    fn copiar_metadatos(
+        &self,
+        o: &Path,
+        d: &Path,
+        op: &OpcionesMetadatos,
+    ) -> Result<InformeMetadatos, ErrorIo> {
+        self.interior.copiar_metadatos(o, d, op)
+    }
+    fn sincronizacion_volumen(&self, r: &Path) -> SincronizacionVolumen {
+        self.interior.sincronizacion_volumen(r)
+    }
+    fn sincronizar_volumen(&self, r: &Path) -> Result<(), ErrorIo> {
+        self.interior.sincronizar_volumen(r)
+    }
+    fn sincronizar_fichero(&self, r: &Path) -> Result<(), ErrorIo> {
+        self.interior.sincronizar_fichero(r)
+    }
+}
+
+/// Una carpeta intermedia del destino que ya se comprobó (y se recuerda)
+/// pasa a ser un enlace a una carpeta ajena a mitad de la copia: nada se
+/// renombra ni se escribe dentro de la ajena (§6.3; la carpeta recordada no
+/// se da por buena sin mirarla). Solo al copiar: al mover en el mismo volumen
+/// se renombra sin temporales.
+#[test]
+fn carpeta_intermedia_cambiada_por_un_enlace_a_mitad_de_copia() {
+    {
+        let operacion = Operacion::Copiar;
+        let t = tempfile::tempdir().expect("tmp");
+        let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+        let ajena = t.path().join("x");
+        let nombres: Vec<String> = (0..6).map(|i| format!("f{i}.txt")).collect();
+        for n in &nombres {
+            escribir(&o.join("sub/hondo").join(n), n.as_bytes());
+        }
+        escribir(&ajena.join("hondo/ajeno.txt"), b"ajeno");
+        let sistema = Arc::new(Cambiazo {
+            interior: copyza_io::sistema_por_defecto(),
+            sub: d.join("o/sub"),
+            ajena: ajena.clone(),
+            hecho: AtomicBool::new(false),
+        });
+        let mut op = opciones(&j);
+        // Sin releer: el verificador mira el tamaño del temporal (y ahí se
+        // hace el cambio) y después lo renombra.
+        op.verificacion = Verificacion::Ninguna;
+        let motor = Motor::con(copyza_io::backend_por_defecto(), sistema.clone());
+        let t_ = motor
+            .iniciar(peticion(operacion, &o, &d, op))
+            .expect("inicia");
+        let (_, inf) = ejecutar(t_);
+        let inf = inf.expect("informe");
+        let caso = format!("{operacion:?}");
+        assert!(
+            sistema.hecho.load(Ordering::SeqCst),
+            "{caso}: no hubo cambio"
+        );
+        let en_ajena: Vec<_> = fs::read_dir(ajena.join("hondo"))
+            .expect("x/hondo")
+            .map(|e| e.expect("e").file_name())
+            .collect();
+        assert_eq!(en_ajena, ["ajeno.txt"], "{caso}: se escribió en la ajena");
+        assert_eq!(
+            fs::read(ajena.join("hondo/ajeno.txt")).expect("ajeno"),
+            b"ajeno"
+        );
+        assert!(
+            inf.errores
+                .iter()
+                .any(|e| e.causa.contains("no una carpeta")),
+            "{caso}: {:?}",
+            inf.errores
+        );
+        // Cada fichero sigue en el origen o en la carpeta de verdad.
+        let real = d.join("o/sub-real/hondo");
+        for n in &nombres {
+            let en = |p: &Path| fs::read(p).is_ok_and(|c| c == n.as_bytes());
+            assert!(
+                en(&o.join("sub/hondo").join(n)) || en(&real.join(n)),
+                "{caso}: PERDIDO {n}"
+            );
+        }
     }
 }

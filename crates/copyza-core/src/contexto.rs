@@ -14,7 +14,7 @@ use copyza_io::{Backend, EstadoEntrada, Estrategia, IdVolumen, Reemplazo, Sistem
 use crossbeam_channel::Sender;
 
 use crate::mando::EstadoMando;
-use crate::seguridad::{NoEsCarpeta, madre, primera_no_carpeta};
+use crate::seguridad::{CarpetasComprobadas, NoEsCarpeta, madre, primera_no_carpeta};
 use crate::util::bloquear;
 use crate::{
     Accion, ClaveRuta, CuerpoEvento, Diario, ErrorCopia, ErrorMotor, EstadoFichero, Evento,
@@ -303,6 +303,9 @@ pub(crate) struct Contexto {
     /// Carpeta de destino (la base de confianza de [`crate::seguridad`] y la
     /// de `espacio_insuficiente`).
     pub destino_raiz: PathBuf,
+    /// Carpetas del destino ya comprobadas sin enlaces (ver
+    /// [`crate::seguridad`]).
+    pub carpetas_comprobadas: CarpetasComprobadas,
     /// Orígenes que no se escanean: al reanudar un `mover`, los que ya no
     /// existen y el diario da enteros por movidos (§4.3).
     pub origenes_movidos: HashSet<u16>,
@@ -349,7 +352,8 @@ impl Contexto {
     /// que no es una carpeta de verdad (enlace, unión, fichero). Ver
     /// [`crate::seguridad`].
     pub(crate) fn destino_con_enlace(&self, carpeta: &Path) -> Option<NoEsCarpeta> {
-        primera_no_carpeta(&*self.sistema, &self.destino_raiz, carpeta)
+        self.carpetas_comprobadas
+            .primera_no_carpeta(&*self.sistema, &self.destino_raiz, carpeta)
     }
 
     /// Lo mismo en el origen: entre la madre de la raíz del origen de `clave`

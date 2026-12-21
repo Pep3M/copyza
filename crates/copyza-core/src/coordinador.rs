@@ -366,6 +366,7 @@ pub(crate) fn nuevo_contexto(
         reintentos: Mutex::default(),
         aviso_cache: AtomicBool::new(false),
         destino_raiz,
+        carpetas_comprobadas: Default::default(),
         origenes_movidos: HashSet::new(),
         sinc: Default::default(),
         discos: Arc::new(Discos::nuevo(peticion_hilos)),
@@ -1006,12 +1007,13 @@ fn fase_final(
         if ctx.destino_con_enlace(&d).is_some() {
             continue;
         }
-        if let Ok(lista) = ctx.sistema.listar(&d) {
-            for e in lista {
-                if es_temporal(&e.nombre)
-                    && e.nombre.to_str().is_some_and(|s| s.starts_with(&prefijo))
+        // Solo los nombres: con el `lstat` de cada entrada serían una
+        // llamada al sistema más por fichero copiado.
+        if let Ok(lista) = ctx.sistema.listar_nombres(&d) {
+            for nombre in lista {
+                if es_temporal(&nombre) && nombre.to_str().is_some_and(|s| s.starts_with(&prefijo))
                 {
-                    let _ = ctx.sistema.borrar_fichero(&d.join(&e.nombre));
+                    let _ = ctx.sistema.borrar_fichero(&d.join(&nombre));
                 }
             }
         }
