@@ -8,9 +8,12 @@
 
 mod comun;
 
+#[cfg(target_os = "linux")]
 use std::collections::HashMap;
+use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use comun::*;

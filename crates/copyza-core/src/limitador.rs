@@ -10,8 +10,9 @@
 //!   ([`copyza_io::bajar_prioridad_hilo`]; si el sistema no deja, sigue
 //!   igual) y se queda con el [`Freno`] de su tarea.
 //! - [`Freno`]: cubo de testigos de la tarea. Los ejecutores pagan cada trozo
-//!   copiado ([`con_freno`], desde [`crate::cola_discos::BackendEnCola`]); si
-//!   hay tasa, esperan lo que toque. La tasa es la menor de
+//!   copiado y los lectores de la verificación cada trozo releído
+//!   ([`con_freno`], desde [`crate::cola_discos::BackendEnCola`]); si hay
+//!   tasa, esperan lo que toque (la relectura solo con competencia). La tasa es la menor de
 //!   `Opciones::limite_bytes_s` (siempre) y la del limitador (solo con otra
 //!   E/S en el disco).
 //! - [`Limitador`]: lo muestrea el coordinador. Con `--discreto`, en los
@@ -149,14 +150,25 @@ impl Freno {
         self.pagados.load(Ordering::Relaxed)
     }
 
+    /// Tasa para un uso: la copia paga la vigente; la relectura de la
+    /// verificación, solo la del limitador (con competencia).
+    fn tasa_para(&self, uso: Uso) -> Option<u64> {
+        match uso {
+            Uso::Copia => self.tasa(),
+            Uso::Relectura => Some(self.dinamico.load(Ordering::Relaxed)).filter(|t| *t > 0),
+        }
+    }
+
     /// Paga `bytes`: con tasa, espera hasta que quepan (sale antes si la
     /// tarea se cancela o se quita la tasa).
-    pub(crate) fn pagar(&self, bytes: u64, mando: &EstadoMando) {
+    pub(crate) fn pagar(&self, bytes: u64, mando: &EstadoMando, uso: Uso) {
         if bytes == 0 {
             return;
         }
-        self.pagados.fetch_add(bytes, Ordering::Relaxed);
-        let Some(tasa) = self.tasa() else {
+        if uso == Uso::Copia {
+            self.pagados.fetch_add(bytes, Ordering::Relaxed);
+        }
+        let Some(tasa) = self.tasa_para(uso) else {
             *bloquear(&self.siguiente) = None;
             return;
         };
@@ -174,7 +186,7 @@ impl Freno {
             *s = Some(fin);
             fin
         };
-        while !mando.cancelado() && self.tasa().is_some() {
+        while !mando.cancelado() && self.tasa_para(uso).is_some() {
             let ahora = Instant::now();
             if ahora >= fin {
                 break;
@@ -184,11 +196,27 @@ impl Freno {
     }
 }
 
-/// Ejecuta `copiar` (un lote de un ejecutor) pagando al freno de la tarea
-/// cada trozo que pasa por el observador y, al final, lo que se copió sin
-/// trozos (copia en el núcleo). Lo clonado no paga: no mueve datos. En hilos
-/// sin freno (fuera del motor) solo llama a `copiar`.
-pub(crate) fn con_freno(obs: &mut dyn Observador, copiar: impl FnOnce(&mut dyn Observador)) {
+/// Para qué se paga al freno.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Uso {
+    /// Datos copiados: `limite_bytes_s` y el limitador.
+    Copia,
+    /// Relectura de la verificación: solo el limitador. Sin frenarla, con
+    /// competencia la relectura sin caché se lleva el disco que la copia
+    /// deja libre.
+    Relectura,
+}
+
+/// Ejecuta `copiar` (un lote de un ejecutor o de un lector de la
+/// verificación) pagando al freno de la tarea cada trozo que pasa por el
+/// observador y, al final, lo que se copió sin trozos (copia en el núcleo).
+/// Lo clonado no paga: no mueve datos. En hilos sin freno (fuera del motor)
+/// solo llama a `copiar`.
+pub(crate) fn con_freno(
+    obs: &mut dyn Observador,
+    uso: Uso,
+    copiar: impl FnOnce(&mut dyn Observador),
+) {
     let Some((freno, mando)) = FRENO.with(|f| f.borrow().clone()) else {
         return copiar(obs);
     };
@@ -196,24 +224,26 @@ pub(crate) fn con_freno(obs: &mut dyn Observador, copiar: impl FnOnce(&mut dyn O
         interior: obs,
         freno: &freno,
         mando: &mando,
+        uso,
         sin_trozos: 0,
     };
     copiar(&mut o);
     let resto = o.sin_trozos;
-    freno.pagar(resto, &mando);
+    freno.pagar(resto, &mando, uso);
 }
 
 struct ObservadorConFreno<'a> {
     interior: &'a mut dyn Observador,
     freno: &'a Freno,
     mando: &'a EstadoMando,
+    uso: Uso,
     sin_trozos: u64,
 }
 
 impl Observador for ObservadorConFreno<'_> {
     fn trozo(&mut self, id: IdTrabajo, desplazamiento: u64, datos: &[u8]) -> Control {
         let c = self.interior.trozo(id, desplazamiento, datos);
-        self.freno.pagar(datos.len() as u64, self.mando);
+        self.freno.pagar(datos.len() as u64, self.mando, self.uso);
         c
     }
 
@@ -409,7 +439,7 @@ mod tests {
         let f = Freno::default();
         let mando = EstadoMando::default();
         let t = Instant::now();
-        f.pagar(1 << 40, &mando);
+        f.pagar(1 << 40, &mando, Uso::Copia);
         assert!(t.elapsed() < Duration::from_millis(50));
         assert_eq!(f.pagados(), 1 << 40);
     }
@@ -421,12 +451,27 @@ mod tests {
         let mando = EstadoMando::default();
         let t = Instant::now();
         for _ in 0..5 {
-            f.pagar(1 << 20, &mando);
+            f.pagar(1 << 20, &mando, Uso::Copia);
         }
         // 5 MiB a 10 MiB/s: 0,5 s (menos la ráfaga).
         let e = t.elapsed();
         assert!(e >= Duration::from_millis(350), "{e:?}");
         assert!(e < Duration::from_secs(3), "{e:?}");
+    }
+
+    #[test]
+    fn la_relectura_solo_paga_con_competencia() {
+        let f = Freno::default();
+        f.preparar(Some(1)); // 1 byte/s: la copia esperaría para siempre.
+        let mando = EstadoMando::default();
+        let t = Instant::now();
+        f.pagar(1 << 30, &mando, Uso::Relectura);
+        assert!(t.elapsed() < Duration::from_millis(50));
+        assert_eq!(f.pagados(), 0, "la relectura no cuenta como copia");
+        assert_eq!(f.tasa_para(Uso::Relectura), None);
+        f.fijar_dinamico(Some(1000));
+        assert_eq!(f.tasa_para(Uso::Relectura), Some(1000));
+        assert_eq!(f.tasa_para(Uso::Copia), Some(1));
     }
 
     #[test]
@@ -440,7 +485,7 @@ mod tests {
             m.cancelar();
         });
         let t = Instant::now();
-        f.pagar(1 << 20, &mando);
+        f.pagar(1 << 20, &mando, Uso::Copia);
         assert!(t.elapsed() < Duration::from_secs(5));
         h.join().expect("hilo");
     }

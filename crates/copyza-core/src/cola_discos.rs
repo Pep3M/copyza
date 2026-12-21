@@ -400,13 +400,17 @@ impl Backend for BackendEnCola {
             }
             return;
         };
-        crate::limitador::con_freno(obs, |obs| self.interior.copiar_lote(lote, buffers, obs));
+        crate::limitador::con_freno(obs, crate::limitador::Uso::Copia, |obs| {
+            self.interior.copiar_lote(lote, buffers, obs);
+        });
         g.contar(lote.iter().map(|t| t.tamano).sum());
     }
 
     fn leer_lote(&self, lote: &[Lectura], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
         let Some(g) = grupo_actual() else {
-            return self.interior.leer_lote(lote, buffers, obs);
+            return crate::limitador::con_freno(obs, crate::limitador::Uso::Relectura, |obs| {
+                self.interior.leer_lote(lote, buffers, obs);
+            });
         };
         let Some(_permisos) = g.adquirir(&self.mando) else {
             for l in lote {
@@ -414,7 +418,9 @@ impl Backend for BackendEnCola {
             }
             return;
         };
-        self.interior.leer_lote(lote, buffers, obs);
+        crate::limitador::con_freno(obs, crate::limitador::Uso::Relectura, |obs| {
+            self.interior.leer_lote(lote, buffers, obs);
+        });
     }
 }
 
