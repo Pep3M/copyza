@@ -6,7 +6,8 @@
 //! paralelo y combinarse después, y la huella es la misma que en serie.
 //! `blake3::Hasher::update_rayon` lo hace con Rayon; aquí se le da un pool
 //! propio y pequeño ([`MAX_HILOS`]) y solo lo usan a la vez
-//! [`MAX_REPARTOS`] hashes. Con muchos ficheros grandes en vuelo, el
+//! [`MAX_REPARTOS`] hashes, y solo mientras no haya más de [`MAX_ACTIVOS`]
+//! ficheros grandes hasheando. Con muchos ficheros grandes en vuelo, el
 //! paralelismo entre ficheros ya ocupa los núcleos: los que no consiguen
 //! plaza hashean en su hilo, como antes, sin esperar a nadie.
 //!
@@ -36,6 +37,32 @@ const MAX_HILOS: usize = 4;
 const MAX_REPARTOS: usize = 2;
 
 static REPARTOS: AtomicUsize = AtomicUsize::new(0);
+
+/// Si hay más de estos ficheros grandes hasheando a la vez, nadie reparte:
+/// el paralelismo entre ficheros ya ocupa los núcleos y el pool solo
+/// añadiría CPU (despertar hilos, repartir y esperar). Con `video` hacia
+/// tmpfs (8 ficheros grandes a la vez), repartir siempre que había plaza
+/// costaba un 8 % más de CPU de usuario sin ganar tiempo.
+const MAX_ACTIVOS: usize = 4;
+
+static ACTIVOS: AtomicUsize = AtomicUsize::new(0);
+
+/// Este hilo está hasheando un trozo grande de un fichero grande; se
+/// descuenta al soltar el valor.
+struct Activo;
+
+impl Activo {
+    /// Se apunta y devuelve cuántos hay hasheando, contando este.
+    fn apuntar() -> (Self, usize) {
+        (Self, ACTIVOS.fetch_add(1, Ordering::AcqRel) + 1)
+    }
+}
+
+impl Drop for Activo {
+    fn drop(&mut self) {
+        ACTIVOS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 static POOL: OnceLock<Option<rayon_core::ThreadPool>> = OnceLock::new();
 
@@ -79,9 +106,15 @@ impl Drop for Plaza {
 }
 
 /// Añade `datos` al hash: repartido entre los hilos del pool si el trozo es
-/// grande y hay plaza; si no, en este hilo. La huella es la misma.
+/// grande, no hay más de [`MAX_ACTIVOS`] ficheros grandes hasheando y hay
+/// plaza; si no, en este hilo. La huella es la misma.
 pub(crate) fn actualizar(h: &mut blake3::Hasher, datos: &[u8]) {
-    if datos.len() >= TROZO_MINIMO
+    if datos.len() < TROZO_MINIMO {
+        h.update(datos);
+        return;
+    }
+    let (_activo, activos) = Activo::apuntar();
+    if activos <= MAX_ACTIVOS
         && let Some(_plaza) = Plaza::pedir()
         && let Some(pool) = pool()
     {
