@@ -52,7 +52,10 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Mostrar en la CLI «En cola» cuando otra copia usa el mismo disco.
 - [ ] Orden físico de lectura en HDD (FIEMAP y FSCTL_GET_RETRIEVAL_POINTERS).
 - [x] Reserva previa del tamaño y fsync agrupados con el diario como garantía.
-- [ ] Tamaño de bloque y buffers adaptativos, con detección de la caída de velocidad de los USB (caché SLC).
+- [x] Tamaño de bloque y buffers adaptativos, con detección de la caída de velocidad de los USB (caché SLC).
+- [ ] Repartir el hash BLAKE3 de un fichero grande entre hilos para llegar al 90 % de dd hacia tmpfs.
+- [ ] No calcular el hash al copiar cuando la verificación está desactivada.
+- [ ] Emitir el aviso de sincronización lenta una sola vez por tarea.
 - [ ] Modo discreto con prioridad de E/S y CPU baja.
 - [x] Estrategia y sincronización elegibles a mano (--estrategia, --sincronizacion) y medida de CPU en las comparativas.
 - [ ] Comparativas contra la línea base de la Fase 0 publicadas en docs/benchmarks.md.
