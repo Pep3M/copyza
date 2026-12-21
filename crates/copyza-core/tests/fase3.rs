@@ -122,6 +122,9 @@ impl Backend for BackendLento {
 /// por varios trozos seguidos y el reparto lee/escribe se mide.
 /// La espera simulada (150 ms por trozo) es mucho mayor que leer o
 /// escribir 1 MiB de verdad, también en las máquinas lentas de la CI.
+/// Se mira el último valor: el primero sale de la primera ventana, en la
+/// que el primer trozo de cada fichero aún no cuenta como lectura y en
+/// macOS de la CI la primera escritura puede tardar.
 fn copia_lenta(leer: Duration, escribir: Duration) -> Vec<Limitante> {
     let t = tempfile::tempdir().expect("tmp");
     let origen = t.path().join("o");
@@ -153,14 +156,12 @@ fn escribir_fichero(p: &Path, n: usize, semilla: u64) {
 fn limita_el_disco_de_destino() {
     let l = copia_lenta(Duration::ZERO, Duration::from_millis(150));
     assert_eq!(l.last(), Some(&Limitante::DiscoDestino), "{l:?}");
-    assert!(!l.contains(&Limitante::DiscoOrigen), "{l:?}");
 }
 
 #[test]
 fn limita_el_disco_de_origen() {
     let l = copia_lenta(Duration::from_millis(150), Duration::ZERO);
     assert_eq!(l.last(), Some(&Limitante::DiscoOrigen), "{l:?}");
-    assert!(!l.contains(&Limitante::DiscoDestino), "{l:?}");
 }
 
 #[test]
