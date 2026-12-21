@@ -1,0 +1,415 @@
+# Diseño de la Fase 3: interfaz y comodidad
+
+Documento de trabajo de la Fase 3 ([PLAN](../PLAN.md) §3). Parte de lo que dejó la Fase 2 (motor completo detrás de `Motor`/`Tarea`/`Mando`/`Evento`, colas por disco entre tareas y procesos) y del [spike de interfaz](../investigacion/05-spike-interfaz.md), que eligió **Slint**. Fija cómo se conecta la interfaz con el motor, qué le falta a la API del motor, cómo se prueba sin pantalla y cómo se reparte en paquetes que pueden avanzar en paralelo sin pisarse (como §9 de [fase1](fase1.md) y §5 de [fase2](fase2.md)).
+
+Siguen valiendo las reglas de §1 de [fase1](fase1.md): cada paquete edita solo sus ficheros (§7.1), las dependencias nuevas se declaran todas en `[workspace.dependencies]` de una vez (aquí lo hace el paquete A el primer día), `unsafe` solo en copyza-io y con `// SAFETY:`, y todo en español. **La interfaz no puede debilitar las garantías del motor**: la batería de integridad (`--ignored`) sigue pasando y nada de lo que hace la interfaz salta el diario ni la verificación.
+
+## 1. Objetivos medibles
+
+Salen del §2 del plan («arranque de la ventana < 200 ms; memoria en reposo < 60 MB»), de los principios de [PRODUCTO](../PRODUCTO.md) y de las cifras del spike (Slint 1.19.1, FemtoVG, Linux con Wayland: 178-200 ms en caliente, 55 MiB de PSS en reposo, 3,7 % de CPU a 20 Hz, latencia evento → fotograma p99 2,5 ms). Se miden igual que en el spike (`spikes/medir.py`, adaptado en el paquete L) y en la misma máquina; Windows y macOS, con el protocolo de §8.3.
+
+| Objetivo | Medida | Meta |
+|---|---|---|
+| **Arranque** | Del `exec` al primer fotograma de la ventana real (no la del spike), mediana de 10 | En caliente ≤ 200 ms (meta 150 ms); en frío ≤ 400 ms. Lo mismo en Windows y macOS con el protocolo |
+| **Memoria** | PSS de todo el proceso, mediana de 3 sesiones | En reposo (ventana abierta, sin copias) < 60 MB; una copia en curso con el nivel 2 abierto < 70 MB; 10 tareas a la vez < 80 MB; tras 100 copias seguidas, la de reposo no crece más de 5 MB |
+| **CPU de la interfaz** | `utime + stime` del hilo de la interfaz (y del puente, §2.3) durante 10 s de copia | Nivel 1: ≤ 2 % de un núcleo; nivel 2 con gráfico: ≤ 4 %; ventana oculta o en la bandeja: ≤ 0,3 %; sin copias: 0,0 % (ningún temporizador vivo) |
+| **El motor no pierde** | Misma copia desde la GUI y desde la CLI, mediana de 5 intercaladas | ≥ 98 % de la velocidad de la CLI en `pequenos` y en `grandes` |
+| **Fluidez** | *Rendering notifier* de Slint, como en el spike | Latencia evento → fotograma p99 ≤ 20 ms; ningún fotograma tarda más de 100 ms durante una copia (nada bloquea el hilo de la interfaz); intervalo entre fotogramas p99 ≤ 1,2 veces el periodo de refresco elegido |
+| **Respuesta** | Del clic al evento `estado` | Pausar o cancelar se ven en ≤ 100 ms; la cancelación termina en ≤ 1 s (fase1 §8) |
+| **Tiempo restante** | Trazas grabadas con `copyza cp --json` y reproducidas (§3.1) | Ver criterios del paquete B |
+| **Accesibilidad** | Tests sin pantalla (§5) y revisión con lector de pantalla | Todo elemento interactivo con rol y nombre accesibles; todo el flujo con teclado; contraste ≥ 4,5:1 en texto y ≥ 3:1 en elementos gráficos, en claro y en oscuro; sin animaciones con «reducir movimiento»; probado con Orca, Narrador y VoiceOver |
+| **Binario** | Release sin símbolos | ≤ 20 MiB (el spike, con dos renderizadores y todo, pesaba 18,5) |
+| **Idiomas** | Test sobre los `.po` y el catálogo de Rust | Cero cadenas sin traducir al inglés |
+
+## 2. Arquitectura de la interfaz
+
+### 2.1 En proceso, sin servicio
+
+**Decisión: la GUI enlaza copyza-core y ejecuta las tareas en su propio proceso.** No hay un servicio en segundo plano al que la GUI hable por IPC.
+
+- **Lo que pediría un servicio ya está resuelto sin él.** Las copias de dos procesos (dos ventanas, la CLI y la GUI) se coordinan con los cerrojos por disco de `cola_discos.rs` (estado `en_cola`, fase2 §3.5), y la reanudación tras un corte la da el diario, que cualquier proceso puede abrir (`pendientes()`, `Motor::reanudar`).
+- **Arranque y memoria.** Un servicio obliga a arrancar dos procesos (o a tener uno siempre vivo, que gasta memoria aunque no se copie nada) y a serializar cada evento por un socket. El spike ya mostró lo que cuesta serializar eventos entre procesos (Tauri: 18 % de CPU frente al 3,7 %).
+- **Superficie.** Un servicio con IPC es un protocolo más que versionar, asegurar entre usuarios y reinstalar al actualizar, sin ganar nada en la Fase 3.
+- **Lo que se pierde**: si se cierra la GUI a la fuerza, sus copias se paran (y se reanudan con el diario). Se compensa con la bandeja: cerrar la ventana no cierra el proceso mientras haya copias (§2.5).
+
+Habrá **una sola instancia** por usuario (paquete G): si se lanza `copyza-app` otra vez (o, en la Fase 4, «Copiar con Copyza» desde el explorador), el proceso nuevo le pasa los argumentos al que ya corre y sale. No es por corrección (eso lo dan los cerrojos) sino para que haya un icono en la bandeja y una lista de copias.
+
+### 2.2 Hilos
+
+```
+ hilo principal (Slint)          hilo «puente»                       hilos del motor (por tarea)
+ ┌──────────────────────┐   ┌────────────────────────────┐   ┌─────────────────────────────────┐
+ │ bucle de eventos     │◀──│ Select sobre los Receiver  │◀──│ coordinador, escáner,           │
+ │ modelos de Slint     │   │ de todas las tareas        │   │ planificador, ejecutores,       │
+ │ nunca hace E/S       │   │ EstadoTareas (copyza-vista)│   │ verificadores, diario           │
+ │                      │   │ entrega cada tic (§2.3)    │   └─────────────────────────────────┘
+ │ órdenes ─────────────┼──▶│ Mando (pausar, decidir…) ──┼──▶ (el Mando es Send + Clone: se llama
+ └──────────┬───────────┘   └────────────────────────────┘     directamente desde la interfaz)
+            │ trabajos lentos
+            ▼
+ hilo «servicios»: Motor::iniciar, vista previa, pendientes(), historial, exportar, expulsar, diálogos
+```
+
+- **Hilo principal**: el bucle de Slint (en macOS tiene que ser el principal). **Nunca hace E/S de ficheros**: ni `Motor::iniciar` (valida, crea el diario y puede tardar segundos en un disco de red), ni abrir el historial, ni leer diarios. Solo aplica cambios a los modelos y llama al `Mando`, que no bloquea (`Mutex` corto y `Condvar`).
+- **Puente** (uno para todas las tareas, en copyza-vista): un `crossbeam_channel::Select` sobre los `Receiver<Evento>` de todas las tareas y un canal de control (añadir o quitar una tarea, cambiar la frecuencia). **Vacía siempre los canales** (el contrato de `Tarea::eventos` lo exige: si se llena, el motor espera) y pliega cada evento en `EstadoTareas`, un estado puro sin Slint. No toca la interfaz: entrega instantáneas (§2.3).
+- **Servicios**: un hilo con una cola de trabajos (`Box<dyn FnOnce + Send>`) para todo lo lento; el resultado vuelve con `upgrade_in_event_loop`. Los diálogos de `rfd` van por su API asíncrona para no bloquear el bucle.
+- **Motor**: los hilos de siempre, uno por etapa y tarea (fase1 §2.1). La interfaz no cambia nada de su contrapresión.
+
+### 2.3 Canal de eventos y límite de refresco
+
+El motor emite un `progreso` cada `intervalo_progreso_ms` (100 ms por defecto; la GUI no lo cambia) y descarta los que no caben en el canal (`try_send`); los eventos discretos (estado, conflicto, error, fin) no se pierden nunca. Encima de eso, el puente limita lo que llega al hilo de la interfaz:
+
+1. **Plegado**: cada evento actualiza `EstadoTareas` y marca la tarea como cambiada. Los errores y conflictos se cuentan todos, pero en memoria solo se guardan los 1 000 primeros de cada tarea (el informe final los trae todos); así una copia con 100 000 errores no llena la memoria ni la lista.
+2. **Tic**: cada 100 ms con la ventana visible, cada 1 s si está oculta o minimizada (solo se actualizan la bandeja y el título). Si no ha cambiado nada, no hay tic: en reposo no se despierta nadie.
+3. **Urgentes**: un cambio de estado, un conflicto pendiente, un error nuevo o el fin se entregan sin esperar al tic.
+4. **Una entrega en vuelo como mucho**: el puente deja la instantánea en un `Mutex` compartido y solo llama a `upgrade_in_event_loop` si la anterior ya se aplicó (un `AtomicBool`). Si la interfaz va lenta, las instantáneas se funden en lugar de encolarse: el hilo de la interfaz nunca recibe más de una por fotograma y el puente nunca espera a la interfaz.
+5. **Lo que se pinta a cada ritmo**: la barra y el gráfico del nivel 2 se actualizan con cada tic (10 Hz; la barra se interpola con una animación de Slint de 100 ms, salvo con «reducir movimiento»). Las cifras que se leen (velocidad, tiempo restante, ficheros) cambian como mucho dos veces por segundo: a 10 Hz bailan y no se pueden leer. El gráfico solo se calcula con el nivel 2 abierto.
+6. **Modelos de Slint**: un `VecModel` de tarjetas de tarea actualizado fila a fila (`set_row_data` solo en las que cambiaron), para no rehacer la disposición de toda la lista.
+
+### 2.4 Varias tareas y colas por disco
+
+- Cada copia es una `Tarea` del motor con su `Mando`. La ventana muestra **una lista de tarjetas**, una por tarea; con una sola copia, la ventana es la del spike.
+- **Una ventana, no una por copia.** Cada ventana del sistema cuesta su superficie, su contexto de OpenGL y su primer fotograma (la mayor parte de los ~180 ms del arranque, según el spike). Con una lista, diez copias son diez filas. Las tarjetas se despliegan en sitio (niveles 0 a 3), como pide PRODUCTO («sin cambiar de ventana»).
+- **Colas**: las decide el motor. Dentro de una tarea, por disco físico (fase2 §3.5); entre tareas y procesos, los cerrojos de HDD y USB, con el estado `en_cola`. La GUI no reordena ni retiene tareas: solo enseña `en_cola` y **qué disco espera** (campo nuevo, §2.6) y ofrece «pausar todas» y «cancelar todas».
+- Las tareas sin terminar de una sesión anterior (`pendientes()`) salen al arrancar, después del primer fotograma, con «Reanudar» y «Descartar».
+
+### 2.5 Ciclo de vida de la ventana y arranque
+
+- `main` lee los ajustes (un JSON pequeño, < 1 ms), crea la ventana con el tema y el idioma y la muestra. **Todo lo demás espera al primer fotograma** (`Timer::single_shot(0)` tras el *rendering notifier*): el puente, `pendientes()`, la bandeja, las notificaciones, el historial y la instancia única. Así el arranque es el del spike más la fuente.
+- Cerrar la ventana con copias en curso la oculta en la bandeja (y lo dice con una notificación la primera vez). Sin bandeja disponible (GNOME sin extensión de StatusNotifier), cerrar la minimiza. «Salir» con copias pide confirmación: las copias se cancelan y quedan reanudables.
+
+### 2.6 Lo que le falta a la API del motor
+
+Todo va en el paquete **B**, en copyza-core. Los campos nuevos son opcionales y no cambian `VERSION_EVENTOS` (fase1 §7.1).
+
+1. **Tiempo restante estabilizado** (§3.1). Hoy `Muestreo` da `bytes_restantes / media_móvil(bytes/s)` tras 2 s y con el escaneo terminado. Falla en lo que más se copia: con ficheros pequeños el coste es por fichero, no por byte; un clonado o un renombrado mueve gigas en un instante; la verificación no cuenta; y salta en cuanto cambia la velocidad. Se sustituye por un estimador puro (`estimador.rs`) que alimenta el mismo `restante_s`, más `restante_minimo_s` mientras el escaneo no ha terminado («al menos 3 min»).
+2. **Qué limita la copia** (§3.2): campo `limita: Option<Limitante>` en `Progreso`, con contadores de tiempo por etapa en el motor. Es una heurística provisional que la Fase 6 sustituirá por la detección del cuello de botella del optimizador, con el mismo campo.
+3. **Vista previa** (§3.3): `Opciones::simular` ya escanea y planifica sin escribir y emite un `plan` por fichero. Falta un resumen agregado: evento nuevo `vista_previa` justo antes de `fin`, con qué se copia, qué se salta, qué choca y si cabe.
+4. **Decisiones de conflictos**: falta `Decision::ReemplazarSiMasNuevo` (PRODUCTO la pide y `Resolucion` ya la tiene). «Recordar para esta copia» ya existe (`para_todos`, guardado en el diario); «recordar siempre» es de la interfaz (ajustes o perfil, paquete E).
+5. **Estado `en_cola` con su motivo**: el evento `estado` gana `disco: Option<DiscoFisico>` con el disco que se espera, para poder decir «Esperando al disco USB (Kingston DataTraveler)».
+6. **Avisos traducibles**: el aviso lleva un texto en español con cifras dentro (`caida_velocidad`). Se añade `datos: Option<DatosAviso>` con los valores (velocidades, bytes necesarios y libres) para que la interfaz componga la frase en su idioma. Los errores ya llevan `TipoError` y `CodigoSugerencia`, y la estrategia, `MotivoEstrategia`: la interfaz traduce desde los códigos, nunca desde el texto en español.
+7. **`Deserialize` para `Evento` y `CuerpoEvento`**: hace falta para reproducir trazas grabadas con `--json` en los tests del estimador y de copyza-vista.
+8. **Historial** (§3.4): módulo `historial.rs` en copyza-core; el coordinador anota cada tarea al terminar. Va en el motor y no en la GUI para que las copias de la CLI también aparezcan.
+9. **Opcional (si sale barato): cambiar el límite y el modo discreto en marcha** (`Mando::limitar(Option<u64>)`, `Mando::discreto(bool)`). PRODUCTO no lo pide explícitamente, pero un interruptor «discreto» en la ventana de copia es natural. Si toca más que `limitador.rs` y `mando.rs`, se deja para la Fase 6.
+
+## 3. Piezas del motor nuevas
+
+### 3.1 Estimador del tiempo restante
+
+`estimador.rs`, puro: `Estimador::muestra(t, &Entrada) -> Estimacion`, donde `Entrada` es un subconjunto de `Progreso` (bytes y ficheros hechos y totales, bytes verificados, `total_definitivo`, estado). Por eso se puede reproducir con trazas grabadas con `copyza cp --json`, sin el motor.
+
+- **Modelo**: el tiempo que queda es `a · bytes_restantes + b · ficheros_restantes` (más `c · bytes_por_verificar` si la verificación va por detrás de la copia). `a` y `b` se ajustan por mínimos cuadrados con olvido exponencial (vida media de ~20 s) sobre incrementos de 1 s, con `a, b ≥ 0`. Con ficheros grandes domina `a` (bytes/s); con pequeños, `b` (s/fichero); los clonados y renombrados, que mueven bytes gratis, entran por `b`.
+- **Tiempo que no cuenta**: los intervalos en `pausada`, `en_cola`, `sin_espacio` y `esperando_decisiones` no entran en el ajuste, y durante ellos no hay cuenta atrás (la interfaz enseña el estado en lugar del tiempo).
+- **Estabilizado**: el valor publicado baja un segundo por segundo. Solo se corrige si la estimación nueva se aleja más de un 10 % durante 3 s seguidos, y entonces se acerca a ella un 30 % por segundo. Un cambio de más del doble tiene que durar 5 s. Nunca pasa de «2 min» a «3 h» en un tic.
+- **Honesto**: no hay `restante_s` hasta tener 3 s de datos o el 2 % hecho, o si la dispersión del ajuste es alta (coeficiente de variación > 0,5). Una vez mostrado, no se esconde por una sola muestra mala (histéresis), para que no parpadee. Mientras el escaneo sigue, `restante_minimo_s` da una cota inferior con lo ya conocido.
+- **Redondeo para leer** (en copyza-vista, no en el motor): «unos segundos» por debajo de 10 s; de 5 en 5 s hasta 1 min; de 15 en 15 s hasta 5 min; minutos hasta 1 h; «1 h 20 min» después.
+
+### 3.2 Qué limita la copia
+
+Contadores atómicos nuevos en `Contexto` (relajados, como los demás): nanosegundos leyendo, escribiendo, hasheando, sincronizando, verificando y esperando al limitador. Cuestan dos `Instant::now()` por trozo y unos pocos por fichero pequeño (~20 ns cada uno frente a ~80 µs por fichero). Una función pura decide, con histéresis de 3 s:
+
+| `Limitante` | Cuándo | Frase (es) |
+|---|---|---|
+| `escaneo` | El escáner no ha terminado y los ejecutores esperan trabajo | «Aún se están listando los ficheros» |
+| `disco_origen` | Los ejecutores pasan la mayor parte del tiempo leyendo | «El disco de origen (HDD)» |
+| `disco_destino` | La mayor parte, escribiendo o sincronizando | «El disco de destino (USB)» |
+| `cpu` | La mayor parte, hasheando | «La CPU (cálculo del hash)» |
+| `verificacion` | Cola de verificación llena y verificadores ocupados | «La verificación del destino» |
+| `por_fichero` | Muchos ficheros por segundo y tamaño medio pequeño, con el tiempo en metadatos | «Muchos ficheros pequeños: manda el sistema de ficheros» (en Windows: «… o el antivirus») |
+| `limite` / `discreto` | La espera al limitador domina | «El límite de velocidad que pusiste» / «Modo discreto: otro programa usa el disco» |
+| `en_cola` | Estado `en_cola` | «Otra copia usa el mismo disco» |
+
+La frase de la **estrategia** ya existe (evento `estrategia` con `accion`, `motivo` y clases de disco); la interfaz la compone en su idioma desde esos códigos y añade el paralelismo del evento `inicio` («Clonado instantáneo», «Lectura única con BLAKE3, 8 hilos: muchos ficheros pequeños»).
+
+### 3.3 Vista previa
+
+Con `simular`, el planificador ya cuenta acciones. Se añade `CuerpoEvento::VistaPrevia(ResumenVistaPrevia)`, emitido una vez antes de `fin`:
+
+- `copiar`: ficheros y bytes por acción (clonar, en el núcleo, flujo, renombrar), y carpetas.
+- `identicos`: los que se saltarían por idénticos. Por defecto, **probables** (mismo tamaño y fecha de modificación: no lee nada); con `Opciones::comparar_en_vista_previa`, confirmados por hash (lee los dos lados: caro, y la interfaz lo avisa).
+- `conflictos`: los que existen y difieren, con lo que haría la política actual.
+- `espacio`: bytes que ocupan sitio de verdad (un clonado o un renombrado en el mismo volumen no ocupan), libres en el destino y si caben.
+- `problemas`: lo que fallaría en las comprobaciones previas (más de 4 GB hacia FAT32, nombres o rutas no válidos), que el planificador ya emite como errores al simular.
+
+La interfaz guarda como mucho los 200 primeros `plan` de cada categoría para enseñarlos en listas; los totales salen del resumen. Al pulsar «Copiar», se lanza la tarea real desde cero: el plan no se reutiliza porque el disco puede haber cambiado entre medias.
+
+**La vista previa es opcional y está desactivada por defecto** (botón «Vista previa» en la nueva copia y opción de los perfiles). Ponerla siempre contradice «arranca al instante»: la copia empieza antes de terminar de listar y la vista previa tiene que listarlo todo primero.
+
+### 3.4 Historial
+
+`historial.rs` en copyza-core: un redb aparte (`historial.redb`, junto a la carpeta de los diarios), con una entrada por tarea terminada (operación, orígenes, destino, inicio, duración, resultado, ficheros, bytes, verificados, el `Informe` con como mucho 1 000 errores y la versión de Copyza). Retención de 5 000 entradas (ajustable). API: `Historial::abrir`, `anotar`, `buscar(&Filtro)` (texto en rutas sin distinguir mayúsculas, fechas y resultado), `borrar`.
+
+- **Varios procesos**: redb toma un cerrojo exclusivo mientras la base está abierta. Por eso nadie la deja abierta: se abre, se escribe o se lee y se cierra. Si está ocupada más de 2 s, la entrada se deja en `historial-pendiente-<tarea>.json` y la funde quien la abra después. La GUI carga el historial entero en memoria al abrir la vista (5 000 entradas son unos pocos MB) y busca ahí.
+- **CLI**: `copyza historial [texto] [--json]`, para que todo lo que enseña la GUI se pueda pedir también desde la terminal (principio de ARQUITECTURA) y para probarlo sin pantalla.
+- **Informe exportable**: JSON (informe, petición y entorno: versión, discos y sistema de ficheros) y texto legible en el idioma de la interfaz. Si la tarea calculó huellas (perfil con «generar manifiesto», que activa `eventos_por_fichero`), también el manifiesto `.blake3` con `copyza_hash::manifiesto`.
+
+## 4. Diseño visual y de interacción
+
+### 4.1 Sistema de diseño
+
+- **Tipografía**: una sola familia, **Inter** (SIL OFL 1.1), con las cifras tabulares fijadas por defecto y recortada a latín (incluidos Latin Extended-A y la puntuación tipográfica) con el script del spike, que pasa a `crates/copyza-app/fuente/congelar_tnum.py`. Dos pesos (normal y seminegrita) en ficheros estáticos de ≤ 300 KB, embebidos en el binario. Slint 1.19 no deja activar `tnum`, así que es la única manera de que los números no bailen. Los nombres de fichero en otros alfabetos (CJK, árabe, emoji) caen en las fuentes del sistema.
+- **Tokens** en un global de Slint `Tema` (`ui/tema.slint`): colores de superficie, texto, texto secundario, acento, éxito, aviso y error, en claro y en oscuro según el sistema (`Palette.color-scheme`) o forzados en los ajustes; escala de espaciado de 4 px; tres tamaños de texto y una cifra grande para el porcentaje; radios; duraciones de movimiento (100, 150 y 250 ms) que valen 0 con «reducir movimiento».
+- **Movimiento que informa** (PRODUCTO, principio 3): la barra se interpola entre tics; el gráfico se desplaza con el tiempo; al desplegar un nivel, la altura se anima en 150 ms; un pulso suave en la tarjeta indica `en_cola`. Nada decorativo. Con «reducir movimiento» (ajuste propio y, si el sistema lo expone, su preferencia) todo es instantáneo.
+- **Componentes base** (`ui/componentes/`): botón, botón de icono, barra de progreso, cifra (texto tabular con su unidad), tarjeta desplegable, gráfico de velocidad (`Path` como en el spike), lista virtual, campo de texto con ruta y aviso en línea. Cada uno trae su rol y su nombre accesibles de serie.
+
+### 4.2 Ventana de copia y niveles
+
+| Nivel | Qué enseña cada tarjeta (PRODUCTO, «Niveles de información») |
+|---|---|
+| 0 · Mínimo | Barra, tiempo restante, pausa y cancelar |
+| 1 · Normal (por defecto) | + velocidad, ficheros x de y, fichero actual, estado de la verificación y avisos |
+| 2 · Detallado | + gráfico de velocidad de los últimos 60 s, **qué limita**, estrategia con su frase, disco y sistema de ficheros de origen y destino, cola por disco |
+| 3 · Motor | + colas internas, ejecutores y verificadores ocupados, sincronización pendiente, reparto del tiempo por etapa y «Exportar eventos (JSON)» con los últimos 10 000 eventos que guarda el puente |
+
+El nivel por defecto se elige en los ajustes; cada tarjeta se despliega o se pliega por separado, con el ratón o con el teclado (Ctrl+1 a Ctrl+4 sobre la tarjeta con el foco). Sin copias, la ventana enseña la zona para soltar, los destinos favoritos y las copias pendientes de reanudar.
+
+### 4.3 Conflictos y errores, sin bloquear
+
+- En la GUI, la política por defecto para ficheros que difieren es **`preguntar`** (en la CLI sigue siendo `saltar`): el motor sigue con lo demás y los conflictos se acumulan. Los idénticos se siguen saltando sin preguntar.
+- Un **panel lateral no modal** dentro de la tarjeta («3 conflictos, 2 errores») enseña cada conflicto con los datos de los dos lados (tamaño y fecha) y las decisiones saltar, reemplazar, reemplazar si es más nuevo y conservar ambos, cada una con «para este», «para todos los de esta copia» (`para_todos`) y «recordar siempre» (se guarda como política por defecto o del perfil activo). Los errores llevan su causa, su sugerencia traducida y «Reintentar los fallidos» (una tarea nueva solo con esos ficheros).
+- Nunca sale un diálogo modal a mitad de copia. La tarea solo espera al usuario al final (`esperando_decisiones`), y entonces lo dice la tarjeta, la bandeja y una notificación.
+
+### 4.4 Atajos de teclado
+
+Ctrl en Windows y Linux, Cmd en macOS (el paquete F comprueba cómo entrega Slint la tecla Cmd y, si no la traduce, lo hace `atajos.slint`).
+
+| Atajo | Acción |
+|---|---|
+| Ctrl+N | Nueva copia (elegir orígenes) |
+| Ctrl+Mayús+N | Nueva copia moviendo |
+| Ctrl+V | Pegar rutas como orígenes |
+| Espacio | Pausar o reanudar la tarjeta con el foco |
+| Supr | Cancelar la tarjeta con el foco (con confirmación si es un movimiento) |
+| Ctrl+Mayús+P | Pausar o reanudar todas |
+| Ctrl+1 … Ctrl+4 | Nivel 0 a 3 de la tarjeta con el foco |
+| Ctrl+H | Historial |
+| Ctrl+, | Ajustes |
+| Ctrl+F | Buscar (en el historial) |
+| Esc | Cerrar el panel abierto |
+| Ctrl+Q | Salir |
+
+## 5. Cómo se prueba sin pantalla y sin volcados
+
+### 5.1 Tres capas
+
+1. **copyza-vista (sin Slint)**: casi toda la lógica. El plegado de eventos en `EstadoTareas`, el puente con su límite de refresco (con un reloj inyectado), el formato de cifras en español y en inglés, el redondeo del tiempo restante, el catálogo de textos, los ajustes, los perfiles, las decisiones recordadas y el trazo del gráfico. Los tests usan trazas de eventos grabadas con `copyza cp --json` (gracias a `Deserialize`, §2.6) y tareas de verdad con los dobles de `copyza_core::pruebas`. Compila en segundos y corre igual en los seis runners.
+2. **copyza-app con el backend de pruebas de Slint** (`i-slint-backend-testing`, fijado a `=1.19.1` como dependencia de desarrollo). No abre ventanas ni toca OpenGL: renderiza en memoria, el tiempo se simula (`init_integration_test_with_mock_time`, `mock_elapsed_time`) y los elementos se buscan por su rol y su nombre accesibles (`ElementHandle::find_by_accessible_label`, `ElementQuery::match_accessible_role`), con sus acciones (`invoke_accessible_default_action`), teclas (`send_key_combo`), idioma (`set_locale`) y preferencias del sistema (`set_motion_preference`, `set_system_accent_color`). **Comprobado con un prototipo** (2026-12-21, no subido): con `WAYLAND_DISPLAY` y `DISPLAY` sin definir, crea la ventana, encuentra el botón por su nombre accesible e invoca su acción, sin pantalla ni volcados. Requisito: la información de depuración del compilador de Slint; `build.rs` la activa en el perfil `debug` (`CompilerConfiguration::with_debug_info(true)`) y el binario release no la lleva.
+3. **Servicios del sistema detrás de un trait** `Escritorio` (notificar, impedir la suspensión, expulsar, suspender, apagar, bandeja, diálogos). Los tests usan `EscritorioFalso`, que apunta las llamadas. La implementación real compila y pasa clippy en los tres sistemas, pero **ningún test la llama**. Las acciones peligrosas (suspender, apagar, expulsar) exigen además un `Permiso` que solo puede construir el `main` del binario, así que ni un test mal escrito puede apagar el runner o la máquina del usuario.
+
+Qué se prueba en la capa 2: que cada tarjeta enseña lo que dice su instantánea (porcentaje, tiempo, nivel); que los botones y los atajos llegan al `Mando` (falso); que el panel de conflictos manda la `Decision` correcta; que se recorre todo el flujo con el teclado; que todo elemento con rol interactivo tiene nombre; que en inglés no queda ninguna cadena en español; y que con «reducir movimiento» no queda ninguna animación activa. El contraste se prueba leyendo los colores del global `Tema` en claro y en oscuro y calculando la razón de WCAG.
+
+Lo que **no** se puede probar en la capa 2: soltar ficheros desde el explorador (pasa por winit, §6.3), la bandeja real, las notificaciones reales y el lector de pantalla. Para soltar ficheros se prueba aparte la función que convierte rutas soltadas en una petición. El resto va al protocolo manual (§8.3).
+
+### 5.2 Ningún volcado
+
+Cada volcado de memoria le sale al usuario como un crash en pantalla, y cada job fallido de la CI le manda un correo. Reglas para toda la fase:
+
+- **Ningún test lanza el binario `copyza-app` con ventana.** Los tests de integración solo lo ejecutan con `--version` o `--ayuda`, que salen antes de iniciar Slint. Crear una ventana real sin pantalla o sin GPU puede acabar en un `SIGSEGV` dentro de Mesa, y eso es un volcado.
+- **Nada de `abort()`**: ni `panic = "abort"` en ningún perfil, ni `std::process::abort`, ni pánicos dentro de un `Drop` (un pánico durante otro pánico aborta). Los `ElementHandle` que no aparecen se comprueban con `assert!` y un mensaje, no con índices (el prototipo cayó en un `index out of bounds` antes de activar la información de depuración: un pánico normal, sin volcado, pero es la clase de fallo que hay que evitar en las ayudas de test).
+- **Sin pantalla, se sale con un error**: si Slint no puede crear la ventana (`PlatformError`), `main` escribe el motivo y devuelve un código de salida, sin pánico.
+- **Prueba de humo opcional**, solo en `prueba-rama.yml` (que siempre acaba en verde y deja el resultado en una línea `RESULTADO`): en Linux con `xvfb-run` y `SLINT_BACKEND=winit-software`, `copyza-app --salir-tras-primer-fotograma` con un límite de 30 s. Si un día revienta, revienta en el runner, no en la máquina del usuario, y no manda correos. No entra en `ci.yml`.
+- **En local**, tras cada batería: `coredumpctl list --since <inicio>` vacío (la regla de la Fase 2).
+
+### 5.3 La CI
+
+`ci.yml` no cambia de forma: `cargo test --workspace` en los seis runners ya incluye las capas 1 y 2. Cambia el coste: Slint añade unos 5-9 min a cada compilación limpia (el spike: 559 s en release con `-j 4`); con `rust-cache` se paga una vez por cambio del `Cargo.lock`. El paquete A comprueba con `prueba-rama.yml` si los runners de Ubuntu necesitan paquetes del sistema para compilar Slint (lo esperable es que no: winit, OpenGL y fontconfig se cargan en tiempo de ejecución) y lo anota en `ci.yml` si hace falta.
+
+## 6. Dependencias nuevas
+
+### 6.1 Crates
+
+Licencias y MSRV leídos de los metadatos de crates.io el 2026-12-21 (`cargo metadata` de un proyecto de prueba con todas ellas, sin subir). La columna «árbol» dice qué arrastran que no esté ya.
+
+| Crate | Versión | Licencia | Para qué | Árbol y notas |
+|---|---|---|---|---|
+| `slint` | `=1.19.1` | GPL-3.0-only OR Slint-Royalty-free-2.0 OR Slint-Software-3.0 (se usa la **GPLv3**) | Interfaz | ~560 crates con todo (el spike: 360 sin bandeja ni pruebas). Características: `std`, `backend-winit`, `renderer-femtovg`, `renderer-software` (respaldo sin GPU), `accessibility`, `system-tray`, `compat-1-2`; `unstable-winit-030` para soltar ficheros (§6.3). **MSRV 1.95** |
+| `slint-build` | `=1.19.1` | La misma | Compilar los `.slint` y empaquetar las traducciones (`with_bundled_translations`) | MSRV 1.95 |
+| `i-slint-backend-testing` | `=1.19.1` | La misma | Pruebas sin pantalla (solo `dev-dependencies`) | Crate interno de Slint, sin garantía de semver: se fija la versión exacta, igual que `slint` |
+| `ksni` | 0.3.x (lo trae Slint) | **Unlicense** | Bandeja en Linux (StatusNotifierItem por D-Bus, en Rust puro) | Llega con la característica `system-tray` de Slint |
+| `notify-rust` | **4.18.x** | MIT OR Apache-2.0 | Notificaciones (D-Bus en Linux, `mac-notification-sys` en macOS, `tauri-winrt-notification` en Windows; todas MIT o MIT/Apache) | La 4.19 pasa a zbus 6 y duplicaría zbus (Slint, AccessKit y keepawake usan zbus 5) |
+| `rfd` | 0.18.x | MIT | Diálogos de abrir carpeta o ficheros | En Linux usa el portal de XDG por D-Bus (característica por defecto `xdg-portal`), sin GTK |
+| `keepawake` | 0.6.x | MIT | Impedir la suspensión durante la copia (logind por D-Bus, `IOPMAssertion`, `SetThreadExecutionState`) | zbus 5 en Linux, `windows` 0.62 en Windows (ya los trae Slint) |
+| `sys-locale` | 0.3.x | MIT OR Apache-2.0 | Idioma del sistema | Sin dependencias |
+| `zbus` | 5.x | MIT | UDisks2 (expulsar) y logind (suspender y apagar) en Linux, dentro de copyza-io | Ya está en el árbol por Slint y AccessKit; solo en Linux y tras la característica `escritorio` de copyza-io |
+
+**Descartados**: `tray-icon` (MIT/Apache), porque en Linux depende siempre de GTK 3 y Slint ya trae la bandeja con `ksni` en Rust puro; `gettext`/`gettext-rs` (la característica `gettext` de Slint compila GNU gettext, LGPL y C), porque Slint puede empaquetar las traducciones en el binario; `dirs` (las carpetas de configuración se resuelven a mano como `carpeta_diarios_por_defecto`); y crates de IPC para la instancia única (basta un socket TCP en 127.0.0.1 con un testigo aleatorio en un fichero de permisos 0600, con `std`).
+
+**Windows**: expulsar (`CM_Request_Device_EjectW`), suspender (`SetSuspendState`) y apagar (`InitiateShutdownW` con `AdjustTokenPrivileges`) usan `windows-sys`, que ya es dependencia, con características nuevas (`Win32_Devices_DeviceAndDriverInstallation`, `Win32_System_Power`, `Win32_System_Shutdown`). Es FFI con `unsafe`, así que va en copyza-io (regla del `unsafe`), detrás de la característica `escritorio` para que la CLI no lo arrastre. En macOS, `diskutil eject` y `pmset sleepnow` como procesos hijos, sin FFI.
+
+### 6.2 La fuente
+
+**Inter** 4.x, SIL OFL 1.1. No es un crate, así que `cargo-deny` no la ve. La OFL permite empaquetarla con un programa GPL siempre que la fuente conserve su licencia: va como fichero aparte en `crates/copyza-app/fuente/` con `OFL.txt`, con otro nombre de familia («Copyza Sans», porque la modificamos al fijar `tnum`; Inter no tiene nombre reservado), y la licencia se copia en los paquetes de la Fase 7.
+
+### 6.3 Cambios en `deny.toml` y en el MSRV
+
+- `deny.toml` admite hoy `GPL-3.0-or-later` pero no **`GPL-3.0-only`**, que es la única opción libre de Slint: sin cambio, `cargo deny check` falla en sus 14 crates (`slint`, `slint-build`, `slint-macros` e `i-slint-*`). Tampoco admite **`Unlicense`** (`ksni`). Las dos son compatibles con GPL-3.0 (la FSF lista Unlicense como compatible). Propuesta: añadir las dos a `allow`, con un comentario que diga por qué.
+- **MSRV**: Slint 1.19 pide Rust **1.95** y el workspace fija 1.94. La 1.18.1 se conforma con 1.92, pero el spike midió la 1.19.1 y la 1.19 es la que trae `DropArea` con `data-transfer` y la bandeja. Propuesta: subir el MSRV a 1.95 (la estable es la 1.100).
+- **Soltar ficheros desde el explorador**: el backend winit de Slint 1.19.1 **no entrega** los ficheros soltados desde fuera (`DropArea` solo recibe arrastres internos; el backend no maneja `WindowEvent::DroppedFile`). Se reciben con `slint::winit_030::WinitWindowAccessor::on_winit_window_event` (característica `unstable-winit-030`, otra razón para fijar la versión exacta). winit 0.30 no implementa soltar ficheros en Wayland: ver riesgos (§9).
+
+Las dos primeras son decisiones del usuario (§10).
+
+## 7. Paquetes de trabajo
+
+**A** va primero (2-3 días): declara todas las dependencias de la fase, cambia el MSRV y `deny.toml`, deja `copyza-app` compilando con el tema y el arnés de pruebas, y crea `copyza-vista` vacío con sus tipos. **B** (motor) y **C** (copyza-vista) empiezan a la vez que A, en crates que A no toca; B fija el primer día los tipos nuevos de §2.6 (`Limitante`, `ResumenVistaPrevia`, `DatosAviso`, los campos opcionales) en un commit pequeño a main, para que C programe contra ellos (como la firma de `discos()` en la Fase 2). Luego tres olas de tres paquetes:
+
+| Ola | Agente 1 | Agente 2 | Agente 3 |
+|---|---|---|---|
+| 1 | A · esqueleto y diseño | B · API del motor | C · copyza-vista y puente |
+| 2 | D · ventana de copia | E · conflictos y errores | I · historial e informe |
+| 3 | F · nueva copia, soltar, vista previa y atajos | G · bandeja, notificaciones e instancia única | H · al terminar |
+| 4 | J · favoritos y perfiles | K · idiomas y accesibilidad | L · medida y cierre |
+
+Cada ola entrega algo usable: tras la 1, `copyza-app` abre una ventana con una copia lanzada por argumentos (`copyza-app ORIGEN... DESTINO`) y su progreso de nivel 1; tras la 2, varias copias con sus niveles, conflictos e historial; tras la 3, el uso diario completo (soltar, bandeja, al terminar); tras la 4, perfiles, inglés, accesibilidad revisada y las medidas.
+
+### 7.1 Propiedad de ficheros
+
+| Fichero | Dueño | Otros |
+|---|---|---|
+| `Cargo.toml` raíz (`[workspace.dependencies]`, `rust-version`), `deny.toml`, `.github/workflows/*` | A | L añade la medida a `bench.yml` si hace falta |
+| copyza-core `estimador.rs`, `limitante.rs` (nuevos), `evento.rs`, `conflicto.rs`, `mando.rs`, `coordinador.rs`, `contexto.rs`, `planificador.rs` (vista previa) | B | I pide a B la línea que anota el historial en `coordinador.rs` |
+| copyza-core `historial.rs` (nuevo), `lib.rs` (su `pub use`) | I | B también exporta en `lib.rs`: secciones separadas |
+| copyza-cli: `--detalle` con `limita` y el restante nuevo | B | — |
+| copyza-cli `historial.rs` (nuevo) y su línea en `main.rs` | I | — |
+| copyza-bench `estimacion` (reproducir trazas) | B | — |
+| copyza-io `escritorio/` (nuevo: `expulsar.rs`, `energia.rs`), característica `escritorio` | H | — |
+| copyza-vista `estado.rs`, `puente.rs`, `formato.rs`, `textos.rs`, `grafico.rs`, `restante.rs`, `ajustes.rs` | C | K amplía `textos.rs` (inglés) al final; J amplía `ajustes.rs` (sección de perfiles) |
+| copyza-vista `decisiones.rs` / `perfiles.rs` / `historial.rs` (vista) | E / J / I | — |
+| copyza-app `build.rs`, `src/main.rs`, `src/escritorio.rs` (trait y falso), `ui/tema.slint`, `ui/componentes/`, `fuente/`, `tests/comun/` | A | G y H implementan el trait real en sus módulos |
+| copyza-app `ui/app.slint`, `ui/copia.slint`, `src/app.rs`, `src/ventana.rs` | D | E, F, I y J añaden su línea en `app.slint` y su `conectar()` en `app.rs`, cada uno en una sección marcada |
+| copyza-app `ui/conflictos.slint`, `src/conflictos.rs` | E | — |
+| copyza-app `ui/nueva.slint`, `ui/vista_previa.slint`, `ui/atajos.slint`, `src/entrada.rs` | F | — |
+| copyza-app `ui/bandeja.slint`, `src/bandeja.rs`, `src/notificar.rs`, `src/vigilia.rs`, `src/instancia.rs` | G | — |
+| copyza-app `ui/al_terminar.slint`, `src/al_terminar.rs` | H | — |
+| copyza-app `ui/historial.slint`, `src/historial.rs` | I | — |
+| copyza-app `ui/ajustes.slint`, `ui/perfiles.slint`, `src/ajustes.rs` | J | — |
+| copyza-app `traducciones/`, `src/idioma.rs`, `tests/accesibilidad.rs` | K | todos ponen `@tr()` y nombres accesibles desde el principio |
+| `spikes/medir.py` → `crates/copyza-app/medir/`, `docs/benchmarks.md` (sección «Interfaz»), protocolo | L | — |
+
+Grafo de crates al cerrar la fase:
+
+```
+copyza-app ──▶ copyza-vista ──▶ copyza-core ──▶ {copyza-io, copyza-hash}
+     └────────▶ copyza-io (característica «escritorio»)
+copyza-cli ──▶ copyza-core
+```
+
+copyza-vista no depende de Slint (§5.1). Si más adelante la CLI quiere el formato localizado o los textos en inglés, puede depender de copyza-vista sin arrastrar la interfaz.
+
+### 7.A Esqueleto de copyza-app y sistema de diseño (casilla 1)
+
+Tareas: todas las dependencias de §6 en `[workspace.dependencies]` y en `Cargo.lock`; MSRV 1.95 y `deny.toml` (si el usuario lo aprueba, §10); `copyza-app` con `build.rs`, características de Slint recortadas, `main` con la salida limpia sin pantalla y `--salir-tras-primer-fotograma`; la fuente «Copyza Sans» (Inter con `tnum`, dos pesos) y su script; el global `Tema` y los componentes base con su accesibilidad; el trait `Escritorio` con `EscritorioFalso`; el arnés de pruebas (`tests/comun/`); crate `copyza-vista` vacío con sus tipos públicos; renderizador elegido midiendo el arranque con FemtoVG, Skia y software (el spike solo midió FemtoVG) y respaldo en software si no hay OpenGL; la ventana de una copia lanzada por argumentos, con el nivel 1 alimentado por el puente de C en cuanto exista.
+
+Criterios: `cargo test --workspace`, clippy, MSRV y `cargo deny check` en verde en los seis runners (validado antes con `prueba-rama.yml`); un test sin pantalla crea la ventana y encuentra la barra y los botones por su nombre accesible; arranque en caliente ≤ 200 ms con la ventana de A en este portátil (mediana de 10) y binario ≤ 20 MiB; las cifras de la fuente tienen todas el mismo avance (test que lee la tabla `hmtx`); `coredumpctl` vacío tras las pruebas.
+
+### 7.B Lo que le falta al motor (casillas 3 y 4; base de 5 y 6)
+
+Tareas: §2.6 completo. `estimador.rs` y `limitante.rs` puros con sus contadores en `Contexto`; `restante_s` desde el estimador y `restante_minimo_s`; `limita` en `Progreso`; `VistaPrevia` con `comparar_en_vista_previa`; `Decision::ReemplazarSiMasNuevo`; `disco` en el estado `en_cola`; `datos` en los avisos; `Deserialize` en los eventos; `copyza cp --detalle` enseña «Limita: disco de destino (USB)»; `copyza-bench estimacion trazas/*.jsonl`, que reproduce trazas y da el error del estimador; opcionalmente `Mando::limitar` y `Mando::discreto`.
+
+Criterios:
+- Estimador con trazas sintéticas: a velocidad constante, el restante baja un segundo por segundo (± 1 s) y nunca sube; tras un escalón real a la mitad de velocidad, converge en ≤ 15 s sin saltos de más del doble entre dos segundos seguidos; con una caída de caché SLC (traza del paquete G de la Fase 2), converge en ≤ 15 s; en pausa no cuenta.
+- Con trazas reales de `grandes`, `pequenos` y `mezcla` (este portátil y la CI): del 10 % al 90 % del progreso, el error absoluto medio frente al tiempo que de verdad quedaba es ≤ 20 % y el 90 % de las muestras queda dentro del ± 30 %.
+- `limita` dice `por_fichero` en `pequenos`, `disco_destino` hacia un loop con `--limite` alto, `limite` con `--limite 10M` y `escaneo` al principio de una copia de 100 000 ficheros, en tests con dobles y con `BackendConLatencia`.
+- Los contadores por etapa no cuestan más de un 1 % en `pequenos` (mediana de 5 intercaladas).
+- `--simular --json` termina con un `vista_previa` cuyos totales cuadran con la copia real hecha después (mismos ficheros, mismos bytes, mismos saltados idénticos con `comparar_en_vista_previa`).
+- La batería de integridad sigue en verde y el JSON de la versión 1 de los eventos no cambia salvo por campos nuevos opcionales (test de compatibilidad con eventos de la Fase 2 grabados).
+
+### 7.C copyza-vista: estado, puente y formato (base de casillas 2 y 4)
+
+Tareas: `EstadoTareas` (plegado de todos los eventos, con tope de 1 000 errores y conflictos en memoria por tarea); `Instantanea` con lo que necesitan los cuatro niveles; `Puente` (§2.3) con reloj inyectable, tic de 100 ms o 1 s, urgentes y una sola entrega en vuelo; formato de bytes, velocidades, cifras y duraciones en español y en inglés; redondeo del restante (§3.1); catálogo de textos (estrategia, `limita`, avisos con `datos`, `TipoError`, `CodigoSugerencia`) en español; historia del gráfico (60 s) y su trazo; `ajustes.rs` (JSON en la carpeta de configuración de cada sistema, escrito con temporal y renombrado; idioma, tema, nivel por defecto, política de conflictos, «al terminar», reducir movimiento).
+
+Criterios: el puente nunca deja de vaciar un canal aunque la entrega no se aplique (test con una interfaz falsa que tarda 1 s: el motor no se frena y la memoria no crece); con 10 tareas a 100 ms, como mucho 10 entregas por segundo; ninguna entrega en reposo; un conflicto o el fin llegan en ≤ 20 ms con el reloj simulado; las trazas grabadas dan las mismas instantáneas que el motor en vivo; `ajustes.json` corrupto o de una versión futura no impide arrancar (se usa el de por defecto y se guarda una copia del malo).
+
+### 7.D Ventana de copia con los niveles 0 a 3 (casillas 2 y 3, y el restante visible de la 4)
+
+Tareas: `app.slint` (ventana principal: cabecera, lista de tarjetas, zona vacía), `copia.slint` (tarjeta con los cuatro niveles), conexión con el puente y el `Mando`, pausar y cancelar (también «todas»), estado `en_cola` con el disco que espera, «qué limita» y la estrategia en una frase (nivel 2), gráfico, nivel 3 con exportación de eventos, `pendientes()` al arrancar con «Reanudar».
+
+Criterios: tests sin pantalla para cada nivel con instantáneas fijas (lo que se ve y su nombre accesible); copia real de un corpus pequeño desde un test que usa la ventana con el backend de pruebas, la pausa, la reanuda y la termina; dos tareas al mismo «HDD» simulado: la segunda sale «En cola: esperando al disco …» y empieza sola; tareas pendientes de un diario de prueba salen con «Reanudar» y terminan bien.
+
+### 7.E Panel de conflictos y errores (casilla 5)
+
+Tareas: §4.3. `conflictos.slint`, `decisiones.rs` (qué decisión y con qué alcance, y «recordar siempre» en los ajustes o en el perfil activo); «Reintentar los fallidos»; aviso al final con `esperando_decisiones` (tarjeta y bandeja).
+
+Criterios: con 1 000 conflictos simulados, la copia del resto no espera a nadie y la lista se desplaza con fluidez (lista virtual: el tiempo de actualización no depende del número de filas); cada decisión manda al `Mando` lo que dice el botón (test con mando falso y otro con una tarea real); «recordar siempre» cambia la política de la siguiente copia; en ningún momento aparece una ventana modal (test que cuenta ventanas).
+
+### 7.F Nueva copia: soltar, diálogos, vista previa y atajos (casillas 6 y parte de 7)
+
+Tareas: panel «Nueva copia» (orígenes, destino, copiar o mover, perfil y «Vista previa»), soltar ficheros con el gancho de winit (§6.3), pegar rutas (Ctrl+V: texto con rutas o `text/uri-list` cuando el portapapeles lo dé), `rfd` para elegir, panel de vista previa con el `ResumenVistaPrevia` y sus listas, `atajos.slint` con la tabla de §4.4.
+
+Criterios: soltar ficheros funciona en Windows, macOS y Linux con X11, comprobado a mano (protocolo); en Wayland, si winit no lo permite, la zona de soltar lo dice y ofrece «Abrir…» y pegar, y queda anotado en el riesgo; la función que convierte rutas soltadas o pegadas en una `Peticion` tiene tests con rutas raras (espacios, no UTF-8, `file://` con `%20`); la vista previa de un corpus con conflictos cuadra con la copia real (mismo test que B, desde la interfaz); cada atajo de la tabla tiene su test con `send_key_combo`.
+
+### 7.G Bandeja, notificaciones, vigilia e instancia única (casillas 7 y 8, parte)
+
+Tareas: `SystemTrayIcon` de Slint con menú (mostrar, pausar o reanudar todas, salir) y descripción con el progreso total; icono según el estado (copiando, esperando decisiones, error); cerrar la ventana la oculta si hay copias (§2.5) y detección de que no hay bandeja (sin `org.kde.StatusNotifierWatcher` en Linux); notificaciones al terminar cada tarea y cuando una espera decisiones (`notify-rust`); impedir la suspensión mientras alguna tarea copia o verifica (no en pausa) con `keepawake`; instancia única (§2.1).
+
+Criterios: con `EscritorioFalso`, la bandeja recibe el porcentaje y el estado correctos y la vigilia se toma y se suelta en los momentos correctos (test con secuencias de estados); lanzar dos veces deja un proceso y dos tareas (test de `instancia.rs` con dos «procesos» en hilos y un puerto de prueba); a mano, en los tres sistemas: icono, menú, notificación y suspensión impedida (`systemd-inhibit --list`, `pmset -g assertions`, `powercfg /requests`).
+
+### 7.H Al terminar: expulsar, suspender o apagar (casilla 8, resto)
+
+Tareas: en copyza-io, característica `escritorio`: `expulsar(ruta)` (UDisks2 con zbus en Linux, `diskutil eject` en macOS, `CM_Request_Device_EjectW` en Windows) y `suspender()`/`apagar()` (logind en Linux, `pmset` y `osascript` en macOS, `SetSuspendState` e `InitiateShutdownW` en Windows), todo con el `Permiso` de §5.1; en copyza-app, la opción «Al terminar» por tarea (nada, notificar, expulsar el destino) y global («cuando terminen todas»: suspender o apagar), con una cuenta atrás de 60 s cancelable en la ventana y en una notificación.
+
+Criterios: expulsar solo se ofrece si el destino es `extraible`, y solo actúa tras el `fin` de **todas** las tareas que usan ese disco (diario cerrado y sincronizado); si el sistema se niega («ocupado»), la notificación dice el motivo y no se reintenta solo; suspender o apagar no ocurren si alguna tarea está en `esperando_decisiones`, en pausa o en cola; los tests usan `EscritorioFalso` y comprueban el orden (fin → cuenta atrás → acción); a mano en los tres sistemas con una memoria USB.
+
+### 7.I Historial e informe exportable (casilla 9)
+
+Tareas: §3.4. `historial.rs` en copyza-core (con la línea de `coordinador.rs` que pone B), `copyza historial`, vista de historial en la GUI con búsqueda, detalle de cada entrada y «Exportar informe» (JSON y texto; manifiesto si hay huellas); retención.
+
+Criterios: dos procesos que terminan copias a la vez no pierden entradas (test con dos `Motor` en procesos hijos y la base ocupada adrede: la entrada pendiente se funde después); buscar en 5 000 entradas tarda ≤ 20 ms; el JSON exportado se vuelve a leer con `serde` y da el mismo `Informe`; las copias de la CLI salen en la GUI y al revés.
+
+### 7.J Destinos favoritos y perfiles (casilla 10)
+
+Tareas: favoritos (destino con nombre, en la zona vacía y en la nueva copia) y destinos recientes (los 10 últimos del historial); perfiles («Backup de fotos → disco USB, verificar completa, saltar idénticos, discreto, al terminar expulsar») con las opciones que la interfaz expone de `Opciones`; perfil por defecto; editor en `ajustes.slint`/`perfiles.slint`.
+
+Criterios: un perfil aplicado produce exactamente las `Opciones` que dice (test de ida y vuelta); un favorito cuyo disco no está conectado sale atenuado y explica por qué; los perfiles de una versión anterior de `ajustes.json` se leen (test con un fichero fijo).
+
+### 7.K Idiomas y accesibilidad (casilla 11)
+
+Tareas: textos de Slint con `@tr()` desde el principio (regla para todos); traducción al inglés en `traducciones/en/` empaquetada con `with_bundled_translations`; catálogo de Rust en inglés (copyza-vista); idioma automático con `sys-locale` (`es-*` → español; el resto, inglés) o elegido en los ajustes; revisión de accesibilidad: roles y nombres, orden del foco, foco visible, región viva (`accessible-live-region`) solo para fin, errores nuevos (agrupados) y conflictos pendientes, nunca para el progreso; contraste; reducir movimiento; protocolo con lector de pantalla.
+
+Criterios: el test de cobertura de `.po` y del catálogo da cero cadenas sin traducir; con el idioma en inglés, un recorrido de la ventana no encuentra ninguna palabra del español de una lista de control; todos los elementos con rol interactivo tienen nombre; el contraste de cada pareja de colores del tema pasa WCAG AA en claro y en oscuro; Orca lee aquí la tarjeta («Copia a USB, 42 %, quedan unos 3 minutos») y anuncia el fin; Narrador y VoiceOver con el protocolo.
+
+### 7.L Medida y cierre
+
+Tareas: `medir.py` del spike adaptado a `copyza-app` (arranque, memoria, CPU de la interfaz y del puente, fluidez, latencia) en `crates/copyza-app/medir/`; comparación de velocidad GUI frente a CLI con copyza-bench; sección «Interfaz» en `docs/benchmarks.md` con la tabla de §1; protocolo manual (§8.3); marcar las casillas de la Fase 3 en el plan solo con su medida o su prueba.
+
+Criterios: cada fila de §1 con su cifra en este portátil y, para Windows y macOS, lo que diga el protocolo o «sin medir»; ninguna fila incumplida sin su explicación y su siguiente paso.
+
+## 8. Qué no se puede probar en la CI y cómo probarlo
+
+### 8.1 En este portátil (Linux, Wayland, Hyprland)
+
+Arranque, memoria, CPU y fluidez con `medir.py`; Orca; soltar ficheros desde Nautilus o Dolphin (Wayland y, con `WINIT_UNIX_BACKEND=x11`, XWayland); bandeja (Waybar muestra StatusNotifierItem); notificaciones (mako); `systemd-inhibit --list` durante una copia; expulsar una memoria USB.
+
+### 8.2 En la CI
+
+Solo compilar y las capas 1 y 2 de §5.1, más la prueba de humo opcional en `prueba-rama.yml`. Nada que necesite pantalla, GPU, D-Bus de sesión o un lector de pantalla.
+
+### 8.3 Protocolo para las máquinas del usuario (Windows y macOS)
+
+Una lista corta en `docs/benchmarks/protocolo.md` (sección nueva, la escribe L): arranque en caliente y en frío (el script imprime la mediana), memoria en reposo (Administrador de tareas: «Memoria (espacio de trabajo privado)»; Monitor de Actividad: «Memoria»), soltar ficheros desde el Explorador y el Finder, bandeja, notificación al terminar, suspensión impedida (`powercfg /requests`, `pmset -g assertions`), expulsar una memoria USB, Narrador y VoiceOver sobre la tarjeta y el panel de conflictos.
+
+## 9. Riesgos
+
+- **Arranque sin margen** (178-200 ms en el spike, con una ventana más simple). Mitigación: nada antes del primer fotograma salvo los ajustes y la fuente (§2.5); medir FemtoVG, Skia y software en el paquete A; recortar características; la medida de L decide. Si aun así no llega, se mide qué parte es la creación del contexto EGL y se prueba crear la ventana antes de cargar la fuente.
+- **Soltar ficheros en Linux con Wayland**: winit 0.30 no lo implementa y Slint 1.19.1 no entrega los ficheros soltados desde fuera en ningún sistema (hay que engancharse a los eventos de winit con una API inestable). Mitigación: «Abrir…», pegar rutas y, en la Fase 4, «Copiar con Copyza» desde el explorador, que es la vía principal en Linux. Revisar cada versión nueva de Slint: si su backend entrega los ficheros a `DropArea`, se quita el gancho.
+- **APIs inestables o internas de Slint** (`unstable-winit-030`, `i-slint-backend-testing`): pueden cambiar en cualquier versión. Mitigación: versión exacta (`=1.19.1`) y actualizar Slint a propósito, con su propio commit y las pruebas de humo.
+- **Bandeja**: GNOME no la muestra sin extensión; en Windows, la notificación de un programa sin instalador puede no salir o salir como «PowerShell» (falta el AppUserModelID), y en macOS un binario sin paquete `.app` no puede pedir permiso de notificaciones. Mitigación: la ventana nunca depende de la bandeja (§2.5) y la identidad de la app llega con los instaladores de la Fase 7; hasta entonces, el protocolo lo anota.
+- **Accesibilidad de Slint** más joven que la de un navegador: AccessKit en Windows y macOS no se ha probado con un lector real. Mitigación: protocolo con Narrador y VoiceOver al cerrar la ola 2, no al final, para tener tiempo de rodear lo que falle.
+- **Tiempo de compilación en la CI** (+5-9 min por runner en limpio). Mitigación: `rust-cache`; si molesta, un job aparte para copyza-app que no bloquee a los demás.
+- **Historial con varios procesos** (redb abre en exclusiva). Mitigación: abrir y cerrar en cada operación y fichero pendiente (§3.4), probado con dos procesos.
+- **Alcance**: once casillas en cinco semanas. Mitigación: cada ola entrega algo usable; si hay que recortar, el nivel 3 y la exportación de eventos esperan a la Fase 6 (que es la que llena el nivel 3) y los perfiles pueden salir con solo los favoritos.
+- **Volcados**: cualquier ventana real en un test o un `abort()` le sale al usuario como un crash. Mitigación: §5.2, revisado en cada integración.
+
+## 10. Decisiones que tiene que tomar el usuario
+
+1. **Subir el MSRV de 1.94 a 1.95**, que pide Slint 1.19. Recomendación: sí. La alternativa es Slint 1.18.1 (Rust 1.92), sin lo que se midió en el spike ni la bandeja y el arrastre de la 1.19.
+2. **Admitir `GPL-3.0-only` y `Unlicense` en `deny.toml`**, para Slint (con su opción GPLv3) y `ksni`. Recomendación: sí. Consecuencia: el binario de la GUI, al combinar código «GPL-3.0 o posterior» con Slint «solo GPL-3.0», se distribuye en la práctica como GPL-3.0; el código de Copyza sigue siendo «o posterior», y la CLI no cambia. La alternativa, la licencia Royalty-free de Slint, obliga a enseñar «Made with Slint» y no la necesitamos.
+
+Decididas aquí, con su motivo, por si el usuario prefiere otra cosa: una ventana con lista de tarjetas en lugar de una ventana por copia (§2.4); política `preguntar` por defecto en la GUI (§4.3); vista previa opcional y desactivada por defecto (§3.3); cerrar la ventana con copias la oculta en la bandeja (§2.5); Inter como tipografía (§6.2).
+
+## 11. Fuera de la Fase 3 (y por qué)
+
+- **Menú contextual del explorador, sustitución de la copia del Explorador y manejador de soltar en el icono**: Fase 4.
+- **Detección real del cuello de botella y registro de decisiones del optimizador** (lo que llena el nivel 3): Fase 6; aquí `limita` es una heurística con el mismo campo.
+- **Equipos emparejados como destinos**: Fase 5.
+- **Espejo con vista previa obligatoria de borrados y copias programadas**: Fase 8; la vista previa de esta fase ya deja el formato del resumen.
+- **Progreso en la barra de tareas o el Dock** y **actualizaciones automáticas**: Fase 7, con los instaladores.
