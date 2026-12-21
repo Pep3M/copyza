@@ -1,6 +1,6 @@
 [package]
 name = "copyza-vista"
-description = "Lógica de la interfaz de Copyza sin Slint: estado de las tareas, puente de eventos, formato y textos"
+description = "Lógica de la interfaz de Copyza sin Slint: estado de las tareas, puente de eventos, formato, textos y ajustes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,8 +10,15 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Las pone el paquete C (copyza-core, crossbeam-channel, serde, serde_json…):
-# Cargo avisa de las dependencias sin usar.
+copyza-core.workspace = true
+crossbeam-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# Tareas de verdad con los dobles de `copyza_core::pruebas`.
+copyza-core = { workspace = true, features = ["pruebas"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -83,7 +83,7 @@ fn copiar(ui: Weak<VentanaPrincipal>, peticion: Peticion, titulo: String) {
     for evento in tarea.eventos().iter() {
         match evento.cuerpo {
             CuerpoEvento::Progreso(p) => ultimo = Some(p),
-            CuerpoEvento::Estado { estado } => {
+            CuerpoEvento::Estado { estado, .. } => {
                 let pausada = estado == EstadoTarea::Pausada;
                 let _ = ui.upgrade_in_event_loop(move |v| v.set_pausada(pausada));
             }

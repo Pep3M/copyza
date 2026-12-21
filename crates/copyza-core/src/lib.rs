@@ -30,6 +30,7 @@ mod hilo_diario;
 mod informe;
 mod lectura;
 mod limitador;
+mod limitante;
 mod mando;
 mod motor;
 mod opciones;
@@ -50,10 +51,12 @@ pub use conflicto::{Decision, IdConflicto, PoliticaConflictos, Resolucion, nombr
 pub use diario::{ClaveRuta, Diario, EstadoFichero, Registro, ResumenDiario, VERSION_DIARIO};
 pub use error::{CodigoSugerencia, ErrorCopia, ErrorMotor, Etapa, Sugerencia, TipoError};
 pub use evento::{
-    CuerpoEvento, DatosLado, DiscosRuta, EstadoTarea, Evento, Fase, MetricasMotor, Progreso,
-    TipoAviso, VERSION_EVENTOS,
+    ConflictosPrevistos, CopiaPrevista, CuentaPrevista, CuerpoEvento, DatosAviso, DatosLado,
+    DiscosRuta, EspacioPrevisto, EstadoTarea, Evento, Fase, IdenticosPrevistos, MetricasMotor,
+    ProblemasPrevistos, Progreso, ResumenVistaPrevia, TipoAviso, VERSION_EVENTOS,
 };
 pub use informe::{Informe, Resultado, ResumenAcciones};
+pub use limitante::Limitante;
 pub use mando::Mando;
 pub use motor::{
     IdTarea, Motor, PREFIJO_TEMPORAL, Tarea, carpeta_diarios_por_defecto, es_temporal,

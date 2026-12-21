@@ -616,6 +616,7 @@ fn cada_pausa_por_espacio_emite_su_estado() {
             CuerpoEvento::EspacioInsuficiente { .. } => insuficientes += 1,
             CuerpoEvento::Estado {
                 estado: EstadoTarea::SinEspacio,
+                ..
             } => {
                 pausas += 1;
                 mando.reanudar().expect("reanudar");

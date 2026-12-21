@@ -22,6 +22,8 @@ use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 // Dependencias de los paquetes F, G, H y K (fase3 §6.1): se declaran desde el
 // principio para que Cargo.lock no cambie en cada paquete. Mientras nadie las
 // use, esto evita el aviso de Cargo; no enlazan nada que no se llame.
+// copyza-vista (puente y estado) lo conecta a la ventana el paquete D.
+use copyza_vista as _;
 use keepawake as _;
 use notify_rust as _;
 use rfd as _;
@@ -57,7 +59,7 @@ pub fn ejecutar() -> ExitCode {
     };
     match args.orden {
         Orden::Version => {
-            println!("copyza-app {}", copyza_vista::VERSION);
+            println!("copyza-app {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         Orden::Ayuda => {

@@ -191,6 +191,7 @@ fn disco_lleno_pausa_y_reanudar_termina() {
         }
         if let CuerpoEvento::Estado {
             estado: EstadoTarea::SinEspacio,
+            ..
         } = e.cuerpo
         {
             // Lo que se escribía se abandona y lo escrito se termina de
@@ -209,7 +210,8 @@ fn disco_lleno_pausa_y_reanudar_termina() {
     assert!(hay(&vistos, |c| matches!(
         c,
         CuerpoEvento::Estado {
-            estado: EstadoTarea::SinEspacio
+            estado: EstadoTarea::SinEspacio,
+            ..
         }
     )));
     assert_eq!(inf.resultado, Resultado::Completada);
@@ -334,6 +336,7 @@ fn conflicto_preguntar_decidir_y_para_todos() {
         }
         if let CuerpoEvento::Estado {
             estado: EstadoTarea::EsperandoDecisiones,
+            ..
         } = e.cuerpo
         {
             esperando = true;
@@ -521,7 +524,8 @@ fn pausa_congela_y_reanudar_termina() {
     assert!(hay(&ev, |c| matches!(
         c,
         CuerpoEvento::Estado {
-            estado: EstadoTarea::Pausada
+            estado: EstadoTarea::Pausada,
+            ..
         }
     )));
     assert_eq!(inf.resultado, Resultado::Completada);

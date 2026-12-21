@@ -1051,6 +1051,13 @@ version = "0.0.0"
 [[package]]
 name = "copyza-vista"
 version = "0.0.0"
+dependencies = [
+ "copyza-core",
+ "crossbeam-channel",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "core-foundation"

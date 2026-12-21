@@ -387,6 +387,7 @@ impl Contexto {
             aviso,
             ruta: ruta.map(RutaEvento),
             texto: texto.into(),
+            datos: None,
         });
     }
 

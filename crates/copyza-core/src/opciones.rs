@@ -197,6 +197,11 @@ pub struct Opciones {
     /// Solo escanear y planificar (vista previa): no escribe nada en el
     /// destino ni crea diario.
     pub simular: bool,
+    /// En la vista previa (`simular`), confirmar los idénticos comparando
+    /// el contenido de los dos lados (lee todo lo que tiene el mismo tamaño:
+    /// caro). Sin ella, un fichero con el mismo tamaño y la misma fecha de
+    /// modificación cuenta como idéntico probable sin leer nada. Fase 3.
+    pub comparar_en_vista_previa: bool,
     /// Carpeta de los diarios; `None` = [`crate::carpeta_diarios_por_defecto`].
     /// No se guarda en el diario.
     #[serde(skip)]
@@ -223,6 +228,7 @@ impl Default for Opciones {
             calcular_huellas: false,
             intervalo_progreso_ms: 100,
             simular: false,
+            comparar_en_vista_previa: false,
             carpeta_diarios: None,
         }
     }
