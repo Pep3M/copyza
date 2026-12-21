@@ -7,12 +7,12 @@ mod comun;
 
 use comun::*;
 use copyza_core::{CuerpoEvento, Decision, EstadoTarea, IdConflicto, IdTarea};
+use copyza_vista::EstadoTareas;
 use copyza_vista::estado::{
     Cambio, INTERVALO_CIFRAS_MS, MAX_CONFLICTOS_GUARDADOS, MAX_ERRORES_GUARDADOS,
     MAX_EVENTOS_GUARDADOS,
 };
 use copyza_vista::restante::{Redondeo, Restante};
-use copyza_vista::EstadoTareas;
 
 #[test]
 fn errores_y_conflictos_se_cuentan_todos_y_se_guardan_mil() {
@@ -104,20 +104,23 @@ fn las_cifras_cambian_como_mucho_dos_veces_por_segundo() {
     assert_eq!(cambios_barra, 100);
     assert_eq!(cambios_cifras, 100 * 100 / INTERVALO_CIFRAS_MS);
     // Un cambio de estado refresca las cifras fuera de su ritmo.
-    e.plegar(id, &ev(100, 10_010, progreso(5000, 10_000, 1)));
+    e.plegar(id, &ev(100, 9_950, progreso(5000, 10_000, 1)));
     let antes = e.tarea(id).map(|t| t.cifras.clone());
     assert_eq!(
-        e.plegar(id, &ev(101, 10_020, estado(EstadoTarea::Pausada))),
+        e.plegar(id, &ev(101, 9_960, estado(EstadoTarea::Pausada))),
         Cambio::Urgente
     );
     let t = e.tarea(id).expect("tarea");
     assert_ne!(Some(&t.cifras), antes.as_ref());
     assert_eq!(t.cifras.velocidad, 1);
-    assert_eq!(t.cifras.restante, Restante::Estimado(Redondeo::HorasMinutos(1, 23)));
+    assert_eq!(
+        t.cifras.restante,
+        Restante::Estimado(Redondeo::HorasMinutos(1, 23))
+    );
     assert_eq!(t.estado, EstadoTarea::Pausada);
     // El mismo estado otra vez no es un cambio.
     assert_eq!(
-        e.plegar(id, &ev(102, 10_030, estado(EstadoTarea::Pausada))),
+        e.plegar(id, &ev(102, 9_970, estado(EstadoTarea::Pausada))),
         Cambio::Ninguno
     );
 }
@@ -134,7 +137,10 @@ fn generaciones_por_tarea() {
     e.plegar(a, &ev(0, 0, progreso(1, 10, 1)));
     let i2 = e.instantanea();
     // Solo cambió la generación de `a`.
-    assert_ne!(i1.tarea(a).map(|t| t.generacion), i2.tarea(a).map(|t| t.generacion));
+    assert_ne!(
+        i1.tarea(a).map(|t| t.generacion),
+        i2.tarea(a).map(|t| t.generacion)
+    );
     assert_eq!(i1.tarea(b), i2.tarea(b));
     assert!(i2.generacion > i1.generacion);
     e.quitar(a);
@@ -151,10 +157,16 @@ fn el_grafico_solo_con_el_nivel_2() {
     assert!(e.tarea(id).expect("tarea").historia.is_none());
     assert_eq!(e.mostrar_grafico(id, true), Cambio::Normal);
     // Al abrirlo, sale la historia completa (se guardaba igualmente).
-    let h = e.tarea(id).and_then(|t| t.historia.clone()).expect("historia");
+    let h = e
+        .tarea(id)
+        .and_then(|t| t.historia.clone())
+        .expect("historia");
     assert_eq!(h.len(), 10);
     e.plegar(id, &ev(10, 1000, progreso(10, 100, 5)));
-    let h = e.tarea(id).and_then(|t| t.historia.clone()).expect("historia");
+    let h = e
+        .tarea(id)
+        .and_then(|t| t.historia.clone())
+        .expect("historia");
     assert_eq!(h.len(), 11);
     e.mostrar_grafico(id, false);
     assert!(e.tarea(id).expect("tarea").historia.is_none());

@@ -12,8 +12,8 @@
 //! El paquete K revisa el inglés y añade el test de cobertura.
 
 use copyza_core::{
-    Accion, ClaseDisco, CodigoSugerencia, EstadoTarea, Etapa, Fase, MotivoEstrategia, Operacion,
-    Resultado, TipoAviso, TipoError,
+    Accion, ClaseDisco, CodigoSugerencia, Decision, DiscoFisico, EstadoTarea, Etapa, Fase,
+    Limitante, MotivoEstrategia, Operacion, Resultado, ResumenVistaPrevia, TipoAviso, TipoError,
 };
 
 use crate::estado::{AvisoVista, EstrategiaVista};
@@ -311,58 +311,309 @@ pub fn sugerencia(c: CodigoSugerencia, idioma: Idioma) -> &'static str {
     }
 }
 
-/// Aviso, compuesto desde su tipo. Si el tipo es de una versión futura del
+/// Aviso, compuesto desde su tipo y, si las trae, sus cifras
+/// ([`copyza_core::DatosAviso`]). Si el tipo es de una versión futura del
 /// motor, el texto en español del evento (en inglés, una frase genérica).
 pub fn aviso(a: &AvisoVista, idioma: Idioma) -> String {
-    let fijo = match a.tipo {
+    let d = a.datos.unwrap_or_default();
+    let b = |n: u64| formato::bytes(n, idioma);
+    let v = |n: u64| formato::velocidad(n, idioma);
+    match a.tipo {
+        TipoAviso::CaidaVelocidad => {
+            let mut s = match (d.velocidad_antes, d.velocidad_despues, idioma) {
+                (Some(x), Some(y), Idioma::Es) => format!(
+                    "La escritura en el destino bajó de {} a {}: su caché rápida se llenó.",
+                    v(x),
+                    v(y)
+                ),
+                (Some(x), Some(y), Idioma::En) => format!(
+                    "Writing to the destination dropped from {} to {}: its fast cache filled up.",
+                    v(x),
+                    v(y)
+                ),
+                _ => t(
+                    idioma,
+                    "La escritura en el destino se ha frenado: su caché rápida se llenó.",
+                    "Writing to the destination has slowed down: its fast cache filled up.",
+                )
+                .to_owned(),
+            };
+            if d.un_hilo == Some(true) {
+                s.push(' ');
+                s.push_str(t(
+                    idioma,
+                    "A partir de ahora se copia un fichero cada vez.",
+                    "From now on, one file is copied at a time.",
+                ));
+            }
+            s
+        }
+        TipoAviso::EspacioJusto => match (d.necesario, d.libre, idioma) {
+            (Some(n), Some(l), Idioma::Es) => format!(
+                "Hay que escribir {} y en el destino quedan {} libres.",
+                b(n),
+                b(l)
+            ),
+            (Some(n), Some(l), Idioma::En) => format!(
+                "{} must be written and the destination has {} free.",
+                b(n),
+                b(l)
+            ),
+            _ => t(
+                idioma,
+                "Lo que hay que copiar supera el espacio libre del destino.",
+                "The data to copy exceeds the free space on the destination.",
+            )
+            .to_owned(),
+        },
+        TipoAviso::SincronizacionLenta => {
+            let base = t(
+                idioma,
+                "El disco de destino tarda en guardar los datos (otro programa escribe mucho): se sincroniza fichero a fichero.",
+                "The destination disk is slow to save data (another program writes a lot): syncing file by file.",
+            );
+            match d.duracion_ms {
+                Some(ms) => {
+                    let dur = formato::duracion_ms(ms, idioma);
+                    match idioma {
+                        Idioma::Es => format!("{base} Sincronizar tardó {dur}."),
+                        Idioma::En => format!("{base} Syncing took {dur}."),
+                    }
+                }
+                None => base.to_owned(),
+            }
+        }
         TipoAviso::MetadatosParciales => t(
             idioma,
             "No se pudieron copiar algunos metadatos.",
             "Some metadata could not be copied.",
-        ),
+        )
+        .to_owned(),
         TipoAviso::VerificacionConCache => t(
             idioma,
             "La verificación tuvo que leer con caché en este sistema de ficheros.",
             "Verification had to read through the cache on this file system.",
-        ),
-        TipoAviso::EspacioJusto => t(
-            idioma,
-            "Lo que hay que copiar supera el espacio libre del destino.",
-            "The data to copy exceeds the free space on the destination.",
-        ),
+        )
+        .to_owned(),
         TipoAviso::EntradaEspecialSaltada => t(
             idioma,
             "Se saltó una entrada especial (FIFO, socket o dispositivo).",
             "A special entry (FIFO, socket or device) was skipped.",
-        ),
+        )
+        .to_owned(),
         TipoAviso::ReanudacionComparada => t(
             idioma,
             "Al reanudar se comparó un destino sin confirmar.",
             "An unconfirmed destination was compared on resume.",
-        ),
+        )
+        .to_owned(),
         TipoAviso::DestinoModificado => t(
             idioma,
             "Alguien cambió un fichero ya copiado: se vuelve a copiar.",
             "Someone changed an already copied file: it is copied again.",
-        ),
-        TipoAviso::SincronizacionLenta => t(
-            idioma,
-            "El disco de destino tarda en guardar los datos (otro programa escribe mucho): se sincroniza fichero a fichero.",
-            "The destination disk is slow to save data (another program writes a lot): syncing file by file.",
-        ),
-        TipoAviso::CaidaVelocidad => t(
-            idioma,
-            "La escritura en el destino se ha frenado (su caché rápida se llenó).",
-            "Writing to the destination has slowed down (its fast cache filled up).",
-        ),
-        _ => {
-            return match idioma {
-                Idioma::Es => a.texto.clone(),
-                Idioma::En => "Warning from the copy engine.".to_owned(),
-            };
-        }
+        )
+        .to_owned(),
+        _ => match idioma {
+            Idioma::Es => a.texto.clone(),
+            Idioma::En => "Warning from the copy engine.".to_owned(),
+        },
+    }
+}
+
+/// Qué limita la copia (nivel 2, §3.2): «El disco de destino (USB)». Las
+/// clases son las de los discos de origen y destino, si se saben.
+pub fn limitante(
+    l: Limitante,
+    origen: Option<ClaseDisco>,
+    destino: Option<ClaseDisco>,
+    idioma: Idioma,
+) -> String {
+    let con_clase = |base: &str, c: Option<ClaseDisco>| match c {
+        Some(c) => format!("{base} ({})", clase_disco(c, idioma)),
+        None => base.to_owned(),
     };
-    fijo.to_owned()
+    match l {
+        Limitante::Escaneo => t(
+            idioma,
+            "Aún se están listando los ficheros",
+            "Files are still being listed",
+        )
+        .to_owned(),
+        Limitante::DiscoOrigen => {
+            con_clase(t(idioma, "El disco de origen", "The source disk"), origen)
+        }
+        Limitante::DiscoDestino => con_clase(
+            t(idioma, "El disco de destino", "The destination disk"),
+            destino,
+        ),
+        Limitante::Cpu => t(
+            idioma,
+            "La CPU (cálculo del hash)",
+            "The CPU (hash calculation)",
+        )
+        .to_owned(),
+        Limitante::Verificacion => t(
+            idioma,
+            "La verificación del destino",
+            "Verifying the destination",
+        )
+        .to_owned(),
+        Limitante::PorFichero if cfg!(windows) => t(
+            idioma,
+            "Muchos ficheros pequeños: manda el sistema de ficheros o el antivirus",
+            "Many small files: the file system or the antivirus sets the pace",
+        )
+        .to_owned(),
+        Limitante::PorFichero => t(
+            idioma,
+            "Muchos ficheros pequeños: manda el sistema de ficheros",
+            "Many small files: the file system sets the pace",
+        )
+        .to_owned(),
+        Limitante::Limite => t(
+            idioma,
+            "El límite de velocidad que pusiste",
+            "The speed limit you set",
+        )
+        .to_owned(),
+        Limitante::Discreto => t(
+            idioma,
+            "Modo discreto: otro programa usa el disco",
+            "Background mode: another program is using the disk",
+        )
+        .to_owned(),
+        Limitante::EnCola => t(
+            idioma,
+            "Otra copia usa el mismo disco",
+            "Another copy is using the same disk",
+        )
+        .to_owned(),
+        _ => t(idioma, "No se sabe", "Unknown").to_owned(),
+    }
+}
+
+/// Por qué espera una tarea `en_cola`: «Esperando al disco USB (Kingston
+/// DataTraveler)», o «Otra copia usa el mismo disco» si no se sabe cuál.
+pub fn en_cola(disco: Option<&DiscoFisico>, idioma: Idioma) -> String {
+    let Some(d) = disco else {
+        return t(
+            idioma,
+            "Otra copia usa el mismo disco",
+            "Another copy is using the same disk",
+        )
+        .to_owned();
+    };
+    let clase = clase_disco(d.clase, idioma);
+    let modelo = d
+        .modelo
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(|m| format!(" ({m})"))
+        .unwrap_or_default();
+    match idioma {
+        Idioma::Es => format!("Esperando al disco {clase}{modelo}"),
+        Idioma::En => format!("Waiting for the {clase} disk{modelo}"),
+    }
+}
+
+/// Botón de una decisión de conflicto.
+pub fn decision(d: Decision, idioma: Idioma) -> &'static str {
+    match d {
+        Decision::Saltar => t(idioma, "Saltar", "Skip"),
+        Decision::Reemplazar => t(idioma, "Reemplazar", "Replace"),
+        Decision::ConservarAmbos => t(idioma, "Conservar ambos", "Keep both"),
+        Decision::ReemplazarSiMasNuevo => {
+            t(idioma, "Reemplazar si es más nuevo", "Replace if newer")
+        }
+    }
+}
+
+/// Resumen de la vista previa en frases cortas, una por línea: qué se
+/// copia, qué se salta, qué choca, si cabe y qué fallaría.
+pub fn vista_previa(r: &ResumenVistaPrevia, idioma: Idioma) -> Vec<String> {
+    let n = |x: u64| formato::entero(x, idioma);
+    let b = |x: u64| formato::bytes(x, idioma);
+    let total = r.copiar.total();
+    let mut v = Vec::new();
+    v.push(match idioma {
+        Idioma::Es => format!(
+            "Se copian {} ficheros ({}).",
+            n(total.ficheros),
+            b(total.bytes)
+        ),
+        Idioma::En => format!(
+            "{} files will be copied ({}).",
+            n(total.ficheros),
+            b(total.bytes)
+        ),
+    });
+    if r.identicos.ficheros > 0 {
+        v.push(match (idioma, r.identicos.confirmados) {
+            (Idioma::Es, true) => format!(
+                "Se saltan {} ficheros idénticos ({}).",
+                n(r.identicos.ficheros),
+                b(r.identicos.bytes)
+            ),
+            (Idioma::Es, false) => format!(
+                "Se saltarían {} ficheros que parecen idénticos ({}; mismo tamaño y fecha).",
+                n(r.identicos.ficheros),
+                b(r.identicos.bytes)
+            ),
+            (Idioma::En, true) => format!(
+                "{} identical files will be skipped ({}).",
+                n(r.identicos.ficheros),
+                b(r.identicos.bytes)
+            ),
+            (Idioma::En, false) => format!(
+                "{} files that look identical would be skipped ({}; same size and date).",
+                n(r.identicos.ficheros),
+                b(r.identicos.bytes)
+            ),
+        });
+    }
+    let choques = r.conflictos.total();
+    if choques.ficheros > 0 {
+        v.push(match idioma {
+            Idioma::Es => format!(
+                "{} ficheros ya existen y son distintos.",
+                n(choques.ficheros)
+            ),
+            Idioma::En => format!(
+                "{} files already exist and are different.",
+                n(choques.ficheros)
+            ),
+        });
+    }
+    let e = r.espacio;
+    v.push(match (idioma, e.cabe) {
+        (Idioma::Es, true) => format!(
+            "Cabe: hacen falta {} y hay {} libres.",
+            b(e.necesario),
+            b(e.libre)
+        ),
+        (Idioma::Es, false) => format!(
+            "No cabe: hacen falta {} y solo hay {} libres.",
+            b(e.necesario),
+            b(e.libre)
+        ),
+        (Idioma::En, true) => format!("It fits: {} needed, {} free.", b(e.necesario), b(e.libre)),
+        (Idioma::En, false) => format!(
+            "It does not fit: {} needed, only {} free.",
+            b(e.necesario),
+            b(e.libre)
+        ),
+    });
+    if r.problemas.total > 0 {
+        v.push(match idioma {
+            Idioma::Es => format!("{} ficheros fallarían en el destino.", n(r.problemas.total)),
+            Idioma::En => format!(
+                "{} files would fail on the destination.",
+                n(r.problemas.total)
+            ),
+        });
+    }
+    v
 }
 
 /// «1 234 de 5 000 ficheros»; mientras el escaneo sigue, «1 234 de al menos
@@ -420,6 +671,56 @@ mod tests {
             estrategia(&c, 8, Idioma::Es),
             "Clonado instantáneo: el sistema de ficheros comparte los datos."
         );
+    }
+
+    #[test]
+    fn limitante_y_cola() {
+        assert_eq!(
+            limitante(
+                Limitante::DiscoDestino,
+                None,
+                Some(ClaseDisco::Usb),
+                Idioma::Es
+            ),
+            "El disco de destino (USB)"
+        );
+        assert_eq!(
+            limitante(Limitante::Cpu, None, None, Idioma::En),
+            "The CPU (hash calculation)"
+        );
+        let mut d = DiscoFisico::nuevo("usb-1", ClaseDisco::Usb);
+        assert_eq!(en_cola(Some(&d), Idioma::Es), "Esperando al disco USB");
+        d.modelo = Some("Kingston DataTraveler".to_owned());
+        assert_eq!(
+            en_cola(Some(&d), Idioma::Es),
+            "Esperando al disco USB (Kingston DataTraveler)"
+        );
+        assert_eq!(
+            en_cola(None, Idioma::En),
+            "Another copy is using the same disk"
+        );
+    }
+
+    #[test]
+    fn avisos_con_cifras_en_cada_idioma() {
+        let a = AvisoVista {
+            ms: 0,
+            tipo: TipoAviso::CaidaVelocidad,
+            ruta: None,
+            texto: "texto del motor".to_owned(),
+            datos: Some(copyza_core::DatosAviso {
+                velocidad_antes: Some(300_000_000),
+                velocidad_despues: Some(40_000_000),
+                un_hilo: Some(true),
+                ..Default::default()
+            }),
+        };
+        assert_eq!(
+            aviso(&a, Idioma::En),
+            "Writing to the destination dropped from 300 MB/s to 40.0 MB/s: its fast cache filled up. From now on, one file is copied at a time."
+        );
+        let sin = AvisoVista { datos: None, ..a };
+        assert!(aviso(&sin, Idioma::Es).starts_with("La escritura en el destino se ha frenado"));
     }
 
     #[test]

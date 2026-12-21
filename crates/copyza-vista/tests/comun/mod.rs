@@ -10,7 +10,7 @@ use std::sync::Arc;
 use copyza_core::pruebas::{BackendStd, SistemaStd};
 use copyza_core::{
     CuerpoEvento, DatosLado, Destino, ErrorCopia, EstadoTarea, Etapa, Evento, Fase, IdConflicto,
-    Informe, MetricasMotor, Motor, Operacion, Opciones, Peticion, PoliticaReintentos, Progreso,
+    Informe, MetricasMotor, Motor, Opciones, Operacion, Peticion, PoliticaReintentos, Progreso,
     Resultado, ResumenAcciones, RutaEvento, TipoError, VERSION_EVENTOS,
 };
 
@@ -38,6 +38,8 @@ pub fn progreso(bytes_hechos: u64, bytes_total: u64, velocidad: u64) -> CuerpoEv
         bytes_verificados: 0,
         velocidad,
         restante_s: Some(bytes_total.saturating_sub(bytes_hechos) / velocidad.max(1)),
+        restante_minimo_s: None,
+        limita: None,
         fichero_actual: Some(r(&format!("/o/f{bytes_hechos}"))),
         errores: 0,
         conflictos_pendientes: 0,
@@ -75,7 +77,10 @@ pub fn conflicto(id: u64) -> CuerpoEvento {
 }
 
 pub fn estado(e: EstadoTarea) -> CuerpoEvento {
-    CuerpoEvento::Estado { estado: e }
+    CuerpoEvento::Estado {
+        estado: e,
+        disco: None,
+    }
 }
 
 pub fn fin() -> CuerpoEvento {

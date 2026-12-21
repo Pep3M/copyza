@@ -98,10 +98,7 @@ fn con_la_ventana_oculta_una_por_segundo() {
         nucleo.anadir(IdTarea(k));
     }
     let entregas = simular(&mut nucleo, &diez_tareas(10, 10), Duration::from_secs(20));
-    assert!(
-        entregas.len() <= 11 && entregas.len() >= 9,
-        "{entregas:?}"
-    );
+    assert!(entregas.len() <= 11 && entregas.len() >= 9, "{entregas:?}");
 }
 
 #[test]
@@ -141,12 +138,7 @@ fn en_reposo_ninguna_entrega() {
 
 #[test]
 fn urgentes_en_20_ms_con_cualquier_desfase() {
-    let urgentes = [
-        conflicto(1),
-        error(1),
-        estado(EstadoTarea::Pausada),
-        fin(),
-    ];
+    let urgentes = [conflicto(1), error(1), estado(EstadoTarea::Pausada), fin()];
     for visible in [true, false] {
         for (u, cuerpo) in urgentes.iter().enumerate() {
             for desfase_ms in 0..120u64 {
@@ -158,7 +150,7 @@ fn urgentes_en_20_ms_con_cualquier_desfase() {
                 nucleo.plegar(id, &ev(0, 0, progreso(0, 100, 10)));
                 assert!(nucleo.tic(t0).is_some());
                 nucleo.plegar(id, &ev(1, 10, progreso(10, 100, 10)));
-                let t = t0 + desfase_ms * MS;
+                let t = t0 + Duration::from_millis(desfase_ms);
                 nucleo.plegar(id, &ev(2, 20, cuerpo.clone()));
                 let espera = nucleo.espera(t).expect("hay algo que entregar");
                 assert!(

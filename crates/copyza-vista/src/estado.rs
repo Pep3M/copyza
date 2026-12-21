@@ -21,9 +21,9 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use copyza_core::{
-    Accion, ClaseDisco, CuerpoEvento, DatosLado, Decision, DiscosRuta, ErrorCopia, EstadoTarea,
-    Evento, Fase, IdConflicto, IdTarea, Informe, MetricasMotor, MotivoEstrategia, Operacion,
-    Progreso, RutaEvento, TipoAviso,
+    Accion, ClaseDisco, CuerpoEvento, DatosAviso, DatosLado, Decision, DiscoFisico, DiscosRuta,
+    ErrorCopia, EstadoTarea, Evento, Fase, IdConflicto, IdTarea, Informe, Limitante, MetricasMotor,
+    MotivoEstrategia, Operacion, Progreso, ResumenVistaPrevia, RutaEvento, TipoAviso,
 };
 
 use crate::grafico::HistoriaVelocidad;
@@ -98,6 +98,8 @@ pub struct Cifras {
     pub bytes_verificados: u64,
     /// Fichero que se está copiando.
     pub fichero_actual: Option<RutaEvento>,
+    /// Qué limita la copia (nivel 2; el motor ya le pone histéresis).
+    pub limita: Option<Limitante>,
 }
 
 impl Default for Cifras {
@@ -112,6 +114,7 @@ impl Default for Cifras {
             bytes_total: 0,
             bytes_verificados: 0,
             fichero_actual: None,
+            limita: None,
         }
     }
 }
@@ -153,6 +156,8 @@ pub struct AvisoVista {
     pub ruta: Option<RutaEvento>,
     /// Texto en español del motor (respaldo si el tipo es desconocido).
     pub texto: String,
+    /// Las cifras del aviso, para componer la frase en cada idioma.
+    pub datos: Option<DatosAviso>,
 }
 
 /// Un conflicto que espera decisión.
@@ -247,6 +252,11 @@ pub struct InstantaneaTarea {
     pub decision_para_todos: Option<Decision>,
     /// Destino lleno (mientras dure).
     pub espacio: Option<EspacioVista>,
+    /// En `en_cola`, el disco que se espera (lo tiene otra copia), si se
+    /// sabe.
+    pub disco_en_cola: Option<DiscoFisico>,
+    /// Resumen de la vista previa (tareas con `simular`).
+    pub vista_previa: Option<ResumenVistaPrevia>,
 
     // --- Nivel 2 ---
     /// Estrategias elegidas, sin repetir.
@@ -296,6 +306,8 @@ impl InstantaneaTarea {
             identicos: 0,
             decision_para_todos: None,
             espacio: None,
+            disco_en_cola: None,
+            vista_previa: None,
             estrategias: Arc::default(),
             historia: None,
             metricas: MetricasMotor::default(),
@@ -307,6 +319,33 @@ impl InstantaneaTarea {
     /// `true` tras el evento `fin`.
     pub fn terminada(&self) -> bool {
         self.informe.is_some()
+    }
+
+    /// Clase del disco de origen: la de la última estrategia o, si no la
+    /// trae, la del primer disco del primer origen.
+    pub fn clase_origen(&self) -> Option<ClaseDisco> {
+        self.estrategias
+            .last()
+            .and_then(|e| e.clase_origen)
+            .or_else(|| {
+                self.discos_origenes
+                    .first()
+                    .and_then(|d| d.discos.first())
+                    .map(|d| d.clase)
+            })
+    }
+
+    /// Clase del disco de destino, como [`Self::clase_origen`].
+    pub fn clase_destino(&self) -> Option<ClaseDisco> {
+        self.estrategias
+            .last()
+            .and_then(|e| e.clase_destino)
+            .or_else(|| {
+                self.discos_destino
+                    .as_ref()
+                    .and_then(|d| d.discos.first())
+                    .map(|d| d.clase)
+            })
     }
 }
 
@@ -585,7 +624,12 @@ impl Seguida {
                 }
                 Cambio::Urgente
             }
-            CuerpoEvento::Aviso { aviso, ruta, texto } => {
+            CuerpoEvento::Aviso {
+                aviso,
+                ruta,
+                texto,
+                datos,
+            } => {
                 v.avisos_total += 1;
                 if v.avisos.len() < MAX_AVISOS_GUARDADOS {
                     Arc::make_mut(&mut v.avisos).push(AvisoVista {
@@ -593,15 +637,18 @@ impl Seguida {
                         tipo: *aviso,
                         ruta: ruta.clone(),
                         texto: texto.clone(),
+                        datos: *datos,
                     });
                 }
                 Cambio::Normal
             }
-            CuerpoEvento::Estado { estado } => {
-                if v.estado == *estado {
+            CuerpoEvento::Estado { estado, disco } => {
+                let disco = disco.clone().filter(|_| *estado == EstadoTarea::EnCola);
+                if v.estado == *estado && v.disco_en_cola == disco {
                     return Cambio::Ninguno;
                 }
                 v.estado = *estado;
+                v.disco_en_cola = disco;
                 if *estado != EstadoTarea::SinEspacio {
                     v.espacio = None;
                 }
@@ -620,12 +667,17 @@ impl Seguida {
                 });
                 Cambio::Urgente
             }
+            CuerpoEvento::VistaPrevia(resumen) => {
+                v.vista_previa = Some(*resumen);
+                Cambio::Normal
+            }
             CuerpoEvento::Fin(informe) => {
                 v.estado = informe.estado;
                 v.informe = Some(Arc::new(informe.clone()));
                 v.conflictos_pendientes = 0;
                 v.conflictos = Arc::default();
                 v.espacio = None;
+                v.disco_en_cola = None;
                 self.refrescar_cifras(evento.ms);
                 Cambio::Urgente
             }
@@ -675,7 +727,7 @@ impl Seguida {
         self.ms_cifras = Some(ms);
         self.vista.cifras = Cifras {
             velocidad: p.velocidad,
-            restante: restante::elegir(p.restante_s, restante_minimo(p)),
+            restante: restante::elegir(p.restante_s, p.restante_minimo_s),
             restante_s: p.restante_s,
             ficheros_hechos: p.ficheros_hechos,
             ficheros_total: p.ficheros_total,
@@ -683,12 +735,7 @@ impl Seguida {
             bytes_total: p.bytes_total,
             bytes_verificados: p.bytes_verificados,
             fichero_actual: p.fichero_actual.clone(),
+            limita: p.limita,
         };
     }
-}
-
-/// Cota inferior del restante mientras el escaneo sigue (campo nuevo del
-/// motor, §2.6).
-fn restante_minimo(_p: &Progreso) -> Option<u64> {
-    None
 }
