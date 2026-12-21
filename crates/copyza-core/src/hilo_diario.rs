@@ -245,12 +245,21 @@ fn sincronizar_propio<'a>(
         });
         if let (SincronizacionVolumen::Completa, Some(v)) = (modo, v) {
             let inicio = ctx.sinc.marca();
-            if ctx.sistema.sincronizar_volumen(primera).is_ok() {
-                ctx.sinc.cubrir(v, inicio);
-                continue;
+            match ctx.sistema.sincronizar_volumen(primera) {
+                Ok(()) => {
+                    ctx.sinc.cubrir(v, inicio);
+                    continue;
+                }
+                // Hubo renombrados que no esperaron al disco (Windows): solo
+                // los hace duraderos el volumen entero.
+                Err(e) if ctx.sinc.hubo_renombrados_sin_esperar() => {
+                    ctx.error_fatal(ErrorMotor::Io(e));
+                    return false;
+                }
+                // Si falla, carpeta a carpeta (y su error, si lo hay, es de
+                // la tarea, como en la Fase 1).
+                Err(_) => {}
             }
-            // Si falla, carpeta a carpeta (y su error, si lo hay, es de la
-            // tarea, como en la Fase 1).
         }
         for c in &lista {
             if let Err(e) = ctx.sistema.sincronizar_carpeta(c) {

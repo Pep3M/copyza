@@ -492,6 +492,7 @@ fn copiar(
                     via: h.via,
                     metadatos: obs.metadatos[i].take(),
                     sincronizado: h.sincronizado,
+                    por_volumen: false,
                     tamano_temporal: h.tamano_destino,
                 };
                 if let Err(e) = tx_verificar.send(escrito) {
@@ -596,6 +597,28 @@ pub(crate) fn verificador(ctx: &Contexto, rx: Receiver<Escrito>, s: Salidas) {
         verificar_uno(ctx, e, &mut buffers, &s);
         restar(&ctx.c.verificadores_activos, 1);
     }
+}
+
+/// Renombra por ruta. Si el temporal lo hizo duradero una sincronización
+/// de volumen completa, el renombrado no espera al disco (Windows: sin
+/// `MOVEFILE_WRITE_THROUGH`): lo hace duradero la sincronización siguiente
+/// del mismo volumen, que el diario espera antes de anotarlo.
+fn renombrar_por_ruta(
+    ctx: &Contexto,
+    por_volumen: bool,
+    de: &Path,
+    a: &Path,
+    reemplazo: copyza_io::Reemplazo,
+) -> Result<(), ErrorIo> {
+    if por_volumen {
+        // Antes de renombrar: el diario tiene que saberlo si después no
+        // puede sincronizar el volumen.
+        ctx.sinc.renombrado_sin_esperar();
+        if ctx.sistema.renombrar_sin_esperar(de, a, reemplazo)? {
+            return Ok(());
+        }
+    }
+    ctx.sistema.renombrar(de, a, reemplazo)
 }
 
 fn hay_metadatos(m: &copyza_io::OpcionesMetadatos) -> bool {
@@ -760,7 +783,7 @@ fn verificar_uno(ctx: &Contexto, e: Escrito, buffers: &mut PoolDeBuffers, s: &Sa
                 manejar_error(ctx, p, err, false, s);
                 return;
             }
-            ctx.sistema.renombrar(&p.temporal, &p.destino, p.reemplazo)
+            renombrar_por_ruta(ctx, e.por_volumen, &p.temporal, &p.destino, p.reemplazo)
         }
         Err(io) => Err(io),
     };

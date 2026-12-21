@@ -4,6 +4,7 @@
 #   Convención: `{destino}` no existe y la herramienta lo crea con el contenido de `{origen}`.
 # - `sistemas`: linux, macos, windows.
 # - `codigos_ok`: códigos de salida que cuentan como éxito (Robocopy devuelve 1 si copió algo).
+# - `entorno`: variables de entorno de la herramienta.
 # - `manual = true`: no se puede cronometrar bien desde fuera; se mide a mano (ver docs/benchmarks.md).
 #
 # Se puede pasar otro fichero con `copyza-bench run --herramientas mio.toml`.
@@ -51,6 +52,13 @@ nombre = "copyza-sin-metadatos"
 descripcion = "Copyza sin copiar fechas, permisos, ACL, xattrs ni flujos alternativos (--sin-metadatos): el coste de los metadatos por diferencia con copyza"
 sistemas = ["linux", "macos", "windows"]
 comando = ["copyza", "cp", "--sin-metadatos", "{origen}", "{destino}"]
+
+[[herramienta]]
+nombre = "copyza-sin-admin"
+descripcion = "Copyza como sin ser administrador (COPYZA_WINDOWS_SIN_VOLUMEN): sin vaciar el volumen, cada fichero se sincroniza por su cuenta, de uno en uno"
+sistemas = ["windows"]
+comando = ["copyza", "cp", "{origen}", "{destino}"]
+entorno = { COPYZA_WINDOWS_SIN_VOLUMEN = "1" }
 
 [[herramienta]]
 nombre = "copyza-orden-fisico"

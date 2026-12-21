@@ -26,6 +26,10 @@ pub struct Herramienta {
     pub codigos_ok: Option<Vec<i32>>,
     #[serde(default)]
     pub manual: bool,
+    /// Variables de entorno de la herramienta (p. ej., para forzar un modo
+    /// de Copyza al medir).
+    #[serde(default)]
+    pub entorno: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -370,6 +374,7 @@ fn medir(
     let inicio = Instant::now();
     let salida = Command::new(&args[0])
         .args(&args[1..])
+        .envs(&h.entorno)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -719,6 +724,7 @@ mod tests {
             ],
             codigos_ok: None,
             manual: false,
+            entorno: Default::default(),
         };
         let base = std::env::temp_dir();
         let (s, cpu) = medir(&h, &base, &base.join("no-existe"), MetodoSync::Ninguno).unwrap();

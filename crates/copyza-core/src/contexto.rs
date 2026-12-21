@@ -212,6 +212,10 @@ pub(crate) struct Escrito {
     /// El ejecutor ya lo sincronizó (`fsync` propio): no espera a ningún
     /// grupo del sincronizador.
     pub sincronizado: bool,
+    /// Lo hizo duradero una sincronización de volumen completa del
+    /// sincronizador: su renombrado tampoco tiene que esperar al disco (lo
+    /// cubre la siguiente, ver [`crate::sincronizador::EstadoSincronizacion`]).
+    pub por_volumen: bool,
     /// Tamaño del temporal según el backend ([`copyza_io::Hecho::tamano_destino`]).
     /// `None`: el verificador lo mira con `estado`.
     pub tamano_temporal: Option<u64>,
