@@ -249,11 +249,23 @@ pub fn decidir(r: &Reparto) -> Option<Limitante> {
 
 /// Histéresis de 3 s: un valor nuevo se publica cuando lleva 3 s siendo el
 /// que sale. El primero sale enseguida y `en_cola` también (es un estado).
+///
+/// Los primeros 2 s tras el primer valor (lo que tarda en llenarse la
+/// ventana) son provisionales: lo publicado sigue a lo decidido sin
+/// esperar. La primera decisión sale con medio segundo de datos, a veces
+/// solo el primer trozo de un fichero (que no cuenta como lectura), y
+/// fijarla 3 s haría que una copia corta no dijera nunca lo que de verdad
+/// la limita.
 #[derive(Debug, Clone, Default)]
 pub struct Histeresis {
     publicado: Option<Limitante>,
     candidato: Option<(Limitante, Duration)>,
+    /// Cuándo salió el primer valor.
+    primero: Option<Duration>,
 }
+
+/// Lo que dura el periodo provisional (el tamaño de la ventana).
+pub const PROVISIONAL: Duration = Duration::from_secs(2);
 
 /// Lo que tiene que durar un valor nuevo antes de publicarse.
 pub const HISTERESIS: Duration = Duration::from_secs(3);
@@ -271,8 +283,11 @@ impl Histeresis {
             self.candidato = None;
             return self.publicado;
         };
-        // El primero, `en_cola` y la salida de la cola, enseguida.
+        let primero = *self.primero.get_or_insert(t);
+        // El primero (y los del periodo provisional), `en_cola` y la salida
+        // de la cola, enseguida.
         if self.publicado.is_none()
+            || t.saturating_sub(primero) < PROVISIONAL
             || d == Limitante::EnCola
             || self.publicado == Some(Limitante::EnCola)
             || self.publicado == Some(d)
@@ -485,17 +500,26 @@ mod tests {
             h.muestra(t(100), Some(Limitante::Escaneo)),
             Some(Limitante::Escaneo)
         );
-        // Otro valor: hasta 3 s después no cambia, y una muestra suelta no
-        // lo cambia nunca.
+        // Los 2 s primeros son provisionales: sigue a lo decidido.
         assert_eq!(
             h.muestra(t(200), Some(Limitante::PorFichero)),
+            Some(Limitante::PorFichero)
+        );
+        assert_eq!(
+            h.muestra(t(2000), Some(Limitante::Escaneo)),
+            Some(Limitante::Escaneo)
+        );
+        // Después, otro valor: hasta 3 s después no cambia, y una muestra
+        // suelta no lo cambia nunca.
+        assert_eq!(
+            h.muestra(t(2200), Some(Limitante::PorFichero)),
             Some(Limitante::Escaneo)
         );
         assert_eq!(
-            h.muestra(t(300), Some(Limitante::DiscoOrigen)),
+            h.muestra(t(2300), Some(Limitante::DiscoOrigen)),
             Some(Limitante::Escaneo)
         );
-        for ms in (400..3400).step_by(100) {
+        for ms in (2400..5400).step_by(100) {
             assert_eq!(
                 h.muestra(t(ms), Some(Limitante::PorFichero)),
                 Some(Limitante::Escaneo),
@@ -503,20 +527,20 @@ mod tests {
             );
         }
         assert_eq!(
-            h.muestra(t(3400), Some(Limitante::PorFichero)),
+            h.muestra(t(5400), Some(Limitante::PorFichero)),
             Some(Limitante::PorFichero)
         );
         // `en_cola` sale enseguida y al salir de la cola también.
         assert_eq!(
-            h.muestra(t(3500), Some(Limitante::EnCola)),
+            h.muestra(t(5500), Some(Limitante::EnCola)),
             Some(Limitante::EnCola)
         );
         assert_eq!(
-            h.muestra(t(3600), Some(Limitante::DiscoDestino)),
+            h.muestra(t(5600), Some(Limitante::DiscoDestino)),
             Some(Limitante::DiscoDestino)
         );
         // Sin datos se mantiene lo publicado.
-        assert_eq!(h.muestra(t(3700), None), Some(Limitante::DiscoDestino));
+        assert_eq!(h.muestra(t(5700), None), Some(Limitante::DiscoDestino));
     }
 
     #[test]
