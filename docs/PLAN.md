@@ -63,7 +63,17 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Modo discreto: que otro programa conserve el 70 % de su velocidad de lectura (hoy 51-69 %), frenando también sincronizaciones y metadatos.
 - [x] Opción de la CLI para limitar la velocidad de copia (--limite).
 - [x] Estrategia y sincronización elegibles a mano (--estrategia, --sincronizacion) y medida de CPU en las comparativas.
-- [ ] Comparativas contra la línea base de la Fase 0 publicadas en docs/benchmarks.md.
+- [x] Comparativas contra la línea base de la Fase 0 publicadas en docs/benchmarks.md.
+- [x] Flujo de comparativas en la CI (Linux, macOS y Windows) y protocolo para medir en las máquinas del usuario (docs/benchmarks/protocolo.md).
+- [ ] Medir en la máquina Windows del usuario: 100 000 pequeños ≥ 1,5 veces Robocopy /MT y FastCopy, y su línea base (protocolo, casos 4 y 6).
+- [ ] Medir en el Mac del usuario la línea base con cp, rsync, ditto y Finder (protocolo, caso 6).
+- [ ] Medir entre dos discos del usuario: fichero grande ≥ 95 % del límite del disco (protocolo, caso 1).
+- [ ] Medir en un HDD del usuario: muchos ficheros ≥ 2 veces TeraCopy o rsync, y dos copias a la vez (protocolo, caso 2).
+- [ ] Probar el aviso de caída de velocidad en una memoria USB real (protocolo, caso 3).
+- [ ] Arreglar la copia en HFS+ (macOS): con verificación o por flujo falla con ENOTTY al leer y rechaza un nombre de mezcla que cp sí copia (CI de comparativas).
+- [ ] Averiguar por qué la verificación normal cuesta un 55 % en pequenos aunque todo se clone (12,1 s frente a 7,7 s sin verificar).
+- [ ] Windows con ficheros pequeños: que copyza-bench vacíe la caché de escritura del volumen tras cada copia y revisar la sincronización agrupada en Windows (en la CI, 12-36 veces más lento que Robocopy, y igual con --sincronizacion fichero).
+- [ ] macOS: abaratar la relectura sin caché de los ficheros pequeños (en la CI, el flujo verificado va 3-20 veces más lento que sin verificar).
 
 ### Fase 3: interfaz y comodidad (5 semanas)
 - [ ] Sistema de diseño: tipografía, números tabulares, color de acento, claro y oscuro, y movimiento informativo.
