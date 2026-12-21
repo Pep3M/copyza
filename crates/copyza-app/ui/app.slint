@@ -202,6 +202,7 @@ export component VentanaPrincipal inherits Window {
             // ensancharlas y dejar los botones fuera de la vista.
             content-width: self.visible-width;
             VerticalLayout {
+                width: parent.width;
                 spacing: Tema.e3;
                 alignment: start;
                 for t[i] in root.tarjetas: TarjetaCopia {

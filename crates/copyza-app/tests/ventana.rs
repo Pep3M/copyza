@@ -484,6 +484,8 @@ fn un_destino_y_un_fichero_largos_no_ensanchan_la_tarjeta() {
     }
     t.ev(ID, ini).ev(ID, p);
     let v = ventana_con(&t.inst(), Nivel::Normal);
+    // Más ancha que la tarjeta por sí sola: la tarjeta ocupa todo el ancho.
+    v.window().set_size(slint::LogicalSize::new(900.0, 1400.0));
     comun::uno(&v, "Pausar", AccessibleRole::Button);
     comun::uno(&v, "Nivel normal", AccessibleRole::Button);
     let barra = comun::uno(
@@ -492,8 +494,10 @@ fn un_destino_y_un_fichero_largos_no_ensanchan_la_tarjeta() {
         AccessibleRole::ProgressIndicator,
     );
     assert!(
-        barra.absolute_position().x >= 0.0 && barra.size().width <= 560.0,
-        "la barra se sale de la ventana: {:?} {:?}",
+        barra.absolute_position().x >= 0.0
+            && barra.size().width <= 900.0
+            && barra.size().width > 800.0,
+        "la barra no ocupa el ancho de la ventana: {:?} {:?}",
         barra.absolute_position(),
         barra.size()
     );

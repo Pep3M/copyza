@@ -212,6 +212,9 @@ export component TarjetaCopia {
         }
 
         Tarjeta {
+            // Todo el ancho de la lista (fuera de un layout, iría centrada con
+            // su anchura preferida).
+            width: parent.width;
             titulo: root.t.nombre-accesible;
             desplegable: false;
 
