@@ -164,7 +164,7 @@ jobs:
   macos:
     name: bench (macos)
     if: contains(inputs.sistemas || 'linux macos windows', 'macos')
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v6
@@ -196,7 +196,7 @@ jobs:
             if [ "$r" -eq 0 ]; then
               "$B" run --corpus "$dir/corpus" --destino "$dir/destino" \
                 --repeticiones "$REPETICIONES" $SEL_CONJUNTOS $SEL_HERRAMIENTAS --vaciar-cache --verificar \
-                --maquina "GitHub macos-latest, $nombre" \
+                --maquina "GitHub macos-15, $nombre" \
                 --salida "resultados/$nombre" > "resultados/$nombre.md" 2> "resultados/$nombre.log" || r=$?
             fi
             cat "resultados/$nombre.log" 2>/dev/null | grep -E 'FALLO|aviso|copyza-bench:' || true
