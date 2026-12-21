@@ -10,6 +10,9 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Vaciar la caché de escritura del volumen en Windows (`run`) y las
+# operaciones por fichero del motor (`perfil`).
+copyza-io.workspace = true
 blake3 = "1.8.9"
 clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.230", features = ["derive"] }

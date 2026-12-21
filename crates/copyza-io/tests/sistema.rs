@@ -327,6 +327,110 @@ fn metadatos_flujo_alternativo() {
     assert_eq!(fs::read(con(&destino)).unwrap(), b"flujo secreto");
 }
 
+/// Salida de `icacls` para una ruta (la DACL, con `(I)` en las entradas
+/// heredadas).
+#[cfg(windows)]
+fn icacls(ruta: &Path, args: &[&str]) -> String {
+    let salida = std::process::Command::new("icacls")
+        .arg(ruta)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(salida.status.success(), "icacls {args:?}: {salida:?}");
+    String::from_utf8_lossy(&salida.stdout).into_owned()
+}
+
+/// Una entrada propia de la DACL del origen (no heredada) llega al destino.
+#[cfg(windows)]
+#[test]
+fn metadatos_acl_con_entrada_propia() {
+    let dir = tempfile::tempdir().unwrap();
+    let origen = dir.path().join("origen");
+    let destino = dir.path().join("destino");
+    fichero(&origen, 10, 1);
+    fichero(&destino, 10, 1);
+    // Todos (S-1-1-0) con lectura, explícita.
+    icacls(&origen, &["/grant", "*S-1-1-0:(R)"]);
+    let propia = |texto: &str| {
+        texto
+            .lines()
+            .any(|l| l.contains(":(R)") && !l.contains("(I)"))
+    };
+    assert!(propia(&icacls(&origen, &[])));
+    assert!(!propia(&icacls(&destino, &[])));
+    let solo_acl = OpcionesMetadatos {
+        fechas: false,
+        permisos: false,
+        propietario: false,
+        xattrs: false,
+        acl: true,
+        flujos_alternativos: false,
+    };
+    let informe = sistema()
+        .copiar_metadatos(&origen, &destino, &solo_acl)
+        .unwrap();
+    assert!(informe.fallos.is_empty(), "{:?}", informe.fallos);
+    let texto = icacls(&destino, &[]);
+    assert!(propia(&texto), "{texto}");
+}
+
+/// Con una DACL solo heredada en el origen, el destino se queda con la que
+/// hereda de su carpeta (la misma que tenía), sin errores.
+#[cfg(windows)]
+#[test]
+fn metadatos_acl_solo_heredada() {
+    let dir = tempfile::tempdir().unwrap();
+    let origen = dir.path().join("origen");
+    let destino = dir.path().join("destino");
+    fichero(&origen, 10, 1);
+    fichero(&destino, 10, 1);
+    let antes = icacls(&destino, &[]);
+    let informe = sistema()
+        .copiar_metadatos(&origen, &destino, &OpcionesMetadatos::default())
+        .unwrap();
+    assert!(informe.fallos.is_empty(), "{:?}", informe.fallos);
+    assert_eq!(icacls(&destino, &[]), antes);
+}
+
+/// En Windows nunca es `No` en un disco local: `Completa` si se puede
+/// vaciar el volumen (administrador) y, si no, de uno en uno.
+#[cfg(windows)]
+#[test]
+fn sincronizacion_de_volumen_en_windows() {
+    use copyza_io::SincronizacionVolumen;
+    let dir = tempfile::tempdir().unwrap();
+    let s = sistema();
+    match s.sincronizacion_volumen(dir.path()) {
+        SincronizacionVolumen::Completa => s.sincronizar_volumen(dir.path()).unwrap(),
+        SincronizacionVolumen::FicheroEnSerie => {
+            assert!(s.sincronizar_volumen(dir.path()).is_err());
+        }
+        otro => panic!("{otro:?}"),
+    }
+}
+
+/// Renombrar sin esperar: renombra, no pisa sin reemplazo y sí con él.
+#[cfg(windows)]
+#[test]
+fn renombrar_sin_esperar_en_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b, c) = (
+        dir.path().join("a"),
+        dir.path().join("b"),
+        dir.path().join("c"),
+    );
+    fs::write(&a, b"a").unwrap();
+    fs::write(&c, b"c").unwrap();
+    let s = sistema();
+    assert!(s.renombrar_sin_esperar(&a, &b, Reemplazo::No).unwrap());
+    assert!(!a.exists());
+    assert_eq!(fs::read(&b).unwrap(), b"a");
+    let e = s.renombrar_sin_esperar(&c, &b, Reemplazo::No).unwrap_err();
+    assert_eq!(e.clase(), ClaseError::YaExiste);
+    assert!(s.renombrar_sin_esperar(&c, &b, Reemplazo::Si).unwrap());
+    assert_eq!(fs::read(&b).unwrap(), b"c");
+}
+
 /// Fija las fechas de un enlace simbólico (no las de su objetivo).
 #[cfg(unix)]
 fn fechas_de_enlace(enlace: &Path, cuando: SystemTime) {

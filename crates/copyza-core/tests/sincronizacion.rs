@@ -39,6 +39,11 @@ struct Cuentas {
     fichero_sin_lenta: AtomicU64,
     /// Avisos `SincronizacionLenta` emitidos.
     avisos_lenta: AtomicU64,
+    /// Renombrados sin esperar al disco (como en Windows).
+    sin_esperar: AtomicU64,
+    /// Las sincronizaciones de volumen fallan en cuanto hay un renombrado
+    /// sin esperar.
+    fallar_tras_sin_esperar: AtomicBool,
 }
 
 impl Cuentas {
@@ -85,6 +90,16 @@ impl SistemaFicheros for SistemaQueCuenta {
     fn renombrar(&self, de: &Path, a: &Path, reemplazo: Reemplazo) -> Result<(), ErrorIo> {
         self.interior.renombrar(de, a, reemplazo)
     }
+    /// Como en Windows: el renombrado sin esperar es distinto del normal.
+    fn renombrar_sin_esperar(
+        &self,
+        de: &Path,
+        a: &Path,
+        reemplazo: Reemplazo,
+    ) -> Result<bool, ErrorIo> {
+        self.c.sin_esperar.fetch_add(1, Ordering::SeqCst);
+        self.interior.renombrar(de, a, reemplazo).map(|()| true)
+    }
     fn borrar_fichero(&self, ruta: &Path) -> Result<(), ErrorIo> {
         self.interior.borrar_fichero(ruta)
     }
@@ -108,6 +123,15 @@ impl SistemaFicheros for SistemaQueCuenta {
     }
     fn sincronizar_volumen(&self, ruta: &Path) -> Result<(), ErrorIo> {
         self.c.volumen.fetch_add(1, Ordering::SeqCst);
+        if self.c.fallar_tras_sin_esperar.load(Ordering::SeqCst)
+            && self.c.sin_esperar.load(Ordering::SeqCst) > 0
+        {
+            return Err(ErrorIo::sistema(
+                copyza_io::Operacion::Sincronizar,
+                ruta,
+                std::io::Error::other("fallo simulado del volumen"),
+            ));
+        }
         let t0 = std::time::Instant::now();
         let r = self.interior.sincronizar_volumen(ruta);
         if t0.elapsed() > std::time::Duration::from_secs(2) {
@@ -292,6 +316,71 @@ fn sin_sincronizacion_de_volumen_es_la_de_la_fase_1() {
     );
     assert_eq!(c.volumen.load(Ordering::SeqCst), 0, "{}", c.ver());
     assert_eq!(c.fsync_backend.load(Ordering::SeqCst), 500, "{}", c.ver());
+}
+
+/// Con sincronización de volumen completa, los renombrados de los ficheros
+/// que cubrió una sincronización de volumen no esperan al disco (Windows:
+/// sin MOVEFILE_WRITE_THROUGH).
+#[test]
+fn con_volumen_completo_los_renombrados_no_esperan() {
+    let c = copiar(
+        Arc::new(SistemaStd::nuevo()),
+        copyza_io::backend_por_defecto(),
+        Sincronizacion::Agrupada,
+        500,
+    );
+    // Salvo los de un grupo que fue fichero a fichero por una
+    // sincronización lenta (CI cargada).
+    let esperados = 500 - c.fichero.load(Ordering::SeqCst);
+    assert_eq!(
+        c.sin_esperar.load(Ordering::SeqCst),
+        esperados,
+        "{}",
+        c.ver()
+    );
+}
+
+/// Windows sin ser administrador: cada fichero se sincroniza en el
+/// sincronizador (no en el ejecutor), de uno en uno, y los renombrados
+/// esperan al disco.
+#[test]
+fn fichero_en_serie_sincroniza_en_el_sincronizador() {
+    let c = copiar(
+        Arc::new(SistemaStd::nuevo().con_sincronizacion(SincronizacionVolumen::FicheroEnSerie)),
+        copyza_io::backend_por_defecto(),
+        Sincronizacion::Agrupada,
+        500,
+    );
+    assert_eq!(c.fsync_backend.load(Ordering::SeqCst), 0, "{}", c.ver());
+    assert_eq!(c.fichero.load(Ordering::SeqCst), 500, "{}", c.ver());
+    assert_eq!(c.volumen.load(Ordering::SeqCst), 0, "{}", c.ver());
+    assert_eq!(c.sin_esperar.load(Ordering::SeqCst), 0, "{}", c.ver());
+}
+
+/// Si hubo renombrados sin esperar y después el diario no puede
+/// sincronizar el volumen, la tarea falla: sincronizar la carpeta no los
+/// haría duraderos (en Windows no hace nada) y el diario no puede anotarlos.
+#[test]
+fn sin_volumen_tras_renombrar_sin_esperar_la_tarea_falla() {
+    let t = tempfile::tempdir().expect("tmp");
+    let (o, d, j) = (t.path().join("o"), t.path().join("d"), t.path().join("j"));
+    sembrar(&o, 300);
+    let c = Arc::new(Cuentas::default());
+    // Las sincronizaciones de volumen van bien hasta el primer renombrado
+    // sin esperar; desde entonces fallan todas (también las del diario).
+    c.fallar_tras_sin_esperar.store(true, Ordering::SeqCst);
+    let sistema = SistemaQueCuenta {
+        interior: Arc::new(SistemaStd::nuevo()),
+        c: Arc::clone(&c),
+    };
+    let m = Motor::con(copyza_io::backend_por_defecto(), Arc::new(sistema));
+    let mut op = opciones(&j);
+    op.sincronizacion = Sincronizacion::Agrupada;
+    let (_, r) = ejecutar(m.iniciar(peticion(&o, &d, op)).expect("inicia"));
+    assert!(c.sin_esperar.load(Ordering::SeqCst) > 0, "{}", c.ver());
+    if let Ok(inf) = r {
+        assert_ne!(inf.resultado, Resultado::Completada, "{}", c.ver());
+    }
 }
 
 /// Solo caché del disco (macOS): `fsync` normal de cada fichero en el

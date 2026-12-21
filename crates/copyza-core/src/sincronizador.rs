@@ -26,8 +26,15 @@
 //! - `Completa` (Linux, `syncfs`): una llamada por volumen y grupo.
 //! - `CacheDelDisco` (macOS): `fsync` normal de cada fichero, en paralelo, y
 //!   un `F_FULLFSYNC` por volumen y grupo.
-//! - `No` (Windows; FUSE y red): fichero a fichero, en paralelo. Si el
-//!   destino entero es así, no hay sincronizador y todo va como en la Fase 1.
+//! - `FicheroEnSerie` (Windows sin ser administrador): fichero a fichero,
+//!   de uno en uno (los `FlushFileBuffers` simultáneos se estorban).
+//! - `No` (FUSE y red): fichero a fichero, en paralelo. Si el destino entero
+//!   es así, no hay sincronizador y todo va como en la Fase 1.
+//!
+//! En Windows con administrador, `Completa` (`FlushFileBuffers` del
+//! volumen), y los temporales que cubre se renombran sin esperar al disco
+//! (sin `MOVEFILE_WRITE_THROUGH`): los hace duraderos la sincronización
+//! siguiente, que el diario espera.
 //!
 //! Si una sincronización de volumen tarda más de 2 s (otro proceso con mucho
 //! pendiente en el mismo sistema de ficheros), el grupo siguiente se
@@ -103,6 +110,11 @@ pub(crate) struct EstadoSincronizacion {
     /// por tarea (en copias grandes con otro programa escribiendo saldría
     /// en cada grupo).
     avisada_lenta: AtomicBool,
+    /// Algún renombrado no esperó al disco (Windows,
+    /// [`copyza_io::SistemaFicheros::renombrar_sin_esperar`]): si después
+    /// el diario no puede sincronizar su volumen, sincronizar la carpeta no
+    /// basta y es un error de la tarea.
+    sin_esperar: AtomicBool,
     /// Bytes escritos que esperan en el sincronizador ([`atraso`]).
     atrasados: AtomicU64,
 }
@@ -122,6 +134,16 @@ impl EstadoSincronizacion {
     /// sincronización lenta).
     pub(crate) fn primera_lenta(&self) -> bool {
         !self.avisada_lenta.swap(true, Ordering::SeqCst)
+    }
+
+    /// Apunta que un renombrado no esperó al disco.
+    pub(crate) fn renombrado_sin_esperar(&self) {
+        self.sin_esperar.store(true, Ordering::SeqCst);
+    }
+
+    /// `true` si algún renombrado no esperó al disco.
+    pub(crate) fn hubo_renombrados_sin_esperar(&self) -> bool {
+        self.sin_esperar.load(Ordering::SeqCst)
     }
 
     /// Marca nueva del reloj lógico.
@@ -420,7 +442,7 @@ fn sincronizar(ctx: &Contexto, grupo: Vec<Escrito>, lento: &mut bool) -> Resulta
     let por_fichero_ahora = std::mem::take(lento);
     let mut bien = Vec::new();
     let mut mal = Vec::new();
-    for (v, carpeta, lista) in por_volumen {
+    for (v, carpeta, mut lista) in por_volumen {
         let modo = v.map_or(SincronizacionVolumen::No, |v| {
             ctx.sinc.modo(ctx, v, &carpeta)
         });
@@ -433,6 +455,9 @@ fn sincronizar(ctx: &Contexto, grupo: Vec<Escrito>, lento: &mut bool) -> Resulta
                 match r {
                     Ok(()) => {
                         ctx.sinc.cubrir(v, inicio);
+                        for e in &mut lista {
+                            e.por_volumen = true;
+                        }
                         if duracion > SINCRONIZACION_LENTA {
                             *lento = true;
                         }
@@ -455,12 +480,12 @@ fn sincronizar(ctx: &Contexto, grupo: Vec<Escrito>, lento: &mut bool) -> Resulta
                             ctx.sinc.degradar(v);
                         }
                         // Fichero a fichero, para saber de quién es el error.
-                        por_fichero(ctx, lista)
+                        por_fichero(ctx, lista, HILOS_POR_FICHERO)
                     }
                 }
             }
             (SincronizacionVolumen::CacheDelDisco, Some(v)) => {
-                let (b, mut m) = por_fichero(ctx, lista);
+                let (b, mut m) = por_fichero(ctx, lista, HILOS_POR_FICHERO);
                 if b.is_empty() {
                     (b, m)
                 } else {
@@ -484,7 +509,10 @@ fn sincronizar(ctx: &Contexto, grupo: Vec<Escrito>, lento: &mut bool) -> Resulta
                     }
                 }
             }
-            _ => por_fichero(ctx, lista),
+            // Windows sin ser administrador: de uno en uno (los
+            // `FlushFileBuffers` simultáneos se estorban).
+            (SincronizacionVolumen::FicheroEnSerie, _) => por_fichero(ctx, lista, 1),
+            _ => por_fichero(ctx, lista, HILOS_POR_FICHERO),
         };
         bien.extend(b);
         mal.extend(m);
@@ -515,9 +543,9 @@ fn copiar_error(e: &ErrorIo) -> ErrorIo {
     }
 }
 
-/// Sincroniza cada fichero por su cuenta, en paralelo.
-fn por_fichero(ctx: &Contexto, lista: Vec<Escrito>) -> Resultado {
-    let hilos = HILOS_POR_FICHERO.min(lista.len()).max(1);
+/// Sincroniza cada fichero por su cuenta, con `hilos` hilos como mucho.
+fn por_fichero(ctx: &Contexto, lista: Vec<Escrito>, hilos: usize) -> Resultado {
+    let hilos = hilos.min(lista.len()).max(1);
     let trozo = lista.len().div_ceil(hilos);
     let resultados: Vec<Result<(), ErrorIo>> = if hilos == 1 {
         lista

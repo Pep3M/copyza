@@ -48,7 +48,7 @@ copyza-bench herramientas
 - Carga baja: nada compilando, descargando, sincronizando (Dropbox, OneDrive, iCloud) ni indexando. En Linux y macOS, `uptime` < 2.
 - Enchufado a la corriente y sin modo de ahorro.
 - Anotar la ocupación de cada disco (`df -h` o «Este equipo») y, en Linux, su planificador (`cat /sys/block/<disco>/queue/scheduler`) y si tiene TRIM (`lsblk --discard`: `DISC-MAX` distinto de 0).
-- **Caché**: en Linux y macOS, `copyza-bench run --vaciar-cache` la vacía antes de cada copia con `sudo -n` (`drop_caches` o `purge`). Para que no pida contraseña a mitad, ejecutar `sudo -v` justo antes de lanzar la tanda (cada copia renueva el permiso). Sin sudo, en Linux usa `fadvise` (solo datos) y en macOS mide con caché caliente: queda anotado en el JSON. En Windows no se vacía: se mide con caché caliente.
+- **Caché**: en Linux y macOS, `copyza-bench run --vaciar-cache` la vacía antes de cada copia con `sudo -n` (`drop_caches` o `purge`). Para que no pida contraseña a mitad, ejecutar `sudo -v` justo antes de lanzar la tanda (cada copia renueva el permiso). Sin sudo, en Linux usa `fadvise` (solo datos) y en macOS mide con caché caliente: queda anotado en el JSON. En Windows la caché de lectura no se vacía (se mide con caché caliente), pero la de escritura sí: tras cada copia, copyza-bench vacía la del volumen de destino (como `Write-VolumeCache`) para que todas las herramientas paguen la llegada de los datos al disco. Eso exige **PowerShell como administrador** (clic derecho → «Ejecutar como administrador»); sin él, copyza-bench avisa y mide sin esperar, y Robocopy y FastCopy parecen más rápidos de lo que son. El JSON lo dice en `metodo_sync` (`volumen` o `ninguno`).
 
 **Qué devolver de cada caso:** la carpeta que se indica (`resultados-<caso>`, con el `.json` y `tabla.md`) y un `notas.txt` con esta plantilla. Los JSON no llevan rutas ni nombres de usuario; solo la descripción de `--maquina`, que escribes tú.
 
@@ -171,19 +171,19 @@ El tamaño de bloque (4 MiB en USB y HDD, por clase de disco) no se puede elegir
 
 **Objetivo (§2):** 100 000 ficheros pequeños en NVMe ≥ 1,5× más rápido que Robocopy `/MT` y que FastCopy.
 
-FastCopy: instalarlo (<https://fastcopy.jp>) y añadir su carpeta al `PATH` (`$env:PATH += ";C:\Program Files\FastCopy"`), o se salta. En PowerShell, en el disco interno:
+FastCopy: instalarlo (<https://fastcopy.jp>) y añadir su carpeta al `PATH` (`$env:PATH += ";C:\Program Files\FastCopy"`), o se salta. En **PowerShell como administrador** (para que copyza-bench vacíe la caché de escritura tras cada copia; ver «Antes de cada caso»), en el disco interno:
 
 ```powershell
 copyza-bench corpus --dir C:\copyza\corpus --conjunto pequenos --conjunto codigo
 mkdir resultados-4-defender
-copyza-bench run --corpus C:\copyza\corpus --destino C:\copyza\destino --conjunto pequenos --conjunto codigo --herramienta copyza --herramienta copyza-sin-verificar --herramienta robocopy --herramienta robocopy-mt --herramienta fastcopy --repeticiones 3 --verificar --maquina "Windows, NVMe <modelo>, NTFS, Defender activo" --salida resultados-4-defender | Tee-Object resultados-4-defender\tabla.md
+copyza-bench run --corpus C:\copyza\corpus --destino C:\copyza\destino --conjunto pequenos --conjunto codigo --herramienta copyza --herramienta copyza-sin-verificar --herramienta copyza-sin-admin --herramienta robocopy --herramienta robocopy-mt --herramienta fastcopy --repeticiones 3 --verificar --maquina "Windows, NVMe <modelo>, NTFS, Defender activo" --salida resultados-4-defender | Tee-Object resultados-4-defender\tabla.md
 ```
+
+Como administrador, Copyza hace duradero cada grupo de ficheros con un solo vaciado del volumen; `copyza-sin-admin` mide lo que pasa sin serlo (cada fichero se vacía por su cuenta, de uno en uno), que es lo que verá quien copie desde una ventana normal.
 
 Después, **con exclusión de Defender** en `C:\copyza` (Seguridad de Windows → Protección contra virus y amenazas → Administrar la configuración → Exclusiones → Agregar una carpeta), repetir con `--salida resultados-4-exclusion` y `--maquina "…, exclusión de Defender en C:\copyza"`. **Quitar la exclusión al terminar** y borrar `C:\copyza`.
 
-Unos 30-45 min. La caché va caliente en las dos tandas (Windows no tiene forma fiable de vaciarla sin reiniciar).
-
-**Aviso**: en Windows, copyza-bench todavía no espera a que los datos lleguen al disco al terminar cada copia, y Robocopy y FastCopy los dejan en la caché; Copyza sí espera. En la CI eso hace que Robocopy parezca mucho más rápido de lo que es (ver «Fase 2 en la CI» en [benchmarks.md](../benchmarks.md)). Mientras no esté corregido (casilla del plan), anotar además en `notas.txt` el tiempo de Robocopy `/MT:16` con un vaciado al final, en PowerShell como administrador: `Measure-Command { robocopy C:\copyza\corpus\pequenos C:\copyza\rb /E /MT:16 /NFL /NDL /NJH /NJS /NP; Write-VolumeCache C }`, tres veces, borrando `C:\copyza\rb` entre una y otra.
+Unos 30-45 min. La caché de lectura va caliente en las dos tandas (Windows no tiene forma fiable de vaciarla sin reiniciar); la de escritura se vacía tras cada copia.
 
 ## 5. Modo discreto
 
@@ -214,7 +214,7 @@ Anotar las tres velocidades del lector y el tiempo de las dos copias. Unos 20 mi
 
 La tabla de la Fase 0 solo tiene Linux. Esto la completa con los copiadores de cada sistema y pone a Copyza al lado. Origen y destino en el disco interno.
 
-**Windows** (PowerShell; FastCopy en el `PATH` como en el caso 4):
+**Windows** (PowerShell como administrador; FastCopy en el `PATH` como en el caso 4):
 
 ```powershell
 copyza-bench corpus --dir C:\copyza\corpus

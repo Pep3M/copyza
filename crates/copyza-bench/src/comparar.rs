@@ -27,6 +27,10 @@ pub struct Herramienta {
     pub codigos_ok: Option<Vec<i32>>,
     #[serde(default)]
     pub manual: bool,
+    /// Variables de entorno de la herramienta (p. ej., para forzar un modo
+    /// de Copyza al medir).
+    #[serde(default)]
+    pub entorno: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -149,6 +153,7 @@ struct Informe<'a> {
     cache_vaciada: bool,
     metodo_cache: MetodoCache,
     incluye_sync: bool,
+    metodo_sync: MetodoSync,
     espera_disco: bool,
     corpus: Vec<Manifiesto>,
     medidas: &'a [Medida],
@@ -178,9 +183,61 @@ fn ejecutar_silencioso(prog: &str, args: &[&str]) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn sincronizar() {
+/// Cómo se espera a que los datos de cada copia lleguen al disco (queda en
+/// el JSON). Sin esperar, una herramienta que deja los datos en la caché
+/// (Robocopy, `cp`) parecería más rápida que Copyza, que sí espera.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetodoSync {
+    /// `sync` (Linux y macOS): todo el sistema.
+    Sync,
+    /// `FlushFileBuffers` sobre el volumen de destino (Windows, como
+    /// `Write-VolumeCache`): exige ser administrador.
+    Volumen,
+    /// Sin esperar (`--sin-sync`, o Windows sin ser administrador).
+    Ninguno,
+}
+
+/// Decide cómo sincronizar. En Windows prueba a vaciar el volumen de
+/// `destino` una vez; si no puede (no es administrador), avisa y mide sin
+/// esperar.
+fn elegir_metodo_sync(pedido: bool, destino: &Path) -> MetodoSync {
+    if !pedido {
+        return MetodoSync::Ninguno;
+    }
     if cfg!(unix) {
-        ejecutar_silencioso("sync", &[]);
+        return MetodoSync::Sync;
+    }
+    match copyza_io::sistema_por_defecto().sincronizar_volumen(destino) {
+        Ok(()) => MetodoSync::Volumen,
+        Err(e) => {
+            eprintln!(
+                "aviso: no se pudo vaciar la caché de escritura del volumen de {} ({e}); hace \
+                 falta ser administrador (consola elevada). Se mide sin esperar a que los datos \
+                 lleguen al disco: las herramientas que los dejan en la caché parecerán más rápidas",
+                destino.display()
+            );
+            MetodoSync::Ninguno
+        }
+    }
+}
+
+/// Espera a que lo escrito en el volumen de `destino` (una carpeta que
+/// existe) llegue al disco.
+fn sincronizar(metodo: MetodoSync, destino: &Path) {
+    match metodo {
+        MetodoSync::Sync => {
+            ejecutar_silencioso("sync", &[]);
+        }
+        MetodoSync::Volumen => {
+            if let Err(e) = copyza_io::sistema_por_defecto().sincronizar_volumen(destino) {
+                eprintln!(
+                    "aviso: falló el vaciado del volumen de {}: {e}",
+                    destino.display()
+                );
+            }
+        }
+        MetodoSync::Ninguno => {}
     }
 }
 
@@ -253,7 +310,7 @@ fn elegir_metodo_cache(origenes: &[PathBuf]) -> MetodoCache {
     }
     #[cfg(target_os = "linux")]
     {
-        sincronizar();
+        ejecutar_silencioso("sync", &[]);
         if origenes.iter().all(|o| expulsar_de_cache(o).is_ok()) {
             eprintln!(
                 "aviso: sin sudo sin contraseña; se expulsa el origen de la caché con posix_fadvise \
@@ -304,13 +361,13 @@ fn sin_prefijo_literal(s: &str) -> String {
     }
 }
 
-/// Ejecuta la herramienta y devuelve el tiempo (con el `sync` final si se
-/// pide) y la CPU del hijo (sin la del `sync`).
+/// Ejecuta la herramienta y devuelve el tiempo (con el `sync` final según
+/// `sync`) y la CPU del hijo (sin la del `sync`).
 fn medir(
     h: &Herramienta,
     origen: &Path,
     destino: &Path,
-    sync: bool,
+    sync: MetodoSync,
 ) -> Result<(f64, Option<Cpu>), String> {
     let padre = destino.parent().unwrap_or(destino);
     let args: Vec<String> = h
@@ -326,6 +383,7 @@ fn medir(
     let inicio = Instant::now();
     let salida = Command::new(&args[0])
         .args(&args[1..])
+        .envs(&h.entorno)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -336,9 +394,7 @@ fn medir(
         .zip(cpu_antes)
         .map(|(despues, antes)| despues.menos(antes));
     // Sin el sync, una herramienta que deja los datos en la caché parecería más rápida.
-    if sync {
-        sincronizar();
-    }
+    sincronizar(sync, padre);
     let segundos = inicio.elapsed().as_secs_f64();
     let codigo = salida.status.code().unwrap_or(-1);
     let ok = match &h.codigos_ok {
@@ -498,6 +554,8 @@ pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
         MetodoCache::Ninguno
     };
     let cache_vaciada = metodo_cache != MetodoCache::Ninguno;
+    let destino_raiz = fs::canonicalize(o.destino)?;
+    let metodo_sync = elegir_metodo_sync(o.sync, &destino_raiz);
 
     let mut sonda = o.esperar_disco.then(|| calma::Sonda::nueva(o.destino));
     let mut medidas = Vec::new();
@@ -514,13 +572,12 @@ pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
         // llevaba lo que el disco arrastraba de las escrituras anteriores.
         for (rep, i) in calma::orden(o.herramientas.len(), o.repeticiones) {
             let h = &o.herramientas[i];
-            let destino =
-                fs::canonicalize(o.destino)?.join(format!("{}-{}", m.conjunto.nombre(), h.nombre));
+            let destino = destino_raiz.join(format!("{}-{}", m.conjunto.nombre(), h.nombre));
             borrar(&destino);
-            sincronizar();
+            sincronizar(metodo_sync, &destino_raiz);
             let espera = sonda.as_mut().map(calma::Sonda::esperar);
             vaciar_cache(metodo_cache, origen);
-            let r = medir(h, origen, &destino, o.sync)
+            let r = medir(h, origen, &destino, metodo_sync)
                 .and_then(|s| comprobar(origen, &destino, o.verificar).map(|()| s));
             let (segundos, cpu, ok, error) = match r {
                 Ok((s, cpu)) => (s, cpu, true, None),
@@ -573,7 +630,8 @@ pub fn ejecutar(o: Opciones<'_>) -> io::Result<()> {
         maquina: o.maquina,
         cache_vaciada,
         metodo_cache,
-        incluye_sync: o.sync,
+        incluye_sync: metodo_sync != MetodoSync::Ninguno,
+        metodo_sync,
         espera_disco: o.esperar_disco,
         corpus: manifiestos.clone(),
         medidas: &medidas,
@@ -685,9 +743,10 @@ mod tests {
             ],
             codigos_ok: None,
             manual: false,
+            entorno: Default::default(),
         };
         let base = std::env::temp_dir();
-        let (s, cpu) = medir(&h, &base, &base.join("no-existe"), false).unwrap();
+        let (s, cpu) = medir(&h, &base, &base.join("no-existe"), MetodoSync::Ninguno).unwrap();
         let cpu = cpu.expect("CPU medida en Unix");
         assert!(cpu.usuario + cpu.sistema > 0.0, "{cpu:?}");
         assert!(cpu.usuario <= s * 1.5 + 0.05, "{cpu:?} en {s} s");

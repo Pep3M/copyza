@@ -28,9 +28,9 @@ use windows_sys::Win32::Security::Authorization::{
     GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetSecurityDescriptorControl,
-    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
+    ACL, DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetAce,
+    GetSecurityDescriptorControl, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::Storage::FileSystem as sf;
 use windows_sys::Win32::System::IO::DeviceIoControl;
@@ -841,8 +841,25 @@ pub(crate) fn renombrar_reemplazando(de: &Path, a: &Path) -> io::Result<()> {
     r
 }
 
+/// `MoveFileExW` **sin** MOVEFILE_WRITE_THROUGH: no espera a que el
+/// renombrado llegue al disco. Solo para la sincronización agrupada con
+/// vaciado del volumen, que lo hace duradero después
+/// (`SistemaFicheros::renombrar_sin_esperar`).
+pub(crate) fn renombrar_sin_esperar(de: &Path, a: &Path, reemplazar: bool) -> io::Result<()> {
+    if !reemplazar {
+        return mover(de, a, 0);
+    }
+    let tenia = quitar_solo_lectura(a).unwrap_or(false);
+    let r = mover(de, a, sf::MOVEFILE_REPLACE_EXISTING);
+    if r.is_err() && tenia {
+        poner_solo_lectura(a);
+    }
+    r
+}
+
 /// Windows no tiene `fsync` de carpetas; los renombrados ya van con
-/// MOVEFILE_WRITE_THROUGH.
+/// MOVEFILE_WRITE_THROUGH (salvo los de `renombrar_sin_esperar`, que cubre
+/// el vaciado del volumen).
 pub(crate) fn sincronizar_carpeta(_carpeta: &Path) -> io::Result<()> {
     Ok(())
 }
@@ -928,7 +945,6 @@ fn copiar_flujos(origen: &Path, destino: &Path) -> io::Result<()> {
 /// grupo, según `que`.
 fn copiar_seguridad(origen: &Path, destino: &Path, que: u32, acceso: u32) -> io::Result<()> {
     let o = abrir_atributos(origen, sf::READ_CONTROL, false)?;
-    let d = abrir_atributos(destino, acceso | sf::READ_CONTROL, false)?;
     let mut dueno: PSID = null_mut();
     let mut grupo: PSID = null_mut();
     let mut dacl: *mut ACL = null_mut();
@@ -951,26 +967,81 @@ fn copiar_seguridad(origen: &Path, destino: &Path, que: u32, acceso: u32) -> io:
         return Err(io::Error::from_raw_os_error(r as i32));
     }
     let mut fijar = que;
+    let mut solo_heredada = false;
     if que & DACL_SECURITY_INFORMATION != 0 {
         let (mut control_sd, mut revision) = (0u16, 0u32);
         // SAFETY: descriptor devuelto por GetSecurityInfo.
         if unsafe { GetSecurityDescriptorControl(descriptor, &mut control_sd, &mut revision) } != 0
         {
-            fijar |= if control_sd & SE_DACL_PROTECTED != 0 {
+            let protegida = control_sd & SE_DACL_PROTECTED != 0;
+            fijar |= if protegida {
                 PROTECTED_DACL_SECURITY_INFORMATION
             } else {
                 UNPROTECTED_DACL_SECURITY_INFORMATION
             };
+            // SAFETY: `dacl` apunta dentro de `descriptor`, que sigue vivo.
+            solo_heredada = !protegida && unsafe { todo_heredado(dacl) };
         }
     }
-    // SAFETY: los punteros apuntan dentro de `descriptor`, que sigue vivo.
-    let r = unsafe { SetSecurityInfo(h(&d), SE_FILE_OBJECT, fijar, dueno, grupo, dacl, null()) };
+    // Una DACL sin protección y sin entradas propias (todas heredadas de su
+    // carpeta) no se copia: al fijarla sin protección, Windows quita las
+    // heredadas y pone las de la carpeta de destino, que es justo lo que el
+    // temporal ya tiene desde que se creó en ella. Así se ahorra abrir el
+    // destino y `SetSecurityInfo` (unos 100 µs por fichero en NTFS) en el
+    // caso más común.
+    let r = if que == DACL_SECURITY_INFORMATION && solo_heredada {
+        Ok(())
+    } else {
+        match abrir_atributos(destino, acceso | sf::READ_CONTROL, false) {
+            Ok(d) => {
+                // SAFETY: los punteros apuntan dentro de `descriptor`, que
+                // sigue vivo.
+                let r = unsafe {
+                    SetSecurityInfo(h(&d), SE_FILE_OBJECT, fijar, dueno, grupo, dacl, null())
+                };
+                if r != 0 {
+                    Err(io::Error::from_raw_os_error(r as i32))
+                } else {
+                    Ok(())
+                }
+            }
+            Err(e) => Err(e),
+        }
+    };
     // SAFETY: memoria reservada por GetSecurityInfo; se libera una vez.
     unsafe { LocalFree(descriptor) };
-    if r != 0 {
-        return Err(io::Error::from_raw_os_error(r as i32));
+    r
+}
+
+/// `true` si la DACL existe y todas sus entradas llevan `INHERITED_ACE`
+/// (también si no tiene ninguna). Una DACL nula (acceso total) no cuenta.
+///
+/// # Safety
+///
+/// `dacl` es nulo o apunta a una ACL válida que sigue viva.
+unsafe fn todo_heredado(dacl: *const ACL) -> bool {
+    /// `INHERITED_ACE` en `ACE_HEADER::AceFlags`.
+    const INHERITED_ACE: u8 = 0x10;
+    if dacl.is_null() {
+        return false;
     }
-    Ok(())
+    // SAFETY: `dacl` apunta a una ACL válida (contrato de la función).
+    let cuantas = unsafe { (*dacl).AceCount };
+    for i in 0..u32::from(cuantas) {
+        let mut ace: *mut c_void = null_mut();
+        // SAFETY: ACL válida, índice menor que `AceCount` y puntero de salida
+        // válido.
+        if unsafe { GetAce(dacl, i, &mut ace) } == 0 || ace.is_null() {
+            return false;
+        }
+        // SAFETY: toda ACE empieza por un ACE_HEADER: tipo (u8), banderas
+        // (u8) y tamaño (u16); se lee el segundo byte.
+        let banderas = unsafe { *ace.cast::<u8>().add(1) };
+        if banderas & INHERITED_ACE == 0 {
+            return false;
+        }
+    }
+    true
 }
 
 /// Fechas (creación, acceso, modificación y cambio, en 100 ns) y atributos
@@ -1058,14 +1129,86 @@ pub(crate) fn copiar_metadatos(
 
 // ---- Sincronización agrupada (Fase 2, paquete A) ----
 
-/// Sin ser administrador no se puede abrir el volumen para
-/// `FlushFileBuffers`: cada fichero por su cuenta.
-pub(crate) fn sincronizacion_volumen(_ruta: &Path) -> crate::SincronizacionVolumen {
-    crate::SincronizacionVolumen::No
+/// Variable de entorno para medir sin ser administrador: con cualquier
+/// valor no vacío, el volumen nunca se vacía entero (como sin permisos).
+pub(crate) const VARIABLE_SIN_VOLUMEN: &str = "COPYZA_WINDOWS_SIN_VOLUMEN";
+
+/// `Completa` si se puede abrir el volumen para `FlushFileBuffers` (ver
+/// [`sincronizar_volumen`]): hace falta ser administrador. Si no,
+/// `FicheroEnSerie`: cada fichero por su cuenta, de uno en uno (varios
+/// `FlushFileBuffers` a la vez se estorban en NTFS y ReFS). En una unidad de
+/// red, `No` (como en la Fase 1).
+pub(crate) fn sincronizacion_volumen(ruta: &Path) -> crate::SincronizacionVolumen {
+    if std::env::var_os(VARIABLE_SIN_VOLUMEN).is_some_and(|v| !v.is_empty()) {
+        return crate::SincronizacionVolumen::FicheroEnSerie;
+    }
+    match abrir_volumen(ruta) {
+        Ok(_) => crate::SincronizacionVolumen::Completa,
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => crate::SincronizacionVolumen::No,
+        Err(_) => crate::SincronizacionVolumen::FicheroEnSerie,
+    }
 }
 
-pub(crate) fn sincronizar_volumen(_ruta: &Path) -> io::Result<()> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
+/// Nombre del volumen que contiene `ruta`, para abrirlo con `CreateFileW`:
+/// `\\?\Volume{GUID}` (sin la barra final, que CreateFile no acepta) o,
+/// si el volumen no tiene GUID, `\\.\C:`. Las unidades de red no tienen
+/// volumen local: `Unsupported`.
+fn nombre_de_volumen(ruta: &Path) -> io::Result<Vec<u16>> {
+    const DRIVE_REMOTE: u32 = 4;
+    // Sin el prefijo `\\?\` (como en `dispositivo/windows.rs`): así
+    // devuelve `C:\` o la carpeta del punto de montaje.
+    let w: Vec<u16> = std::path::absolute(ruta)?
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut raiz = vec![0u16; 1024];
+    // SAFETY: `w` termina en nulo y `raiz` tiene la capacidad que se pasa.
+    comprobar(unsafe { sf::GetVolumePathNameW(w.as_ptr(), raiz.as_mut_ptr(), 1024) })?;
+    // SAFETY: `raiz` es una cadena terminada en nulo.
+    if unsafe { sf::GetDriveTypeW(raiz.as_ptr()) } == DRIVE_REMOTE {
+        return Err(io::Error::from(io::ErrorKind::Unsupported));
+    }
+    let mut volumen = vec![0u16; 64];
+    // SAFETY: `raiz` termina en nulo y `volumen` tiene la capacidad que se pasa.
+    let ok =
+        unsafe { sf::GetVolumeNameForVolumeMountPointW(raiz.as_ptr(), volumen.as_mut_ptr(), 64) };
+    let mut nombre: Vec<u16> = if ok != 0 {
+        volumen.into_iter().take_while(|&c| c != 0).collect()
+    } else {
+        // Sin GUID (raro): `\\.\C:`. `raiz` es `\\?\C:\` o `C:\`.
+        let r: Vec<u16> = raiz.into_iter().take_while(|&c| c != 0).collect();
+        let texto = String::from_utf16_lossy(&r);
+        let letra = texto.trim_start_matches(r"\\?\").trim_end_matches('\\');
+        format!(r"\\.\{letra}").encode_utf16().collect()
+    };
+    while nombre.last() == Some(&u16::from(b'\\')) {
+        nombre.pop();
+    }
+    Ok(nombre)
+}
+
+/// `FlushFileBuffers` sobre el volumen: lleva al disco todo lo pendiente
+/// del volumen (datos y metadatos de todos los ficheros, también los ya
+/// cerrados, y el registro de NTFS) y vacía la caché del propio disco. Es
+/// lo que hacen `Write-VolumeCache` y `sync` de Sysinternals. Abrir el
+/// volumen con permiso de escritura exige ser administrador (con UAC, en
+/// una consola elevada): si no, `PermissionDenied`.
+pub(crate) fn sincronizar_volumen(ruta: &Path) -> io::Result<()> {
+    if std::env::var_os(VARIABLE_SIN_VOLUMEN).is_some_and(|v| !v.is_empty()) {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    abrir_volumen(ruta)?.sync_all()
+}
+
+/// Abre el volumen que contiene `ruta` con permiso de escritura (lo pide
+/// `FlushFileBuffers`).
+fn abrir_volumen(ruta: &Path) -> io::Result<File> {
+    let nombre = nombre_de_volumen(ruta)?;
+    OpenOptions::new()
+        .write(true)
+        .share_mode(sf::FILE_SHARE_READ | sf::FILE_SHARE_WRITE)
+        .open(PathBuf::from(OsString::from_wide(&nombre)))
 }
 
 /// `FlushFileBuffers` (exige abrir con permiso de escritura).

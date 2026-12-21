@@ -49,17 +49,24 @@ pub struct IdentidadCarpeta {
 #[non_exhaustive]
 pub enum SincronizacionVolumen {
     /// No hay sincronización de volumen: cada fichero se sincroniza por su
-    /// cuenta (Windows sin ser administrador, sistemas de red y FUSE, donde
-    /// `syncfs` no llega al almacenamiento de verdad).
+    /// cuenta (sistemas de red y FUSE, donde `syncfs` no llega al
+    /// almacenamiento de verdad).
     No,
     /// Lo hace duradero todo lo escrito en el volumen: datos, metadatos y
-    /// entradas de carpeta (Linux: `syncfs`).
+    /// entradas de carpeta (Linux: `syncfs`; Windows con administrador:
+    /// `FlushFileBuffers` del volumen).
     Completa,
     /// Solo vacía la caché del propio disco: lo que ya se le entregó con
     /// [`SistemaFicheros::sincronizar_fichero`] y
     /// [`SistemaFicheros::sincronizar_carpeta`] queda duradero (macOS: un
     /// `F_FULLFSYNC` tras `fsync` normales).
     CacheDelDisco,
+    /// No hay sincronización de volumen y sincronizar varios ficheros a la
+    /// vez se estorba: cada fichero por su cuenta, **de uno en uno** y fuera
+    /// de los ejecutores (Windows sin ser administrador: en NTFS y ReFS,
+    /// varios `FlushFileBuffers` a la vez van hasta 10 veces más lentos que
+    /// en serie; `docs/diseno/fase2.md` §3.1).
+    FicheroEnSerie,
 }
 
 /// Operaciones de sistema de ficheros que no mueven datos. Todas bloquean y
@@ -132,6 +139,25 @@ pub trait SistemaFicheros: Send + Sync {
     /// (el `rmdir` de macOS borraría los «._*»: se comprueba antes).
     fn borrar_carpeta_vacia(&self, ruta: &Path) -> Result<(), ErrorIo>;
 
+    /// Como [`Self::renombrar`], pero sin esperar a que el renombrado llegue
+    /// al disco, para quien lo vaya a hacer duradero después con una
+    /// sincronización de volumen [`SincronizacionVolumen::Completa`] (la
+    /// sincronización agrupada). `Ok(true)` si renombró así; `Ok(false)` si
+    /// la plataforma no distingue (en Unix ningún renombrado espera al disco:
+    /// lo hace duradero el `fsync` de la carpeta) y no se ha tocado nada:
+    /// quien llama usa [`Self::renombrar`]. Es lo que hace la implementación
+    /// por defecto. En Windows, `renombrar` usa `MOVEFILE_WRITE_THROUGH` y
+    /// esto no (unas 5 veces más barato).
+    fn renombrar_sin_esperar(
+        &self,
+        de: &Path,
+        a: &Path,
+        reemplazo: Reemplazo,
+    ) -> Result<bool, ErrorIo> {
+        let _ = (de, a, reemplazo);
+        Ok(false)
+    }
+
     /// Hace duraderas las entradas de una carpeta (creaciones y renombrados):
     /// `fsync` de la carpeta en Unix. En Windows no hay equivalente y no hace
     /// nada (los renombrados ya van con MOVEFILE_WRITE_THROUGH).
@@ -175,7 +201,8 @@ pub trait SistemaFicheros: Send + Sync {
 
     /// Hace duradero lo escrito en el volumen que contiene `ruta` (una
     /// carpeta o un fichero que existe), con el alcance que diga
-    /// [`Self::sincronizacion_volumen`]. Linux: `syncfs`; macOS:
+    /// [`Self::sincronizacion_volumen`]. Linux: `syncfs`; Windows:
+    /// `FlushFileBuffers` del volumen (administrador); macOS:
     /// `F_FULLFSYNC`. Vacía también lo que hayan escrito otros procesos en
     /// el mismo sistema de ficheros, así que puede tardar.
     fn sincronizar_volumen(&self, ruta: &Path) -> Result<(), ErrorIo> {
@@ -311,6 +338,18 @@ impl SistemaFicheros for SistemaNativo {
             Reemplazo::Si => plataforma::renombrar_reemplazando(de, a),
         }
         .map_err(con(Operacion::Renombrar, a))
+    }
+
+    #[cfg(windows)]
+    fn renombrar_sin_esperar(
+        &self,
+        de: &Path,
+        a: &Path,
+        reemplazo: Reemplazo,
+    ) -> Result<bool, ErrorIo> {
+        plataforma::renombrar_sin_esperar(de, a, reemplazo == Reemplazo::Si)
+            .map(|()| true)
+            .map_err(con(Operacion::Renombrar, a))
     }
 
     fn renombrar_en_carpeta(

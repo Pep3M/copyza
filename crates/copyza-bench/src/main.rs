@@ -6,11 +6,13 @@
 //! copyza-bench corpus --dir /ruta/corpus --escala 0.1
 //! copyza-bench herramientas
 //! copyza-bench run --corpus /ruta/corpus --destino /otro/disco/bench
+//! copyza-bench perfil --origen /ruta/corpus/pequenos --destino /otro/disco/perfil
 //! ```
 
 mod calma;
 mod comparar;
 mod corpus;
+mod perfil;
 mod rng;
 
 use std::path::PathBuf;
@@ -79,7 +81,10 @@ enum Orden {
         /// Además de nombres y tamaños, compara el contenido con BLAKE3.
         #[arg(long)]
         verificar: bool,
-        /// No esperar a que los datos lleguen al disco al terminar cada copia.
+        /// No esperar a que los datos lleguen al disco al terminar cada copia. Sin esta
+        /// opción se espera con `sync` (Linux y macOS) o vaciando la caché de escritura
+        /// del volumen de destino (Windows, como `Write-VolumeCache`; hace falta ser
+        /// administrador y, si no, se mide sin esperar y se avisa).
         #[arg(long)]
         sin_sync: bool,
         /// No esperar antes de cada copia a que el disco de destino vuelva a su
@@ -92,6 +97,22 @@ enum Orden {
         /// Descripción libre de la máquina («NVMe Crucial P3, Btrfs, Ryzen 7»).
         #[arg(long)]
         maquina: Option<String>,
+    },
+    /// Coste por fichero de cada operación del motor (escribir, sincronizar,
+    /// metadatos, renombrar…), fase a fase, sobre los ficheros de una carpeta.
+    Perfil {
+        /// Carpeta con los ficheros (p. ej., el conjunto `pequenos` del corpus).
+        #[arg(long)]
+        origen: PathBuf,
+        /// Carpeta de trabajo en el disco que se quiere medir (se borra lo que se crea).
+        #[arg(long)]
+        destino: PathBuf,
+        /// Hilos con los que se repite cada fase (se puede repetir).
+        #[arg(long = "hilos", default_values_t = vec![1, 8])]
+        hilos: Vec<usize>,
+        /// Ficheros como máximo.
+        #[arg(long, default_value_t = 5000)]
+        max: usize,
     },
 }
 
@@ -181,6 +202,21 @@ fn principal() -> Result<(), String> {
                 salida: &salida,
                 maquina: maquina.as_deref(),
             })
+            .map_err(|e| e.to_string())?;
+        }
+        Orden::Perfil {
+            origen,
+            destino,
+            hilos,
+            max,
+        } => {
+            perfil::ejecutar(
+                &origen,
+                &destino,
+                &hilos,
+                max.max(1),
+                &mut std::io::stdout(),
+            )
             .map_err(|e| e.to_string())?;
         }
     }

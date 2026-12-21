@@ -74,7 +74,8 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Probar el aviso de caída de velocidad en una memoria USB real (protocolo, caso 3).
 - [x] Arreglar la copia en HFS+ (macOS): SEEK_DATA da ENOTTY y el límite de nombre es en UTF-16 (test con imagen hdiutil; ninguna copia falla en la CI de comparativas).
 - [x] Averiguar por qué la verificación normal cuesta un 55 % en pequenos aunque todo se clone (12,1 s frente a 7,7 s sin verificar): era un artefacto de la tanda (copyza medía siempre primero, justo tras escrituras masivas, con el QLC ocupado); copyza-bench ahora intercala las herramientas y espera a que el disco se calme, y las dos variantes empatan.
-- [ ] Windows con ficheros pequeños: que copyza-bench vacíe la caché de escritura del volumen tras cada copia y revisar la sincronización agrupada en Windows (en la CI, 12-36 veces más lento que Robocopy, y igual con --sincronizacion fichero).
+- [x] Windows con ficheros pequeños: copyza-bench vacía la caché de escritura del volumen tras cada copia y la sincronización agrupada vacía el volumen una vez por grupo (administrador) o cada fichero de uno en uno (sin él); en la CI, de 130-160 a 1 350-1 860 ficheros/s en pequenos (de 12-19 a 1,1-1,9 veces más lento que Robocopy).
+- [ ] Windows sin administrador (270-830 ficheros/s en la CI, un FlushFileBuffers por fichero) y con él (0,47 veces Robocopy /MT:16): acercarse a Robocopy /MT en metadatos, creación y renombrado.
 - [x] macOS: abaratar la relectura sin caché de los ficheros pequeños (sin el F_FULLFSYNC por fichero, el flujo verificado va a 0,9-1,4× del flujo sin verificar en la CI, antes 3-20×).
 
 ### Fase 3: interfaz y comodidad (5 semanas)
