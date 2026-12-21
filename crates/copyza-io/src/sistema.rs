@@ -163,6 +163,17 @@ pub trait SistemaFicheros: Send + Sync {
         let _ = ruta;
         Ok(())
     }
+
+    // ---- Orden físico de lectura (Fase 2, paquete F) ----
+
+    /// Posición física de los datos del fichero `ruta` en su disco (ver
+    /// [`crate::posicion_fisica`]), para leer en orden en un HDD. Solo sirve
+    /// para comparar ficheros del mismo volumen. Nunca falla: `None` si no se
+    /// sabe (y por defecto, en los dobles de prueba).
+    fn posicion_fisica(&self, ruta: &Path) -> Option<u64> {
+        let _ = ruta;
+        None
+    }
 }
 
 /// Implementación nativa: std + rustix en Unix, std + windows-sys en Windows.
@@ -190,6 +201,19 @@ fn es_temporal_a_su_nombre(de: &Path, a: &Path) -> bool {
             let n = n.as_bytes();
             n.starts_with(b".copyza-") && n.ends_with(b".tmp")
         })
+}
+
+/// Abre un fichero solo para preguntar dónde están sus datos: sin seguir
+/// enlaces y sin bloquear si alguien lo cambió por una FIFO.
+fn abrir_para_posicion(ruta: &Path) -> io::Result<fs::File> {
+    let mut o = fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    o.open(ruta)
 }
 
 /// Atajo para convertir un `io::Error` en [`ErrorIo::Sistema`].
@@ -302,5 +326,12 @@ impl SistemaFicheros for SistemaNativo {
 
     fn adelantar_escritura(&self, ruta: &Path) -> Result<(), ErrorIo> {
         plataforma::adelantar_escritura(ruta).map_err(con(Operacion::Sincronizar, ruta))
+    }
+
+    // ---- Orden físico de lectura (Fase 2, paquete F) ----
+
+    fn posicion_fisica(&self, ruta: &Path) -> Option<u64> {
+        let fichero = abrir_para_posicion(ruta).ok()?;
+        crate::posicion_fisica(&fichero)
     }
 }

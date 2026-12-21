@@ -21,6 +21,7 @@ mod buffer;
 mod corte;
 mod dispositivo;
 mod error;
+mod fisico;
 mod flujo;
 mod metadatos;
 mod nombres;
@@ -38,6 +39,7 @@ pub use buffer::{
 pub use corte::terminar_en_seco;
 pub use dispositivo::{ClaseDisco, DiscoFisico, IdDisco, describir};
 pub use error::{ClaseError, ErrorIo, MotivoNombre, Operacion};
+pub use fisico::posicion_fisica;
 pub use flujo::UMBRAL_DOBLE_BUFFER;
 pub use metadatos::{
     EstadoEntrada, InformeMetadatos, OpcionesMetadatos, ParteMetadatos, TipoEntrada,

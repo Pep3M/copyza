@@ -95,7 +95,8 @@ pub enum EstrategiaPedida {
 }
 
 /// Leer el origen en el orden físico de sus datos en el disco (Fase 2, §3.7
-/// de `docs/diseno/fase2.md`). Aún sin efecto: se acepta y se guarda.
+/// de `docs/diseno/fase2.md`): el planificador retiene una ventana de
+/// ficheros y la suelta ordenada por la posición de sus datos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
