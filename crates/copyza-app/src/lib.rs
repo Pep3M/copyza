@@ -9,12 +9,13 @@
 //! Reglas (fase3 §5.2): ningún test lanza el binario con ventana; nada de
 //! `abort()`; si no hay pantalla, se sale con un error y un código, sin pánico.
 
+pub mod app;
 pub mod argumentos;
 pub mod escritorio;
 // --- I: historial ---
 pub mod historial;
 // --- fin I ---
-mod provisional;
+pub mod ventana;
 
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,13 +26,12 @@ use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 // Dependencias de los paquetes F, G, H y K (fase3 §6.1): se declaran desde el
 // principio para que Cargo.lock no cambie en cada paquete. Mientras nadie las
 // use, esto evita el aviso de Cargo; no enlazan nada que no se llame.
-// copyza-vista (puente y estado) lo conecta a la ventana el paquete D.
-use copyza_vista as _;
 use keepawake as _;
 use notify_rust as _;
 use rfd as _;
 use sys_locale as _;
 
+use crate::app::{App, Config};
 use crate::argumentos::{Argumentos, Orden};
 use crate::escritorio::Permiso;
 
@@ -123,18 +123,46 @@ fn elegir_renderizador() -> Result<(), slint::PlatformError> {
         .select()
 }
 
+/// Lee los ajustes (un JSON pequeño: lo único que se hace antes de la
+/// ventana, fase3 §2.5). Nunca falla.
+fn leer_ajustes() -> copyza_vista::Ajustes {
+    let Some(ruta) = copyza_vista::ajustes::ruta_por_defecto() else {
+        return copyza_vista::Ajustes::default();
+    };
+    let carga = copyza_vista::ajustes::cargar(&ruta);
+    if let Some(p) = carga.problema {
+        eprintln!("copyza-app: se usan los ajustes por defecto: {p:?}");
+    }
+    carga.ajustes
+}
+
+/// Aplica a la ventana lo que de los ajustes es de Slint (tema y movimiento).
+pub fn aplicar_ajustes(ui: &VentanaPrincipal, ajustes: &copyza_vista::Ajustes) {
+    let tema = ui.global::<Tema<'_>>();
+    tema.set_esquema(match ajustes.tema {
+        copyza_vista::Tema::Claro => Esquema::Claro,
+        copyza_vista::Tema::Oscuro => Esquema::Oscuro,
+        _ => Esquema::Sistema,
+    });
+    tema.set_reducir_movimiento(ajustes.reducir_movimiento);
+}
+
 /// Crea la ventana, la enseña y corre el bucle de eventos hasta cerrarla.
 fn ventana(args: &Argumentos) -> Result<(), slint::PlatformError> {
+    let ajustes = leer_ajustes();
     let ui = VentanaPrincipal::new()?;
+    aplicar_ajustes(&ui, &ajustes);
+    let app = App::conectar(&ui, Config::con_ajustes(ajustes))
+        .map_err(|e| slint::PlatformError::Other(format!("no se pudo arrancar el puente: {e}")))?;
 
     // Todo lo que no hace falta para pintar espera al primer fotograma (§2.5).
     let salir = args.salir_tras_primer_fotograma;
-    let mut pendiente = Some((ui.as_weak(), args.rutas.clone()));
+    let mut pendiente = Some((app.clone(), args.rutas.clone()));
     let notificador = ui.window().set_rendering_notifier(move |estado, _| {
         if matches!(estado, slint::RenderingState::AfterRendering)
-            && let Some((debil, rutas)) = pendiente.take()
+            && let Some((app, rutas)) = pendiente.take()
         {
-            primer_fotograma(salir, debil, rutas);
+            primer_fotograma(salir, app, rutas);
         }
     });
     match notificador {
@@ -145,13 +173,13 @@ fn ventana(args: &Argumentos) -> Result<(), slint::PlatformError> {
         // El filtro de winit es uno por ventana: el que ponga después el
         // paquete F (soltar ficheros) sustituye a este, que ya no hace falta.
         Err(slint::SetRenderingNotifierError::Unsupported) => {
-            let mut pendiente = Some((ui.as_weak(), args.rutas.clone()));
+            let mut pendiente = Some((app.clone(), args.rutas.clone()));
             ui.window().on_winit_window_event(move |_, evento| {
                 if matches!(evento, winit::event::WindowEvent::RedrawRequested)
-                    && let Some((debil, rutas)) = pendiente.take()
+                    && let Some((app, rutas)) = pendiente.take()
                 {
                     slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-                        primer_fotograma(salir, debil, rutas);
+                        primer_fotograma(salir, app, rutas);
                     });
                 }
                 EventResult::Propagate
@@ -159,15 +187,15 @@ fn ventana(args: &Argumentos) -> Result<(), slint::PlatformError> {
         }
         Err(e) => return Err(slint::PlatformError::Other(e.to_string())),
     }
-    ui.run()
+    let resultado = ui.run();
+    // Las copias que sigan se cancelan y quedan reanudables por su diario
+    // (con la bandeja del paquete G, cerrar la ventana ya no saldrá de aquí).
+    app.cerrar();
+    resultado
 }
 
 /// Lo que se hace tras el primer fotograma: medir y salir, o seguir arrancando.
-fn primer_fotograma(
-    salir: bool,
-    debil: slint::Weak<VentanaPrincipal>,
-    rutas: Vec<std::path::PathBuf>,
-) {
+fn primer_fotograma(salir: bool, app: App, rutas: Vec<std::path::PathBuf>) {
     if salir {
         let ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -177,16 +205,21 @@ fn primer_fotograma(
         return;
     }
     slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-        tras_primer_fotograma(&debil, rutas);
+        tras_primer_fotograma(&app, rutas);
     });
 }
 
-/// Arranque diferido: el puente, `pendientes()`, la bandeja, la instancia
-/// única… (fase3 §2.5). De momento, la copia pedida por argumentos.
-fn tras_primer_fotograma(ui: &slint::Weak<VentanaPrincipal>, rutas: Vec<std::path::PathBuf>) {
-    if rutas.len() >= 2 {
-        provisional::lanzar_copia(ui.clone(), rutas);
+/// Arranque diferido (fase3 §2.5): las copias pendientes de reanudar y la
+/// copia pedida por argumentos. La bandeja, las notificaciones y la
+/// instancia única (paquete G) se conectan aquí también.
+fn tras_primer_fotograma(app: &App, mut rutas: Vec<std::path::PathBuf>) {
+    app.cargar_pendientes();
+    if rutas.len() >= 2
+        && let Some(destino) = rutas.pop()
+    {
+        app.copiar(copyza_core::Operacion::Copiar, rutas, destino);
     }
+    // --- G: bandeja, notificaciones e instancia única ---
 }
 
 /// Si se pidió FemtoVG y la ventana no se pudo crear (sin OpenGL) pero hay

@@ -8,7 +8,10 @@
 // Sin diálogos modales: exportar pide la carpeta con el diálogo del sistema
 // (asíncrono) y el resultado sale como aviso en línea.
 
-import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi, ListaVirtual } from "componentes/mod.slint";
+import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+// `ListView` tal cual: Slint 1.19.1 solo virtualiza un `for` cuyo padre es
+// exactamente un `ListView` (ver componentes/mod.slint).
+import { ListView } from "std-widgets.slint";
 
 export struct FilaHistorialUi {
     clave: string,
@@ -265,7 +268,8 @@ export component PanelHistorial {
                     accessible-role: text;
                     accessible-label: self.text;
                 }
-                ListaVirtual {
+                ListView {
+                    accessible-role: list;
                     accessible-label: @tr("Copias del historial");
                     vertical-stretch: 1;
                     min-height: 120px;
@@ -328,7 +332,8 @@ export component PanelHistorial {
                     accessible-role: text;
                     accessible-label: self.text;
                 }
-                if HistorialUi.detalle-errores.length > 0: ListaVirtual {
+                if HistorialUi.detalle-errores.length > 0: ListView {
+                    accessible-role: list;
                     accessible-label: @tr("Errores de la copia");
                     min-height: 80px;
                     vertical-stretch: 1;

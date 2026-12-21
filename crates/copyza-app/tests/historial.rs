@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use copyza_app::escritorio::{Dialogo, EscritorioFalso, Llamada};
-use copyza_app::historial::{Trabajos, abrir, con_escritorio, conectar};
+use copyza_app::historial::{Trabajos, abrir, con_escritorio, conectar, conectar_ventana};
 use copyza_app::{HistorialUi, VentanaHistorial};
 use copyza_core::{
     Destino, Entorno, EntradaHistorial, Historial, Informe, InformeExportado, Opciones, Operacion,
@@ -270,4 +270,34 @@ fn recargar_ve_las_copias_nuevas() {
     abrir(&v);
     assert_eq!(g.get_cuenta(), "2 copias");
     assert_eq!(g.get_filas().row_data(0).map(|f| f.estado), Some(3));
+}
+
+/// En la ventana principal: el botón «Historial» abre el panel ya cargado y
+/// «Cerrar el historial» lo cierra.
+#[test]
+fn la_ventana_principal_abre_y_cierra_el_historial() {
+    let t = tempfile::tempdir().expect("tmp");
+    let e = entrada(1, "/home/ana/Fotos", "/media/usb", Resultado::Completada);
+    let h = preparar(t.path(), std::slice::from_ref(&e));
+    let v = comun::ventana();
+    conectar_ventana(
+        &v,
+        h,
+        con_escritorio(Arc::new(EscritorioFalso::nuevo())),
+        Idioma::Es,
+        Trabajos::EnLinea,
+    );
+    comun::mostrar(&v);
+    assert!(!comun::existe(&v, "Buscar en el historial"));
+    comun::uno(&v, "Historial", AccessibleRole::Button).invoke_accessible_default_action();
+    comun::avanzar(50);
+    assert!(v.get_historial_abierto());
+    assert_eq!(v.global::<HistorialUi<'_>>().get_cuenta(), "1 copia");
+    let fila = copyza_vista::historial::fila(&e, Idioma::Es);
+    comun::uno(&v, &fila.accesible, AccessibleRole::ListItem);
+    comun::uno(&v, "Cerrar el historial", AccessibleRole::Button)
+        .invoke_accessible_default_action();
+    comun::avanzar(50);
+    assert!(!v.get_historial_abierto());
+    assert!(!comun::existe(&v, "Buscar en el historial"));
 }
