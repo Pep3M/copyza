@@ -142,6 +142,14 @@ jobs:
         with:
           name: bench-linux
           path: resultados/
+      # Los binarios, para medir en las máquinas del usuario sin compilar
+      # (docs/benchmarks/protocolo.md).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binarios-linux
+          path: |
+            target/release/copyza
+            target/release/copyza-bench
 
   macos:
     name: bench (macos)
@@ -213,6 +221,14 @@ jobs:
         with:
           name: bench-macos
           path: resultados/
+      # Los binarios, para medir en las máquinas del usuario sin compilar
+      # (docs/benchmarks/protocolo.md).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binarios-macos
+          path: |
+            target/release/copyza
+            target/release/copyza-bench
 
   windows:
     name: bench (windows)
@@ -306,3 +322,11 @@ jobs:
         with:
           name: bench-windows
           path: resultados/
+      # Los binarios, para medir en las máquinas del usuario sin compilar
+      # (docs/benchmarks/protocolo.md).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binarios-windows
+          path: |
+            target/release/copyza.exe
+            target/release/copyza-bench.exe

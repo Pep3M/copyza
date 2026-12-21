@@ -47,6 +47,18 @@ sistemas = ["linux", "macos", "windows"]
 comando = ["copyza", "cp", "--sincronizacion", "fichero", "{origen}", "{destino}"]
 
 [[herramienta]]
+nombre = "copyza-orden-fisico"
+descripcion = "Copyza leyendo el origen en orden físico aunque no sea un disco duro (--orden-fisico si); con un HDD de origen, comparar con copyza-sin-orden-fisico"
+sistemas = ["linux", "macos", "windows"]
+comando = ["copyza", "cp", "--orden-fisico", "si", "{origen}", "{destino}"]
+
+[[herramienta]]
+nombre = "copyza-sin-orden-fisico"
+descripcion = "Copyza leyendo el origen en el orden del escaneo aunque sea un disco duro (--orden-fisico no)"
+sistemas = ["linux", "macos", "windows"]
+comando = ["copyza", "cp", "--orden-fisico", "no", "{origen}", "{destino}"]
+
+[[herramienta]]
 nombre = "cp"
 descripcion = "coreutils/BSD cp con sus valores por defecto (en Btrfs/XFS con coreutils ≥ 9 clona)"
 sistemas = ["linux", "macos"]
