@@ -105,6 +105,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Ajuste por batería y energía.
 - [ ] Registro de decisiones con su motivo (nivel 3) y exportación JSON.
 - [ ] Validar con la comparativa que cada palanca mejora o se desactiva sola.
+- [ ] Probar el temporal sin nombre (O_TMPFILE y linkat) para pasar de unos 12 000 a 20 000 ficheros pequeños/s en Btrfs.
 
 ### Fase 7: distribución y lanzamiento (3 semanas)
 - [ ] Windows: instalador MSI o MSIX, versión portable, winget y Scoop, y firma de código.
