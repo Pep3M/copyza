@@ -331,16 +331,26 @@ fn ruta_de_hex(s: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    /// Un nombre que no es Unicode válido: bytes sueltos en Unix y medio
+    /// par sustituto en Windows.
+    fn rara() -> PathBuf {
+        #[cfg(unix)]
+        let r = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"/tmp/\xff\xfe")
+            .to_owned();
+        #[cfg(windows)]
+        let r = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[
+            0x43, 0x3a, 0x5c, 0xd800,
+        ]);
+        PathBuf::from(r)
+    }
+
     #[test]
     fn las_rutas_raras_van_y_vuelven() {
-        let mut rutas = vec![
+        let rutas = [
             PathBuf::from("/tmp/con espacios/ñandú 日本"),
             PathBuf::from("/a\nb"),
+            rara(),
         ];
-        #[cfg(unix)]
-        rutas.push(PathBuf::from(std::ffi::OsString::from(
-            <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"/tmp/\xff\xfe"),
-        )));
         for r in rutas {
             assert_eq!(ruta_de_hex(&hex_de_ruta(&r)), Some(r));
         }
