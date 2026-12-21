@@ -11,6 +11,8 @@
 
 pub mod app;
 pub mod argumentos;
+// --- E: conflictos ---
+pub mod conflictos;
 pub mod escritorio;
 // --- I: historial ---
 pub mod historial;
