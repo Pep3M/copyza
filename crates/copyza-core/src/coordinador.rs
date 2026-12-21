@@ -449,7 +449,10 @@ pub(crate) fn lanzar(
     let ctx = Arc::new(ctx);
     let hilo = std::thread::Builder::new()
         .name("copyza-coordinador".to_owned())
-        .spawn(move || coordinar(ctx, prep, emisor, diario))
+        .spawn(move || {
+            crate::limitador::al_arrancar_hilo(&ctx, "coordinador");
+            coordinar(ctx, prep, emisor, diario)
+        })
         .map_err(|e| ErrorMotor::Interno(format!("no se pudo lanzar el coordinador: {e}")))?;
     Ok(Tarea {
         id,
@@ -829,6 +832,7 @@ fn coordinar(
     // Progreso y estado hasta que terminen todos.
     let mut muestreo = Muestreo::nuevo();
     let mut ritmo = crate::ritmo::Ritmo::nuevo(&ctx);
+    let mut limitador = crate::limitador::Limitador::nuevo(&ctx);
     let intervalo = Duration::from_millis(op.intervalo_progreso_ms.max(10));
     let mut proximo = Instant::now() + intervalo;
     loop {
@@ -842,6 +846,7 @@ fn coordinar(
             break;
         }
         ritmo.muestrear(&ctx);
+        limitador.muestrear(&ctx);
         if Instant::now() >= proximo {
             proximo = Instant::now() + intervalo;
             emisor.emitir_progreso(CuerpoEvento::Progreso(

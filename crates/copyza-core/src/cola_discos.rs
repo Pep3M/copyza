@@ -222,6 +222,8 @@ pub(crate) struct Discos {
     grupos: Mutex<Vec<Arc<Grupo>>>,
     /// Ejecutores lanzados en total.
     pub ejecutores: AtomicU64,
+    /// Límite de velocidad de la tarea (H: modo discreto).
+    pub freno: Arc<crate::limitador::Freno>,
 }
 
 impl Discos {
@@ -231,6 +233,7 @@ impl Discos {
             discos: Mutex::default(),
             grupos: Mutex::default(),
             ejecutores: AtomicU64::new(0),
+            freno: Arc::default(),
         }
     }
 
@@ -360,7 +363,8 @@ pub(crate) fn indice_grupo_actual() -> Option<usize> {
 
 /// Envuelve el backend de la tarea. En los hilos de un grupo, cada lote toma
 /// antes un permiso de cada disco de su clave y usa el tamaño de bloque de
-/// su clase (gancho de G, [`crate::ritmo::tamano_bloque`]). En los demás
+/// su clase (gancho de G, [`crate::ritmo::tamano_bloque`]) y paga al freno
+/// de la tarea (gancho de H, [`crate::limitador::con_freno`]). En los demás
 /// hilos (verificadores, planificador) no cambia nada.
 pub(crate) struct BackendEnCola {
     interior: Arc<dyn Backend>,
@@ -396,7 +400,7 @@ impl Backend for BackendEnCola {
             }
             return;
         };
-        self.interior.copiar_lote(lote, buffers, obs);
+        crate::limitador::con_freno(obs, |obs| self.interior.copiar_lote(lote, buffers, obs));
         g.contar(lote.iter().map(|t| t.tamano).sum());
     }
 

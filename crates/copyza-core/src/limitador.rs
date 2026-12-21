@@ -1,15 +1,465 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Modo discreto (`docs/diseno/fase2.md`, §3.8). **Paquete H**: este fichero
-//! es suyo; D solo dejó el esqueleto con la firma que usa el arranque de los
-//! hilos. El esqueleto no hace nada.
+//! Modo discreto y límite de velocidad (`docs/diseno/fase2.md`, §3.8).
+//! **Paquete H**.
+//!
+//! Tres piezas:
+//!
+//! - [`al_arrancar_hilo`]: cada hilo del motor, al arrancar, baja su
+//!   prioridad de E/S y de CPU con `--discreto`
+//!   ([`copyza_io::bajar_prioridad_hilo`]; si el sistema no deja, sigue
+//!   igual) y se queda con el [`Freno`] de su tarea.
+//! - [`Freno`]: cubo de testigos de la tarea. Los ejecutores pagan cada trozo
+//!   copiado ([`con_freno`], desde [`crate::cola_discos::BackendEnCola`]); si
+//!   hay tasa, esperan lo que toque. La tasa es la menor de
+//!   `Opciones::limite_bytes_s` (siempre) y la del limitador (solo con otra
+//!   E/S en el disco).
+//! - [`Limitador`]: lo muestrea el coordinador. Con `--discreto`, en los
+//!   discos cuyo planificador ignora la prioridad de E/S (todos salvo `bfq`
+//!   en Linux) compara la lectura del disco entero (`/proc/diskstats`) con
+//!   la de este proceso (`/proc/self/io`). Si otro lee del disco, baja ese
+//!   disco a 1 ejecutor y la tarea a `limite_bytes_s` o, sin él, al 30 % de
+//!   lo que copiaba sin competencia. Cuando la otra E/S termina, lo deshace.
+//!
+//! Solo se detecta la **lectura** ajena: la escritura de este proceso pasa
+//! por la caché y llega al disco segundos después, mezclada con la de los
+//! demás, así que en `/proc/diskstats` no se puede separar la nuestra de la
+//! ajena. Fuera de Linux no hay contadores por disco y basta la prioridad
+//! nativa (macOS y Windows la respetan en todos los discos).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use copyza_io::{
+    BytesEs, Control, ErrorIo, Hecho, IdDisco, IdTrabajo, InformeMetadatos, Observador, Via,
+};
 
 use crate::contexto::Contexto;
+use crate::mando::EstadoMando;
+use crate::util::bloquear;
+
+/// Adelanto que el freno deja gastar de golpe (en tiempo a la tasa actual).
+const RAFAGA: Duration = Duration::from_millis(100);
+/// Cada cuánto despierta como mucho un ejecutor frenado (para ver una
+/// cancelación o un cambio de tasa).
+const TRAMO_ESPERA: Duration = Duration::from_millis(50);
+/// Cada cuánto mira el limitador los contadores.
+const PERIODO: Duration = Duration::from_millis(500);
+/// Lectura ajena (media móvil) a partir de la cual hay competencia.
+const UMBRAL_OTROS: f64 = 4.0 * 1024.0 * 1024.0;
+/// Tiempo sin competencia antes de quitar el freno.
+const CALMA: Duration = Duration::from_secs(3);
+/// Fracción de la velocidad sin competencia que se deja con competencia.
+const FRACCION: f64 = 0.30;
+/// Tasa mínima con competencia: la copia nunca se para.
+const TASA_MINIMA: u64 = 1024 * 1024;
+/// Tasa con competencia si aún no se midió nada sin ella.
+const TASA_SIN_MEDIDA: u64 = 16 * 1024 * 1024;
+
+// ---- prioridad de cada hilo ----
+
+thread_local! {
+    static FRENO: RefCell<Option<(Arc<Freno>, Arc<EstadoMando>)>> = const { RefCell::new(None) };
+}
 
 /// Se llama al arrancar cada hilo del motor, en el propio hilo y antes de su
 /// trabajo (desde `contexto::lanzar`). `nombre` es el del hilo sin el
 /// prefijo `copyza-`: `escaner`, `planificador`, `ejecutor-<grupo>-<n>`,
 /// `sincronizador`, `verificador-<n>`, `diario`; al verificar, `lector-<n>` y
-/// `lista`. Con `ctx.peticion.opciones.discreto`, aquí va la prioridad baja
-/// de E/S y CPU del hilo.
-pub(crate) fn al_arrancar_hilo(_ctx: &Contexto, _nombre: &str) {}
+/// `lista`; y el propio `coordinador`, que lo llama al empezar. Con `ctx.peticion.opciones.discreto`, baja la prioridad de E/S y
+/// CPU de todos ellos (todos tocan el disco).
+pub(crate) fn al_arrancar_hilo(ctx: &Contexto, nombre: &str) {
+    let op = &ctx.peticion.opciones;
+    ctx.discos.freno.preparar(op.limite_bytes_s);
+    FRENO.with(|f| {
+        *f.borrow_mut() = Some((Arc::clone(&ctx.discos.freno), Arc::clone(&ctx.mando)));
+    });
+    if op.discreto {
+        // Si el sistema no deja, el hilo sigue con su prioridad: el modo
+        // discreto es una cortesía, nunca un motivo para fallar.
+        let _ = copyza_io::bajar_prioridad_hilo();
+    }
+    let _ = nombre;
+}
+
+// ---- freno (cubo de testigos) ----
+
+/// Límite de bytes por segundo de una tarea, compartido por sus ejecutores.
+pub(crate) struct Freno {
+    /// `Opciones::limite_bytes_s` (0 = sin límite).
+    fijo: AtomicU64,
+    preparado: AtomicBool,
+    /// Tasa del limitador con competencia (0 = sin límite).
+    dinamico: AtomicU64,
+    /// Instante en que terminaría de pasar todo lo pagado a la tasa actual.
+    siguiente: Mutex<Option<Instant>>,
+    /// Bytes pagados en total (con o sin tasa): la velocidad de la tarea.
+    pagados: AtomicU64,
+}
+
+impl fmt::Debug for Freno {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Freno")
+            .field("tasa", &self.tasa())
+            .field("pagados", &self.pagados.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for Freno {
+    fn default() -> Self {
+        Self {
+            fijo: AtomicU64::new(0),
+            preparado: AtomicBool::new(false),
+            dinamico: AtomicU64::new(0),
+            siguiente: Mutex::new(None),
+            pagados: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Freno {
+    /// Fija el límite de las opciones (la primera vez; las demás no hacen
+    /// nada).
+    fn preparar(&self, limite: Option<u64>) {
+        if !self.preparado.swap(true, Ordering::AcqRel) {
+            self.fijo.store(limite.unwrap_or(0), Ordering::Relaxed);
+        }
+    }
+
+    /// Tasa del limitador con competencia (`None` = quitarla).
+    fn fijar_dinamico(&self, tasa: Option<u64>) {
+        self.dinamico
+            .store(tasa.map_or(0, |t| t.max(1)), Ordering::Relaxed);
+    }
+
+    /// Tasa vigente en bytes/s; `None` = sin límite.
+    pub(crate) fn tasa(&self) -> Option<u64> {
+        let fijo = self.fijo.load(Ordering::Relaxed);
+        let dinamico = self.dinamico.load(Ordering::Relaxed);
+        [fijo, dinamico].into_iter().filter(|t| *t > 0).min()
+    }
+
+    /// Bytes pagados en total.
+    pub(crate) fn pagados(&self) -> u64 {
+        self.pagados.load(Ordering::Relaxed)
+    }
+
+    /// Paga `bytes`: con tasa, espera hasta que quepan (sale antes si la
+    /// tarea se cancela o se quita la tasa).
+    pub(crate) fn pagar(&self, bytes: u64, mando: &EstadoMando) {
+        if bytes == 0 {
+            return;
+        }
+        self.pagados.fetch_add(bytes, Ordering::Relaxed);
+        let Some(tasa) = self.tasa() else {
+            *bloquear(&self.siguiente) = None;
+            return;
+        };
+        let ahora = Instant::now();
+        let fin = {
+            let mut s = bloquear(&self.siguiente);
+            // Lo no gastado no se acumula más allá de la ráfaga.
+            let desde = match *s {
+                Some(t) => t.max(ahora.checked_sub(RAFAGA).unwrap_or(ahora)),
+                None => ahora,
+            };
+            #[allow(clippy::cast_precision_loss, reason = "basta con aproximar")]
+            let dura = Duration::from_secs_f64(bytes as f64 / tasa as f64);
+            let fin = desde + dura;
+            *s = Some(fin);
+            fin
+        };
+        while !mando.cancelado() && self.tasa().is_some() {
+            let ahora = Instant::now();
+            if ahora >= fin {
+                break;
+            }
+            mando.dormir((fin - ahora).min(TRAMO_ESPERA));
+        }
+    }
+}
+
+/// Ejecuta `copiar` (un lote de un ejecutor) pagando al freno de la tarea
+/// cada trozo que pasa por el observador y, al final, lo que se copió sin
+/// trozos (copia en el núcleo). Lo clonado no paga: no mueve datos. En hilos
+/// sin freno (fuera del motor) solo llama a `copiar`.
+pub(crate) fn con_freno(obs: &mut dyn Observador, copiar: impl FnOnce(&mut dyn Observador)) {
+    let Some((freno, mando)) = FRENO.with(|f| f.borrow().clone()) else {
+        return copiar(obs);
+    };
+    let mut o = ObservadorConFreno {
+        interior: obs,
+        freno: &freno,
+        mando: &mando,
+        sin_trozos: 0,
+    };
+    copiar(&mut o);
+    let resto = o.sin_trozos;
+    freno.pagar(resto, &mando);
+}
+
+struct ObservadorConFreno<'a> {
+    interior: &'a mut dyn Observador,
+    freno: &'a Freno,
+    mando: &'a EstadoMando,
+    sin_trozos: u64,
+}
+
+impl Observador for ObservadorConFreno<'_> {
+    fn trozo(&mut self, id: IdTrabajo, desplazamiento: u64, datos: &[u8]) -> Control {
+        let c = self.interior.trozo(id, desplazamiento, datos);
+        self.freno.pagar(datos.len() as u64, self.mando);
+        c
+    }
+
+    fn hueco(&mut self, id: IdTrabajo, desplazamiento: u64, longitud: u64) -> Control {
+        self.interior.hueco(id, desplazamiento, longitud)
+    }
+
+    fn terminado(&mut self, id: IdTrabajo, resultado: Result<Hecho, ErrorIo>) {
+        if let Ok(h) = &resultado
+            && h.via == Via::EnNucleo
+            && !h.datos_entregados
+        {
+            self.sin_trozos += h.bytes;
+        }
+        self.interior.terminado(id, resultado);
+    }
+
+    fn metadatos(&mut self, id: IdTrabajo, informe: InformeMetadatos) {
+        self.interior.metadatos(id, informe);
+    }
+}
+
+// ---- limitador (competencia en el disco) ----
+
+/// Lo que se sabe de un disco de la tarea.
+struct Seguimiento {
+    /// Contadores del disco entero en la muestra anterior.
+    previo: BytesEs,
+    /// Media móvil de la lectura ajena, en bytes/s.
+    otros: f64,
+    /// Con competencia: permisos que tenía el disco antes de bajarlo a 1.
+    permisos_antes: Option<usize>,
+    /// Última vez que hubo competencia.
+    ultima: Instant,
+}
+
+/// Muestrea la E/S de los discos de la tarea y frena si hay competencia
+/// (ver el módulo). Lo llama el coordinador en cada vuelta de su bucle.
+pub(crate) struct Limitador {
+    activo: bool,
+    limite: Option<u64>,
+    ultimo: Instant,
+    propio: Option<BytesEs>,
+    pagados: u64,
+    /// Media móvil de la velocidad de la tarea sin competencia (bytes/s).
+    sola: f64,
+    discos: HashMap<IdDisco, Option<Seguimiento>>,
+}
+
+impl Limitador {
+    pub(crate) fn nuevo(ctx: &Contexto) -> Self {
+        let op = &ctx.peticion.opciones;
+        Self {
+            activo: op.discreto && copyza_io::bytes_proceso().is_some(),
+            limite: op.limite_bytes_s,
+            ultimo: Instant::now(),
+            propio: copyza_io::bytes_proceso(),
+            pagados: ctx.discos.freno.pagados(),
+            sola: 0.0,
+            discos: HashMap::new(),
+        }
+    }
+
+    /// En cada vuelta del coordinador; trabaja cada [`PERIODO`].
+    pub(crate) fn muestrear(&mut self, ctx: &Contexto) {
+        if !self.activo {
+            return;
+        }
+        let ahora = Instant::now();
+        let dt = ahora.duration_since(self.ultimo);
+        if dt < PERIODO {
+            return;
+        }
+        self.ultimo = ahora;
+        let segundos = dt.as_secs_f64();
+        let Some(propio) = copyza_io::bytes_proceso() else {
+            return;
+        };
+        let leido_propio = self
+            .propio
+            .map_or(0, |p| propio.leidos.saturating_sub(p.leidos));
+        self.propio = Some(propio);
+        let pagados = ctx.discos.freno.pagados();
+        #[allow(clippy::cast_precision_loss, reason = "basta con aproximar")]
+        let velocidad = pagados.saturating_sub(self.pagados) as f64 / segundos;
+        self.pagados = pagados;
+
+        let mut hay_competencia = false;
+        for disco in ctx.discos.discos() {
+            let seg = self
+                .discos
+                .entry(disco.id.clone())
+                .or_insert_with(|| seguir(&disco.id, ahora));
+            let Some(seg) = seg else { continue };
+            let Some(actual) = copyza_io::bytes_disco(&disco.id) else {
+                continue;
+            };
+            // Lo que este proceso leyó se resta de cada disco: con varios
+            // discos de origen puede esconder algo de competencia, nunca
+            // inventarla.
+            let ajeno = actual
+                .leidos
+                .saturating_sub(seg.previo.leidos)
+                .saturating_sub(leido_propio);
+            seg.previo = actual;
+            #[allow(clippy::cast_precision_loss, reason = "basta con aproximar")]
+            let tasa_ajena = ajeno as f64 / segundos;
+            seg.otros = 0.5 * seg.otros + 0.5 * tasa_ajena;
+            if seg.otros > UMBRAL_OTROS {
+                seg.ultima = ahora;
+                if seg.permisos_antes.is_none() {
+                    seg.permisos_antes = Some(disco.permisos());
+                    ctx.discos.fijar_paralelismo(&disco.id, 1);
+                }
+            } else if let Some(antes) = seg.permisos_antes
+                && ahora.duration_since(seg.ultima) >= CALMA
+            {
+                seg.permisos_antes = None;
+                ctx.discos.fijar_paralelismo(&disco.id, antes);
+            }
+            hay_competencia |= seg.permisos_antes.is_some();
+        }
+
+        if hay_competencia {
+            ctx.discos
+                .freno
+                .fijar_dinamico(Some(self.limite.unwrap_or_else(|| self.tasa_reducida())));
+        } else {
+            ctx.discos.freno.fijar_dinamico(None);
+            if velocidad > 0.0 {
+                self.sola = if self.sola == 0.0 {
+                    velocidad
+                } else {
+                    0.7 * self.sola + 0.3 * velocidad
+                };
+            }
+        }
+    }
+
+    /// El 30 % de lo medido sin competencia, con un mínimo.
+    fn tasa_reducida(&self) -> u64 {
+        if self.sola <= 0.0 {
+            return TASA_SIN_MEDIDA;
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "positivo y muy por debajo de u64::MAX"
+        )]
+        let t = (self.sola * FRACCION) as u64;
+        t.max(TASA_MINIMA)
+    }
+}
+
+/// Empieza a seguir un disco si hace falta el limitador en él: su
+/// planificador ignora la prioridad de E/S y hay contadores.
+fn seguir(id: &IdDisco, ahora: Instant) -> Option<Seguimiento> {
+    if copyza_io::respeta_prioridad(id) == Some(true) {
+        return None;
+    }
+    Some(Seguimiento {
+        previo: copyza_io::bytes_disco(id)?,
+        otros: 0.0,
+        permisos_antes: None,
+        ultima: ahora,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn la_tasa_es_la_menor() {
+        let f = Freno::default();
+        assert_eq!(f.tasa(), None);
+        f.preparar(Some(1000));
+        f.preparar(Some(5)); // Solo cuenta la primera.
+        assert_eq!(f.tasa(), Some(1000));
+        f.fijar_dinamico(Some(300));
+        assert_eq!(f.tasa(), Some(300));
+        f.fijar_dinamico(Some(5000));
+        assert_eq!(f.tasa(), Some(1000));
+        f.fijar_dinamico(None);
+        assert_eq!(f.tasa(), Some(1000));
+        let g = Freno::default();
+        g.fijar_dinamico(Some(7));
+        assert_eq!(g.tasa(), Some(7));
+    }
+
+    #[test]
+    fn sin_tasa_no_espera() {
+        let f = Freno::default();
+        let mando = EstadoMando::default();
+        let t = Instant::now();
+        f.pagar(1 << 40, &mando);
+        assert!(t.elapsed() < Duration::from_millis(50));
+        assert_eq!(f.pagados(), 1 << 40);
+    }
+
+    #[test]
+    fn con_tasa_espera_lo_que_toca() {
+        let f = Freno::default();
+        f.preparar(Some(10 << 20)); // 10 MiB/s
+        let mando = EstadoMando::default();
+        let t = Instant::now();
+        for _ in 0..5 {
+            f.pagar(1 << 20, &mando);
+        }
+        // 5 MiB a 10 MiB/s: 0,5 s (menos la ráfaga).
+        let e = t.elapsed();
+        assert!(e >= Duration::from_millis(350), "{e:?}");
+        assert!(e < Duration::from_secs(3), "{e:?}");
+    }
+
+    #[test]
+    fn cancelar_corta_la_espera() {
+        let f = Freno::default();
+        f.preparar(Some(1)); // 1 byte/s
+        let mando = Arc::new(EstadoMando::default());
+        let m = Arc::clone(&mando);
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            m.cancelar();
+        });
+        let t = Instant::now();
+        f.pagar(1 << 20, &mando);
+        assert!(t.elapsed() < Duration::from_secs(5));
+        h.join().expect("hilo");
+    }
+
+    #[test]
+    fn tasa_reducida() {
+        let mut l = Limitador {
+            activo: true,
+            limite: None,
+            ultimo: Instant::now(),
+            propio: None,
+            pagados: 0,
+            sola: 0.0,
+            discos: HashMap::new(),
+        };
+        assert_eq!(l.tasa_reducida(), TASA_SIN_MEDIDA);
+        l.sola = 100.0 * 1024.0 * 1024.0;
+        assert!((30 * 1024 * 1024 - 1..=30 * 1024 * 1024).contains(&l.tasa_reducida()));
+        l.sola = 1000.0;
+        assert_eq!(l.tasa_reducida(), TASA_MINIMA);
+    }
+}
