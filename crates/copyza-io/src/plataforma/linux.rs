@@ -43,14 +43,16 @@ pub(crate) fn preparar_origen(origen: &File) {
 
 /// `fallocate(KEEP_SIZE)` para reservar el espacio de una vez. En Btrfs no se
 /// usa: las extensiones reservadas no se comprimen y no ayudan a un sistema
-/// CoW. Solo importa ENOSPC/EDQUOT (avisa antes de escribir); lo demás se
-/// ignora.
+/// CoW. En tmpfs y ramfs tampoco: no hay fragmentación que evitar y reservar
+/// pone a cero cada página antes de que la copia la escriba (2 GiB costaban
+/// 1,1 s en el portátil de desarrollo, una cuarta parte de copiar `grandes`).
+/// Solo importa ENOSPC/EDQUOT (avisa antes de escribir); lo demás se ignora.
 pub(crate) fn reservar(destino: &File, tamano: u64) -> io::Result<()> {
     if tamano < (1 << 20) {
         return Ok(());
     }
     if let Ok(sfs) = rustix::fs::fstatfs(destino)
-        && magia(&sfs) == BTRFS
+        && matches!(magia(&sfs), BTRFS | TMPFS | RAMFS)
     {
         return Ok(());
     }
@@ -359,5 +361,33 @@ pub(crate) fn adelantar_escritura(ruta: &Path) -> io::Result<()> {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// En tmpfs no se reserva: reservar pondría a cero páginas de memoria que
+    /// la copia va a escribir enseguida. Si `/dev/shm` no es tmpfs, no prueba
+    /// nada.
+    #[test]
+    fn en_tmpfs_no_reserva() {
+        let carpeta = Path::new("/dev/shm");
+        let Ok(sfs) = rustix::fs::statfs(carpeta) else {
+            return;
+        };
+        if magia(&sfs) != TMPFS {
+            return;
+        }
+        let ruta = carpeta.join(format!("copyza-io-reserva-{}", std::process::id()));
+        let Ok(fichero) = File::create(&ruta) else {
+            return;
+        };
+        let r = reservar(&fichero, 8 << 20);
+        let bloques = fichero.metadata().map(|m| m.blocks());
+        let _ = fs::remove_file(&ruta);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(bloques.ok(), Some(0), "tmpfs no debe reservar páginas");
     }
 }
