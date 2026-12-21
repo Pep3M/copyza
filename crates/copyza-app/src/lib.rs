@@ -13,6 +13,8 @@ pub mod app;
 pub mod argumentos;
 // --- E: conflictos ---
 pub mod conflictos;
+// --- F: nueva copia, soltar, vista previa y atajos ---
+pub mod entrada;
 pub mod escritorio;
 // --- I: historial ---
 pub mod historial;
@@ -168,15 +170,25 @@ fn ventana(args: &Argumentos) -> Result<(), slint::PlatformError> {
         }
     });
     match notificador {
-        Ok(()) => {}
+        // --- F: soltar ficheros (el filtro de winit es uno por ventana) ---
+        Ok(()) => {
+            let mut soltar = entrada::receptor_soltar(&ui);
+            ui.window().on_winit_window_event(move |_, evento| {
+                soltar(evento);
+                EventResult::Propagate
+            });
+        }
         // El renderizador por software no avisa de los fotogramas: se mira
         // el primer `RedrawRequested` de winit (Slint pinta al recibirlo) y
         // se espera a la siguiente vuelta del bucle, cuando ya está pintado.
-        // El filtro de winit es uno por ventana: el que ponga después el
-        // paquete F (soltar ficheros) sustituye a este, que ya no hace falta.
+        // El filtro de winit es uno por ventana: también recibe los ficheros
+        // soltados (paquete F).
         Err(slint::SetRenderingNotifierError::Unsupported) => {
             let mut pendiente = Some((app.clone(), args.rutas.clone()));
+            // --- F: soltar ficheros ---
+            let mut soltar = entrada::receptor_soltar(&ui);
             ui.window().on_winit_window_event(move |_, evento| {
+                soltar(evento);
                 if matches!(evento, winit::event::WindowEvent::RedrawRequested)
                     && let Some((app, rutas)) = pendiente.take()
                 {

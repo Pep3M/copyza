@@ -48,6 +48,13 @@ export global HistorialUi {
     in property <string> detalle-errores-resumen;
     in property <bool> detalle-manifiesto: false;
 
+    // --- F: atajos (Ctrl+F) ---
+    // Cada Ctrl+F suma uno; el campo de búsqueda toma el foco cuando ve un
+    // número que aún no atendió (también si el panel ya estaba abierto o se
+    // abre con la pulsación).
+    in-out property <int> pedir-busqueda: 0;
+    in-out property <int> busqueda-atendida: 0;
+    // --- fin F ---
     callback cargar();
     callback buscar(string);
     callback elegir(string);
@@ -251,7 +258,18 @@ export component PanelHistorial {
             // --- Lista ---
             if HistorialUi.elegida == "": VerticalLayout {
                 spacing: Tema.e3;
-                CampoBusqueda {
+                busqueda := CampoBusqueda {
+                    // --- F: atajos (Ctrl+F) ---
+                    property <int> pedida: HistorialUi.pedir-busqueda;
+                    changed pedida => { self.atender(); }
+                    init => { self.atender(); }
+                    function atender() {
+                        if (HistorialUi.pedir-busqueda != HistorialUi.busqueda-atendida) {
+                            HistorialUi.busqueda-atendida = HistorialUi.pedir-busqueda;
+                            self.focus();
+                        }
+                    }
+                    // --- fin F ---
                     nombre: @tr("Buscar en el historial");
                     indicacion: @tr("Buscar por carpeta o disco…");
                     texto <=> HistorialUi.busqueda;

@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Vista previa de una nueva copia (fase3 §3.3 y §7.F): qué se copia, qué se
+// salta, qué fallaría y si cabe. Las cifras son las del evento `vista_previa`
+// del motor; las listas, como mucho los 200 primeros ficheros de cada una.
+// «Copiar» lanza la copia desde cero: si el disco cambió, manda el motor.
+
+import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+import { ListView } from "std-widgets.slint";
+import { NuevaUi, FilaPreviaUi, Opcion } from "nueva.slint";
+
+component Pestana inherits Opcion {
+    accessible-role: tab;
+}
+
+component FilaPrevia {
+    in property <FilaPreviaUi> f;
+
+    height: 40px;
+    accessible-role: list-item;
+    accessible-label: f.ruta + ": " + f.detalle;
+
+    VerticalLayout {
+        alignment: center;
+        padding-left: Tema.e2;
+        padding-right: Tema.e2;
+        Text {
+            text: root.f.nombre;
+            color: Tema.texto;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            overflow: elide;
+            min-width: 0px;
+            preferred-width: 0px;
+            accessible-role: none;
+        }
+        Text {
+            text: root.f.detalle;
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-pequeno;
+            overflow: elide;
+            min-width: 0px;
+            preferred-width: 0px;
+            accessible-role: none;
+        }
+    }
+}
+
+export component PanelVistaPrevia {
+    accessible-role: groupbox;
+    accessible-label: @tr("Vista previa");
+
+    Rectangle {
+        background: Tema.superficie;
+        border-radius: Tema.radio-grande;
+        border-width: 1px;
+        border-color: Tema.borde;
+
+        VerticalLayout {
+            padding: Tema.e3;
+            spacing: Tema.e3;
+
+            HorizontalLayout {
+                spacing: Tema.e2;
+                Text {
+                    text: NuevaUi.mover ? @tr("Vista previa del movimiento") : @tr("Vista previa de la copia");
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-grande;
+                    font-weight: Tema.peso-semi;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    accessible-role: none;
+                }
+                BotonIcono {
+                    icono: "✕";
+                    nombre: @tr("Cerrar la vista previa");
+                    pulsado => { NuevaUi.volver(); }
+                }
+            }
+
+            // --- Calculando o fallida ---
+            if NuevaUi.estado-previa == 1 || NuevaUi.estado-previa == 3: Text {
+                text: NuevaUi.progreso-previa;
+                color: NuevaUi.estado-previa == 3 ? Tema.error : Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+
+            // --- Lista ---
+            if NuevaUi.estado-previa == 2: VerticalLayout {
+                spacing: Tema.e2;
+                accessible-role: list;
+                accessible-label: @tr("Resumen de la vista previa");
+                for l in NuevaUi.resumen-previa: Text {
+                    text: l;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: l;
+                }
+            }
+            if NuevaUi.estado-previa == 2 && NuevaUi.no-cabe: AvisoEnLinea {
+                tipo: TipoAvisoUi.error;
+                texto: @tr("No cabe en el destino: la copia se pausará cuando se llene.");
+            }
+            if NuevaUi.estado-previa == 2: FlexboxLayout {
+                spacing: Tema.e2;
+                accessible-role: tab-list;
+                accessible-label: @tr("Listas de ficheros");
+                Pestana {
+                    texto: NuevaUi.pestana-copia;
+                    elegida: NuevaUi.lista-previa == 0;
+                    pulsado => { NuevaUi.lista-previa = 0; }
+                }
+                Pestana {
+                    texto: NuevaUi.pestana-salta;
+                    elegida: NuevaUi.lista-previa == 1;
+                    pulsado => { NuevaUi.lista-previa = 1; }
+                }
+                Pestana {
+                    texto: NuevaUi.pestana-falla;
+                    elegida: NuevaUi.lista-previa == 2;
+                    pulsado => { NuevaUi.lista-previa = 2; }
+                }
+            }
+            if NuevaUi.estado-previa == 2: ListView {
+                accessible-role: list;
+                accessible-label: NuevaUi.lista-previa == 0 ? NuevaUi.pestana-copia
+                    : NuevaUi.lista-previa == 1 ? NuevaUi.pestana-salta : NuevaUi.pestana-falla;
+                min-height: 120px;
+                vertical-stretch: 1;
+                for f in NuevaUi.lista-previa == 0 ? NuevaUi.filas-copia
+                    : NuevaUi.lista-previa == 1 ? NuevaUi.filas-salta : NuevaUi.filas-falla: FilaPrevia {
+                    f: f;
+                }
+            }
+            if NuevaUi.estado-previa == 2: Text {
+                text: NuevaUi.lista-previa == 0 ? NuevaUi.mas-copia
+                    : NuevaUi.lista-previa == 1 ? NuevaUi.mas-salta : NuevaUi.mas-falla;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            if NuevaUi.estado-previa == 2: Text {
+                text: @tr("Al empezar se vuelve a mirar todo: si algo cambió desde la vista previa, manda lo que haya en el disco.");
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+
+            FlexboxLayout {
+                spacing: Tema.e2;
+                alignment: end;
+                if NuevaUi.estado-previa == 1: Boton {
+                    texto: @tr("Cancelar");
+                    nombre: @tr("Cancelar la vista previa");
+                    pulsado => { NuevaUi.cancelar-previa(); }
+                }
+                if NuevaUi.estado-previa != 1: Boton {
+                    texto: @tr("Volver");
+                    nombre: @tr("Volver a la nueva copia");
+                    pulsado => { NuevaUi.volver(); }
+                }
+                if NuevaUi.estado-previa == 2: Boton {
+                    texto: NuevaUi.mover ? @tr("Mover") : @tr("Copiar");
+                    nombre: NuevaUi.mover ? @tr("Empezar a mover") : @tr("Empezar a copiar");
+                    principal: true;
+                    pulsado => { NuevaUi.copiar(); }
+                }
+            }
+        }
+    }
+}
