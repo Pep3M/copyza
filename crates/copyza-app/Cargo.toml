@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 copyza-core.workspace = true
 copyza-vista.workspace = true
+serde_json.workspace = true
 slint.workspace = true
 # Los usan los paquetes de la Fase 3 (fase3 §6.1): se declaran aquí desde el
 # principio para que Cargo.lock no cambie en cada paquete.
@@ -24,11 +25,14 @@ sys-locale.workspace = true
 slint-build.workspace = true
 
 [dev-dependencies]
+# Tareas de verdad con los dobles de `copyza_core::pruebas` (discos simulados,
+# compuertas) en los tests de la ventana.
+copyza-core = { workspace = true, features = ["pruebas"] }
+tempfile.workspace = true
 i-slint-backend-testing.workspace = true
-# Tests del historial (paquete I): informes exportados y carpetas temporales.
+# Tests del historial (paquete I): informes exportados.
 serde_json.workspace = true
 skrifa.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true
