@@ -87,7 +87,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Vista previa antes de copiar (qué se copia, qué se salta y si cabe).
 - [ ] Bandeja del sistema, arrastrar y soltar, y atajos de teclado.
 - [ ] Al terminar: notificación, expulsar el USB, suspender o apagar, e impedir la suspensión durante la copia.
-- [ ] Historial con búsqueda e informe exportable.
+- [x] Historial con búsqueda e informe exportable.
 - [ ] Destinos favoritos y perfiles de copia.
 - [ ] Idiomas español e inglés y revisión de accesibilidad (teclado, lector de pantalla y contraste).
 
