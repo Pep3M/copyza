@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Campo de texto para rutas y aviso en línea (información, aviso o error con
+// su texto, sin diálogos modales).
+
+import { Tema } from "../tema.slint";
+
+export component CampoRuta {
+    in property <string> nombre;
+    in property <string> indicacion;
+    in-out property <string> texto <=> entrada.text;
+    callback aceptado(string);
+
+    height: 32px;
+    accessible-role: text-input;
+    accessible-label: nombre;
+    accessible-value: texto;
+    accessible-placeholder-text: indicacion;
+    forward-focus: entrada;
+
+    Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.fondo;
+        border-width: entrada.has-focus ? 2px : 1px;
+        border-color: entrada.has-focus ? Tema.foco : Tema.borde;
+        HorizontalLayout {
+            padding-left: Tema.e3;
+            padding-right: Tema.e3;
+            Rectangle {
+                entrada := TextInput {
+                    width: 100%;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    vertical-alignment: center;
+                    single-line: true;
+                    accepted => { root.aceptado(self.text); }
+                }
+                if root.texto == "": Text {
+                    width: 100%;
+                    text: root.indicacion;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+export enum TipoAvisoUi { informacion, aviso, error }
+
+export component AvisoEnLinea {
+    in property <TipoAvisoUi> tipo: TipoAvisoUi.informacion;
+    in property <string> texto;
+
+    accessible-role: text;
+    accessible-label: texto;
+
+    Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.superficie;
+        border-width: 1px;
+        border-color: root.tipo == TipoAvisoUi.error ? Tema.error
+            : root.tipo == TipoAvisoUi.aviso ? Tema.aviso : Tema.borde;
+        HorizontalLayout {
+            padding: Tema.e2;
+            spacing: Tema.e2;
+            Rectangle {
+                width: 4px;
+                border-radius: 2px;
+                background: root.tipo == TipoAvisoUi.error ? Tema.error
+                    : root.tipo == TipoAvisoUi.aviso ? Tema.aviso : Tema.acento;
+            }
+            Text {
+                text: root.texto;
+                color: root.tipo == TipoAvisoUi.error ? Tema.error
+                    : root.tipo == TipoAvisoUi.aviso ? Tema.aviso : Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

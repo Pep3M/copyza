@@ -1,0 +1,17 @@
+[package]
+name = "copyza-vista"
+description = "Lógica de la interfaz de Copyza sin Slint: estado de las tareas, puente de eventos, formato y textos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Las pone el paquete C (copyza-core, crossbeam-channel, serde, serde_json…):
+# Cargo avisa de las dependencias sin usar.
+
+[lints]
+workspace = true

@@ -42,15 +42,72 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Paquetes del sistema para Slint (Linux)
+        if: runner.os == 'Linux'
+        # fontconfig se enlaza al compilar (yeslogic-fontconfig-sys, por
+        # fontique); xvfb, para la prueba de humo de la ventana.
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libfontconfig1-dev libxkbcommon-dev xvfb
       - id: clippy
         continue-on-error: true
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - id: test
         continue-on-error: true
         run: cargo test --workspace --locked
+      # Prueba de humo de la ventana real (fase3 §5.2): solo aquí, nunca en
+      # ci.yml. En Linux con Xvfb y el renderizador por defecto (software); si un día
+      # revienta, revienta en el runner y no manda correos.
+      - id: humo
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          cargo build -p copyza-app --locked
+          timeout 30 xvfb-run -a target/debug/copyza-app --salir-tras-primer-fotograma | tee humo.txt
+          grep -q '^PRIMER_FOTOGRAMA ' humo.txt
       - name: Resultado
         if: always()
         shell: bash
         run: |
-          echo "RESULTADO ${{ matrix.name }}: clippy=${{ steps.clippy.outcome }} test=${{ steps.test.outcome }}"
-          echo "RESULTADO ${{ matrix.name }}: clippy=${{ steps.clippy.outcome }} test=${{ steps.test.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          linea="RESULTADO ${{ matrix.name }}: clippy=${{ steps.clippy.outcome }} test=${{ steps.test.outcome }} humo=${{ steps.humo.outcome || 'n/a' }}"
+          echo "$linea"
+          echo "$linea" >> "$GITHUB_STEP_SUMMARY"
+
+  # MSRV y cargo-deny, como en ci.yml pero sin poder fallar.
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - id: version
+        run: echo "msrv=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.version.outputs.msrv }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Paquetes del sistema para Slint (Linux)
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libfontconfig1-dev libxkbcommon-dev
+      - id: check
+        continue-on-error: true
+        run: cargo check --workspace --all-targets --locked
+      - name: Resultado
+        if: always()
+        run: |
+          linea="RESULTADO msrv-${{ steps.version.outputs.msrv }}: check=${{ steps.check.outcome }}"
+          echo "$linea"
+          echo "$linea" >> "$GITHUB_STEP_SUMMARY"
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - id: deny
+        continue-on-error: true
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+      - name: Resultado
+        if: always()
+        run: |
+          linea="RESULTADO deny: check=${{ steps.deny.outcome }}"
+          echo "$linea"
+          echo "$linea" >> "$GITHUB_STEP_SUMMARY"

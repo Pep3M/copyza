@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Tarjeta desplegable: una cabecera siempre visible y un cuerpo que se abre en
+// sitio (los niveles de información, fase3 §4.2). El contenido va como hijos.
+
+import { Tema } from "../tema.slint";
+
+export component Tarjeta {
+    in property <string> titulo;
+    in-out property <bool> desplegada: false;
+    // Si es `false`, la tarjeta no ofrece desplegar (solo enseña los hijos).
+    in property <bool> desplegable: true;
+    callback cambiada(bool);
+
+    accessible-role: groupbox;
+    accessible-label: titulo;
+
+    Rectangle {
+        background: Tema.superficie;
+        border-radius: Tema.radio-grande;
+        border-width: 1px;
+        border-color: Tema.borde;
+        VerticalLayout {
+            padding: Tema.e4;
+            spacing: Tema.e3;
+            @children
+        }
+    }
+}
+
+// Interruptor «Detalles ▸ / ▾» para desplegar una tarjeta. Separado para que
+// cada tarjeta decida dónde ponerlo.
+export component Desplegar {
+    in property <string> texto: @tr("Detalles");
+    in-out property <bool> desplegada;
+    callback cambiada(bool);
+
+    height: 32px;
+    accessible-role: button;
+    accessible-label: texto;
+    accessible-expandable: true;
+    accessible-expanded: desplegada;
+    accessible-action-default => { root.alternar(); }
+    accessible-action-expand => { if (!desplegada) { root.alternar(); } }
+    forward-focus: foco;
+
+    function alternar() {
+        desplegada = !desplegada;
+        cambiada(desplegada);
+    }
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.alternar();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tema.radio-pequeno;
+            border-width: foco.has-focus ? 2px : 0px;
+            border-color: Tema.foco;
+            HorizontalLayout {
+                alignment: start;
+                spacing: Tema.e1;
+                padding-left: Tema.e1;
+                padding-right: Tema.e1;
+                Text {
+                    text: root.desplegada ? "▾" : "▸";
+                    color: Tema.acento;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.texto;
+                    color: Tema.acento;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    font-weight: Tema.peso-semi;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.alternar(); }
+        }
+    }
+}
