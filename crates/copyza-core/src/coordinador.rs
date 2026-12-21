@@ -521,6 +521,8 @@ impl Muestreo {
             bytes_verificados: c.bytes_verificados.load(Ordering::Relaxed),
             velocidad: self.ema.max(0.0) as u64,
             restante_s,
+            restante_minimo_s: None,
+            limita: None,
             fichero_actual: bloquear(&ctx.fichero_actual).clone().map(RutaEvento),
             errores: c.errores.load(Ordering::Relaxed),
             conflictos_pendientes: c.conflictos_pendientes.load(Ordering::Relaxed),
@@ -897,6 +899,7 @@ fn coordinar(
     if estado_final != ultimo_estado {
         ctx.emitir(CuerpoEvento::Estado {
             estado: estado_final,
+            disco: None,
         });
     }
     let hay_errores = !bloquear(&ctx.informe).errores.is_empty();
@@ -948,7 +951,10 @@ fn emitir_estados(ctx: &Contexto, ultimo_estado: &mut EstadoTarea, diario: Optio
         let estado = efectivo(ctx, estado);
         if estado != *ultimo_estado {
             *ultimo_estado = estado;
-            ctx.emitir(CuerpoEvento::Estado { estado });
+            ctx.emitir(CuerpoEvento::Estado {
+                estado,
+                disco: None,
+            });
             if estado != EstadoTarea::EnCola
                 && let Some(d) = diario
                 && !ctx.abortado()

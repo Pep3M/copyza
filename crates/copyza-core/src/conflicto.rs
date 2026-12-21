@@ -58,6 +58,10 @@ pub enum Decision {
     Reemplazar,
     /// Copiar con otro nombre.
     ConservarAmbos,
+    /// Sustituir el destino solo si el origen tiene fecha de modificación
+    /// posterior; si no, saltar (como [`Resolucion::ReemplazarSiMasNuevo`]).
+    /// Fase 3.
+    ReemplazarSiMasNuevo,
 }
 
 /// Nombre alternativo para «conservar ambos»: `foto.jpg` → `foto (n).jpg`;
