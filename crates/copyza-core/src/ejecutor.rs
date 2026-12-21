@@ -42,7 +42,7 @@ use crate::contexto::{
     restar, sumar,
 };
 use crate::lectura::{comparar, huella_de};
-use crate::seguridad::madre;
+use crate::seguridad::{NoEsCarpeta, madre};
 use crate::sincronizador::{UMBRAL_ADELANTAR, UMBRAL_FSYNC_PROPIO};
 use crate::util::{bloquear, nuevo_hash};
 use crate::{
@@ -380,9 +380,19 @@ fn copiar(
     let agrupada = ctx.sinc.agrupada();
     // Defensa en profundidad (§6.3): el temporal nunca se escribe a través
     // de un enlace en la ruta de destino, aunque haya aparecido después de
-    // planificar.
+    // planificar. Una vez por carpeta del lote (los lotes van agrupados por
+    // carpeta y se escriben justo después).
     let mut piezas = piezas;
-    piezas.retain_mut(|p| match ctx.destino_con_enlace(&madre(&p.temporal)) {
+    let mut comprobadas: Vec<(PathBuf, Option<NoEsCarpeta>)> = Vec::new();
+    let mut con_enlace = |carpeta: PathBuf| {
+        if let Some((_, x)) = comprobadas.iter().find(|(c, _)| *c == carpeta) {
+            return x.clone();
+        }
+        let x = ctx.destino_con_enlace(&carpeta);
+        comprobadas.push((carpeta, x.clone()));
+        x
+    };
+    piezas.retain_mut(|p| match con_enlace(madre(&p.temporal)) {
         None => true,
         Some(x) => {
             let err = x.error(
@@ -417,8 +427,12 @@ fn copiar(
         ctx,
         origenes: piezas.iter().map(|p| p.entrada.origen.clone()).collect(),
         tamanos: piezas.iter().map(|p| p.entrada.estado.tamano).collect(),
+        // Sin verificación ni manifiesto nadie usa la huella: no se calcula
+        // (al reanudar, sin huella anotada se compara con el destino).
         hashes: (0..n)
-            .map(|_| Some(nuevo_hash(opciones.algoritmo)))
+            .map(|_| {
+                (entregar || opciones.calcular_huellas).then(|| nuevo_hash(opciones.algoritmo))
+            })
             .collect(),
         contados: vec![0; n],
         primero: vec![true; n],

@@ -58,10 +58,61 @@ En `main`, además: `chmod`, `llistxattr` y `geteuid` por fichero y 2,5 `openat`
 
 ### Lo que queda (fuera de los ficheros de E)
 
-- **Unos 6 `statx` por fichero de `destino_con_enlace`** (`contexto.rs`, `seguridad.rs`): el planificador, el ejecutor y el verificador comprueban, cada uno, con `lstat` cada componente desde la raíz del destino hasta la carpeta del fichero (§6.3 de la Fase 1). Crece con la profundidad: en `codigo` son 20,8 `statx` por fichero. Recordar las carpetas ya comprobadas, o comprobarlas una vez con los descriptores `O_NOFOLLOW` de la caché, bajaría a 2-3 llamadas.
+- ~~**Unos 6 `statx` por fichero de `destino_con_enlace`**~~: resuelto en `fase2-statx` (ver «Comprobaciones de enlaces en el destino»): una comprobación recordada por carpeta, 1 `statx` por fichero en el verificador.
 - **`estado` del temporal en el verificador** (1 `statx`).
 - **`sched_yield` y `futex`** de los canales de crossbeam entre hilos (girar antes de dormir): de 2 a 26 por fichero según la carga.
 - **El temporal más el `rename`**: dos modificaciones de la carpeta por fichero, frente a una de `cp`. En Btrfs, con 8 ejecutores en la misma carpeta, es el coste principal (ver el rendimiento). La palanca siguiente sería `O_TMPFILE` + `linkat` (el enlace falla si el nombre existe, como `NOREPLACE`), pero cambia la reanudación tras un corte y no es de este paquete.
+
+## Comprobaciones de enlaces en el destino (rama `fase2-statx`)
+
+Medidas del 2026-12-20 sobre `origin/main` con el paquete G (55ab1c4) y la rama `fase2-statx` encima.
+
+### De dónde salían los `statx`
+
+Contados por hilo con el contador de ptrace (2 000 ficheros de `pequenos`, Btrfs): de los 9,04 `statx` por fichero, 2 eran del backend (origen al abrir y al terminar), 1 del escáner, 1 del verificador (tamaño del temporal), **2 del ejecutor y 2 del verificador por `destino_con_enlace`** (`pequenos/d000`: dos componentes desde la raíz del destino) y **1 del coordinador**: la limpieza final de temporales listaba cada carpeta del destino con el `lstat` de cada entrada, aunque solo mira los nombres. El planificador ya no comprobaba nada por fichero (las carpetas que prepara van a `carpetas_ok`).
+
+### Qué se hizo y por qué es igual de seguro
+
+- **`CarpetasComprobadas`** (`seguridad.rs`, una por tarea en el `Contexto`): la primera comprobación de una carpeta del destino recorre con `lstat` cada componente desde la base de confianza, como siempre (§6.3 de la Fase 1). Si todos son carpetas de verdad, se guarda la **identidad de la carpeta final** (volumen e inodo). Las siguientes comprobaciones de esa carpeta son **un solo `lstat` de su ruta completa**, que tiene que dar una carpeta con la misma identidad; si no, se olvida y se recorre entera otra vez, que es lo que decide.
+  - Por qué basta: lo que protege §6.3 es no escribir, renombrar ni borrar en una carpeta que no sea la de la tarea. El núcleo resuelve la ruta completa siguiendo los enlaces intermedios; si alguien cambia un componente intermedio por un enlace a otra parte, la ruta lleva a otra carpeta (otro inodo) y la identidad no coincide. Si cambia la propia carpeta por un enlace, el `lstat` da un enlace, no una carpeta. El único caso que pasa es que la ruta siga llevando **a la misma carpeta** (alguien la movió y dejó un enlace que apunta a ella): entonces se escribe en la carpeta de la tarea, que es lo que se quería, igual que si el cambio llegase un instante después de la comprobación de antes.
+  - Lo que no cambia: la comprobación sigue siendo previa a la operación (la misma ventana entre `lstat` y escritura que había antes; los descriptores `O_NOFOLLOW` de la caché de `rapido.rs` y el `O_EXCL | O_NOFOLLOW` del temporal siguen como estaban). Una carpeta borrada y recreada cuyo inodo se reutilice tendría la misma identidad; para aprovecharlo, el atacante tendría que borrar la carpeta de la tarea y colocar otra con el mismo número de inodo detrás de un enlace, lo que es más difícil que ganar la carrera que ya existía.
+  - Con un solo componente bajo la base no se recuerda (recorrer ya cuesta un `lstat`). Se recuerdan hasta 4 096 carpetas; al llenarse se olvidan todas. El planificador, el ejecutor, el verificador y la fase final usan la misma caché a través de `destino_con_enlace`.
+  - Se descartó usar solo los descriptores de carpeta de `rapido.rs` como prueba: la caché es por hilo, abre por ruta completa (siguiendo enlaces) cuando la madre no está abierta, y el renombrado final va por ruta. Llevar el renombrado a `renameat2` sobre un descriptor cuya identidad se compruebe al abrirlo quitaría el `lstat` del verificador (y cerraría la carrera), pero cambia la API de `SistemaFicheros` en las tres plataformas: queda como siguiente paso.
+- **El ejecutor comprueba una vez por carpeta y lote** (los lotes van agrupados por carpeta y se escriben justo después), no una por fichero.
+- **La limpieza final de temporales usa `listar_nombres`** (método nuevo de `SistemaFicheros`, con una implementación por defecto que llama a `listar`; la nativa es `read_dir` sin metadatos en los tres sistemas).
+- No se tocó: el `statx` del tamaño del temporal en el verificador (lo pide la verificación de la Fase 1) ni los del backend.
+
+Tests: unitarios de la caché en `seguridad.rs` (un `lstat` al recordarla; componente intermedio o carpeta final cambiados por un enlace después de recordarla; carpeta cambiada por otra; lo que no existe no se recuerda) y uno de integración, `carpeta_intermedia_cambiada_por_un_enlace_a_mitad_de_copia` en `integridad_trampas.rs`: un sistema de ficheros de prueba cambia una carpeta intermedia ya recordada por un enlace a una carpeta ajena justo antes del renombrado, y nada llega a la ajena. Con la comprobación rápida trucada para dar siempre por buena la carpeta, el test falla. Los de enlaces de la Fase 1 siguen igual y en verde.
+
+### Llamadas al sistema por fichero (contador de ptrace, Btrfs, clonando)
+
+| Conjunto | | total | sin futex ni sched_yield | statx |
+|---|---|---:|---:|---:|
+| `pequenos` (2 000 ficheros, 2 niveles) | main | 27,98 | 17,93 | 9,04 |
+| | fase2-statx | 23,74 | **13,88** | 5,07 |
+| `codigo` (35 000 ficheros, hondo) | main | 43,26 | 29,82 | 20,15 |
+| | fase2-statx | 27,82 | **15,80** | 6,13 |
+
+Por hilo en `pequenos`: ejecutor 2,03 `statx` (los 2 del backend), verificador 2 (tamaño y la comprobación recordada), escáner 1, coordinador 0,02. En `codigo` ya no crece con la profundidad. **Sigue por encima de 12**: quedan los 2 `statx` del backend, el del tamaño del temporal y el de la comprobación del verificador (ver arriba), además de `futex`/`sched_yield` de los canales.
+
+### Velocidad
+
+copyza-bench (`run --repeticiones 1`), 5 vueltas intercaladas de `main` y `fase2-statx` (orden alterno en cada vuelta), cada copia bajo el `flock` del cerrojo de medidas, LUKS + Btrfs, sin vaciar caché, con `sync` al final. **Carga de 1 minuto entre 6,6 y 21** (otros agentes): las diferencias de menos del 20 % no son significativas.
+
+| Conjunto | Binario | Tiempos (s) | Mediana | Ficheros/s | usr (s) | sys (s) | Carga |
+|---|---|---|---:|---:|---:|---:|---|
+| pequenos | main | 9,07 · 17,01 · 11,09 · 12,97 · 8,29 | 11,09 | 9 000 | 4,5 | 38,2 | 7,8-13,9 |
+| pequenos | fase2-statx | 7,76 · 7,81 · 7,69 · 14,82 · 7,74 | 7,76 | **12 900** | 4,0 | 37,7 | |
+| codigo | main | 5,46 · 3,70 · 3,88 · 3,66 · 3,48 | 3,70 | 9 500 | 2,2 | 14,0 | 8,0-11,6 |
+| codigo | fase2-statx | 3,48 · 3,66 · 6,08 · 3,80 · 3,56 | 3,66 | 9 600 | 1,8 | 12,8 | |
+| mezcla `--verificar=ninguna` | main | 1,41 · 1,67 · 1,60 · 1,07 · 1,54 | 1,54 | 6 500 | 0,4 | 3,1 | 7,8-13,6 |
+| mezcla `--verificar=ninguna` | fase2-statx | 1,46 · 1,69 · 1,04 · 1,03 · 3,94 | 1,46 | 6 900 | 0,4 | 2,9 | |
+| mezcla `--estrategia flujo --verificar=ninguna` | main | 15,7 · 33,7 · 32,2 · 21,0 · 18,9 | 21,0 | 480 | **4,4** | 16,4 | 6,6-21 |
+| mezcla `--estrategia flujo --verificar=ninguna` | fase2-statx | 28,6 · 42,5 · 19,9 · 45,2 · 35,9 | 35,9 | 280 | **1,0** | 15,0 | |
+
+- `pequenos`: la mediana de la rama es la del techo sin `fsync` medido antes (unos 13 000/s); las de `main` están dispersas por la carga. Cuatro de cinco copias de la rama quedan en 7,7-7,8 s; la mejor de `main`, en 8,3 s. **No se llega a 20 000/s**: el límite sigue siendo Btrfs creando y renombrando (ver «Rendimiento»), no las llamadas al sistema.
+- `codigo`: igual dentro del ruido en tiempo; menos CPU de sistema (−9 %) y de usuario.
+- Sin verificación y por flujo, la huella BLAKE3 ya no se calcula: la CPU de usuario baja de 4,4 a 1,0 s. El tiempo de esa fila lo dominan las escrituras al disco con la máquina cargada (de 16 a 45 s con el mismo binario) y no dice nada de la rama. Con clonado (`--verificar=ninguna` a secas) no se leían datos y no cambia nada.
 
 ## Rendimiento
 

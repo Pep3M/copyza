@@ -32,12 +32,22 @@ struct Proceso {
 
 impl Proceso {
     fn lanzar(t: &Path, nombre: &str, latencia_ms: u64) -> Self {
+        Self::lanzar_con(t, nombre, latencia_ms, true)
+    }
+
+    /// Con `json`, lee los eventos de stdout; sin él, la salida para
+    /// personas de stderr.
+    fn lanzar_con(t: &Path, nombre: &str, latencia_ms: u64, json: bool) -> Self {
         let origen = t.join(nombre);
         escribir(&origen, 10);
         // El destino existe: el origen se copia dentro, con su nombre.
         std::fs::create_dir_all(t.join(format!("{nombre}-destino"))).expect("destino");
         let mut c = Command::new(env!("CARGO_BIN_EXE_copyza"));
-        c.args(["cp", "--json", "--diarios"])
+        c.arg("cp");
+        if json {
+            c.arg("--json");
+        }
+        c.arg("--diarios")
             .arg(t.join("diarios"))
             .arg(&origen)
             .arg(t.join(format!("{nombre}-destino")))
@@ -46,10 +56,14 @@ impl Proceso {
             .env("COPYZA_PRUEBAS_CLASE_DISCO", "hdd")
             .env("COPYZA_PRUEBAS_CERROJOS", t.join("cerrojos"))
             .env("COPYZA_PRUEBAS_LATENCIA_MS", latencia_ms.to_string())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stdout(if json { Stdio::piped() } else { Stdio::null() })
+            .stderr(if json { Stdio::null() } else { Stdio::piped() });
         let mut hijo = c.spawn().expect("lanzar copyza");
-        let salida = hijo.stdout.take().expect("stdout");
+        let salida: Box<dyn std::io::Read + Send> = if json {
+            Box::new(hijo.stdout.take().expect("stdout"))
+        } else {
+            Box::new(hijo.stderr.take().expect("stderr"))
+        };
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             for l in BufReader::new(salida).lines().map_while(Result::ok) {
@@ -160,4 +174,38 @@ fn dos_procesos_en_el_mismo_hdd_se_encadenan() {
             std::fs::read(t.path().join("dos").join(&f)).expect("origen")
         );
     }
+}
+
+/// En modo humano (sin terminal) se dice que la copia espera en cola y,
+/// cuando el disco queda libre, que empieza.
+#[test]
+fn en_modo_humano_se_ve_la_cola() {
+    let t = tempfile::tempdir().expect("tmp");
+    let mut uno = Proceso::lanzar(t.path(), "uno", 150);
+    uno.esperar(&["\"tipo\":\"progreso\""]);
+    let mut dos = Proceso::lanzar_con(t.path(), "dos", 0, false);
+    dos.esperar(&["En cola: otra copia está usando el mismo disco"]);
+    let (ok1, l1) = uno.terminar();
+    assert!(ok1, "{}", l1.join("\n"));
+    let (ok2, l2) = dos.terminar();
+    assert!(ok2, "{}", l2.join("\n"));
+    let i_cola = l2
+        .iter()
+        .position(|l| l.contains("En cola:"))
+        .expect("en cola");
+    let i_libre = l2
+        .iter()
+        .position(|l| l.contains("El disco ya está libre"))
+        .expect("disco libre");
+    let i_fin = l2
+        .iter()
+        .position(|l| l.contains("Completada"))
+        .expect("completada");
+    assert!(i_cola < i_libre && i_libre < i_fin, "{}", l2.join("\n"));
+    assert_eq!(
+        l2.iter().filter(|l| l.contains("En cola:")).count(),
+        1,
+        "{}",
+        l2.join("\n")
+    );
 }

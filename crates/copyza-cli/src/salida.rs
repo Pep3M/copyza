@@ -168,7 +168,13 @@ struct Humano {
     /// Simulación: ficheros y bytes por acción.
     plan: BTreeMap<Accion, (u64, u64)>,
     conflictos: u64,
+    /// Esperando a que otra copia suelte el mismo disco (estado `en_cola`).
+    en_cola: bool,
 }
+
+/// Lo que se muestra mientras la tarea espera su turno en el disco.
+const TEXTO_EN_COLA: &str =
+    "En cola: otra copia está usando el mismo disco; esta empieza en cuanto termine…";
 
 fn estilo(c: AnsiColor) -> Style {
     Style::new().fg_color(Some(c.into()))
@@ -193,6 +199,7 @@ impl Humano {
             operacion: Operacion::Copiar,
             plan: BTreeMap::new(),
             conflictos: 0,
+            en_cola: false,
         }
     }
 
@@ -354,7 +361,12 @@ impl Humano {
                 }
             }
             CuerpoEvento::Progreso(p) => {
-                let t = self.texto_progreso(p);
+                // En cola no hay progreso que contar: se deja el aviso.
+                let t = if self.en_cola {
+                    TEXTO_EN_COLA.to_owned()
+                } else {
+                    self.texto_progreso(p)
+                };
                 self.progreso_linea(&t);
             }
             CuerpoEvento::FicheroTerminado {
@@ -422,6 +434,24 @@ impl Humano {
                 self.linea(&format!("{amarillo}aviso{amarillo:#}{donde} {texto}"));
             }
             CuerpoEvento::Estado { estado } => {
+                if *estado == EstadoTarea::EnCola {
+                    self.en_cola = true;
+                    // En una terminal va en la línea de progreso y desaparece
+                    // al empezar; si no, queda escrito.
+                    if self.terminal {
+                        self.progreso_linea(TEXTO_EN_COLA);
+                    } else {
+                        self.linea(TEXTO_EN_COLA);
+                    }
+                    return;
+                }
+                if std::mem::take(&mut self.en_cola) {
+                    if self.terminal {
+                        self.limpiar_linea();
+                    } else if *estado == EstadoTarea::EnCurso {
+                        self.linea("El disco ya está libre: empieza la copia.");
+                    }
+                }
                 let texto = match estado {
                     EstadoTarea::Pausada => Some("En pausa."),
                     EstadoTarea::SinEspacio => Some(

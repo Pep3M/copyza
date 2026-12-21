@@ -92,6 +92,10 @@ pub(crate) struct EstadoSincronizacion {
     /// Por volumen, qué se puede hacer (lo dice el sistema; pasa a `No` si
     /// la sincronización de volumen resulta no estar implementada).
     modos: Mutex<HashMap<IdVolumen, SincronizacionVolumen>>,
+    /// Ya se avisó de una sincronización lenta: el aviso sale una sola vez
+    /// por tarea (en copias grandes con otro programa escribiendo saldría
+    /// en cada grupo).
+    avisada_lenta: AtomicBool,
 }
 
 impl EstadoSincronizacion {
@@ -103,6 +107,12 @@ impl EstadoSincronizacion {
     /// `true` si hay sincronizador (y el diario usa la cobertura).
     pub(crate) fn agrupada(&self) -> bool {
         self.agrupada.load(Ordering::SeqCst)
+    }
+
+    /// `true` la primera vez que se llama (para avisar una sola vez de la
+    /// sincronización lenta).
+    pub(crate) fn primera_lenta(&self) -> bool {
+        !self.avisada_lenta.swap(true, Ordering::SeqCst)
     }
 
     /// Marca nueva del reloj lógico.
@@ -374,6 +384,8 @@ fn sincronizar(ctx: &Contexto, grupo: Vec<Escrito>, lento: &mut bool) -> Resulta
                         ctx.sinc.cubrir(v, inicio);
                         if duracion > SINCRONIZACION_LENTA {
                             *lento = true;
+                        }
+                        if duracion > SINCRONIZACION_LENTA && ctx.sinc.primera_lenta() {
                             ctx.aviso(
                                 TipoAviso::SincronizacionLenta,
                                 Some(carpeta.clone()),
@@ -492,4 +504,18 @@ fn por_fichero(ctx: &Contexto, lista: Vec<Escrito>) -> Resultado {
         }
     }
     (bien, mal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// El aviso de sincronización lenta se da una sola vez por tarea.
+    #[test]
+    fn la_sincronizacion_lenta_se_avisa_una_vez() {
+        let e = EstadoSincronizacion::default();
+        assert!(e.primera_lenta());
+        assert!(!e.primera_lenta());
+        assert!(!e.primera_lenta());
+    }
 }
