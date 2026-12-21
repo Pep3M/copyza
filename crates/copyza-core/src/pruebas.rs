@@ -204,6 +204,8 @@ pub struct SistemaStd {
     sincronizacion: Option<SincronizacionVolumen>,
     /// Discos físicos simulados por prefijo (colas por disco, paquete D).
     discos: Vec<(PathBuf, Vec<copyza_io::DiscoFisico>)>,
+    /// Orden físico (paquete F): de dónde sale la posición de cada fichero.
+    posiciones: Option<fn(&Path) -> Option<u64>>,
 }
 
 impl SistemaStd {
@@ -229,6 +231,24 @@ impl SistemaStd {
     ) -> Self {
         self.discos.push((prefijo.into(), discos));
         self
+    }
+
+    /// Orden físico (paquete F): [`SistemaFicheros::posicion_fisica`]
+    /// responde con `posicion`. Sin esto no hay posiciones (`None`, como en
+    /// tmpfs), para que los tests no dependan del disco de la máquina.
+    pub fn con_posiciones(mut self, posicion: fn(&Path) -> Option<u64>) -> Self {
+        self.posiciones = Some(posicion);
+        self
+    }
+
+    /// Orden físico con las posiciones de verdad del disco
+    /// ([`copyza_io::posicion_fisica`]).
+    pub fn con_posiciones_reales(self) -> Self {
+        self.con_posiciones(|ruta| {
+            File::open(ruta)
+                .ok()
+                .and_then(|f| copyza_io::posicion_fisica(&f))
+        })
     }
 
     /// Qué responde a [`SistemaFicheros::sincronizacion_volumen`].
@@ -451,6 +471,12 @@ impl SistemaFicheros for SistemaStd {
             .open(ruta)
             .and_then(|f| f.sync_data())
             .map_err(io_err(Operacion::Sincronizar, ruta))
+    }
+
+    // ---- Orden físico de lectura (Fase 2, paquete F) ----
+
+    fn posicion_fisica(&self, ruta: &Path) -> Option<u64> {
+        self.posiciones.and_then(|f| f(ruta))
     }
 }
 
@@ -898,6 +924,12 @@ impl SistemaFicheros for SistemaConFallos {
     fn adelantar_escritura(&self, ruta: &Path) -> Result<(), ErrorIo> {
         self.interior.adelantar_escritura(ruta)
     }
+
+    // ---- Orden físico de lectura (Fase 2, paquete F) ----
+
+    fn posicion_fisica(&self, ruta: &Path) -> Option<u64> {
+        self.interior.posicion_fisica(ruta)
+    }
 }
 
 /// Envuelve un [`Backend`] e inyecta fallos según sus [`Regla`]s. Procesa los
@@ -1052,10 +1084,15 @@ pub const PREFIJO_DISCO_SIMULADO: &str = "prueba:";
 
 /// Un disco simulado para [`SistemaStd::con_discos`]: su clase cuenta para
 /// las colas aunque no se fuerce con [`VARIABLE_CLASE_DISCO`]. El
-/// identificador es `prueba:<nombre>` (también el nombre de su cerrojo entre
-/// tareas: conviene que sea único por test).
+/// identificador es `prueba:<pid>-<nombre>`, también el nombre de su cerrojo
+/// entre tareas: el nombre conviene que sea único por test, y el número de
+/// proceso evita que dos ejecuciones a la vez de los tests (otra copia del
+/// repositorio, otra terminal) compartan los cerrojos de `$XDG_RUNTIME_DIR`.
 pub fn disco_simulado(nombre: &str, clase: copyza_io::ClaseDisco) -> copyza_io::DiscoFisico {
-    copyza_io::DiscoFisico::nuevo(format!("{PREFIJO_DISCO_SIMULADO}{nombre}"), clase)
+    copyza_io::DiscoFisico::nuevo(
+        format!("{PREFIJO_DISCO_SIMULADO}{}-{nombre}", std::process::id()),
+        clase,
+    )
 }
 
 /// Clase forzada por [`VARIABLE_CLASE_DISCO`], si la hay.

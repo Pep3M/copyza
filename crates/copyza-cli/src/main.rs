@@ -382,7 +382,7 @@ struct ArgsAvanzadas {
     sincronizacion: Option<SincronizacionCli>,
 
     /// Leer el origen en el orden físico del disco: auto (por defecto, solo desde un disco
-    /// duro giratorio), si o no. Aún sin efecto
+    /// duro giratorio), si o no
     #[arg(
         long,
         value_enum,
