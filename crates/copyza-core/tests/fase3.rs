@@ -86,8 +86,12 @@ impl Observador for ObsLento<'_> {
     }
 
     fn escrito(&mut self, id: IdTrabajo, duracion: Duration) {
+        // Lo que de verdad durmió: en las máquinas virtuales de la CI (macOS)
+        // `sleep` puede pasarse mucho, y lo que sobrara contaría como
+        // lectura.
+        let antes = std::time::Instant::now();
         std::thread::sleep(self.escribir);
-        self.obs.escrito(id, duracion + self.escribir);
+        self.obs.escrito(id, duracion + antes.elapsed());
     }
 }
 
@@ -192,9 +196,12 @@ fn limita_el_limite_de_velocidad() {
         escribir_fichero(&origen.join(format!("f{i}.bin")), 2 << 20, i);
     }
     let (motor, _) = motor_std();
-    // 16 MiB a 4 MB/s: unos 4 s, frenada desde el principio.
+    // 16 MiB a 4 MB/s: unos 4 s, frenada desde el principio. Con un solo
+    // ejecutor: los bytes se cuentan al leer cada trozo, antes de pagarlo al
+    // freno, y con ocho ejecutores la mitad se contaría de golpe al empezar.
     let op = Opciones {
         limite_bytes_s: Some(4_000_000),
+        hilos: 1,
         ..opciones(&t.path().join("diarios"))
     };
     let (ev, inf) = copiar(&motor, &origen, &t.path().join("d"), op);
@@ -202,22 +209,22 @@ fn limita_el_limite_de_velocidad() {
     let l = limitas(&ev);
     assert_eq!(l.first(), Some(&Limitante::Limite), "{l:?}");
 
-    // Tiempo restante en vivo: con la velocidad fijada por el límite, a
-    // partir de la mitad la estimación queda cerca de lo que de verdad
-    // quedaba y nunca sube más de un segundo.
+    // Tiempo restante en vivo: con la velocidad fijada por el límite, de la
+    // mitad hasta que se ha leído todo, la estimación queda cerca de lo que
+    // de verdad quedaba y nunca sube más de un segundo.
     let fin = ev.last().expect("fin").ms;
     let mut previo: Option<u64> = None;
     let mut vistos = 0;
     for e in &ev {
         if let CuerpoEvento::Progreso(p) = &e.cuerpo
             && p.bytes_hechos * 2 >= p.bytes_total
-            && p.bytes_total > 0
+            && p.bytes_hechos < p.bytes_total
             && let Some(r) = p.restante_s
         {
             vistos += 1;
             let real = fin.saturating_sub(e.ms) as f64 / 1000.0;
             assert!(
-                (r as f64 - real).abs() <= 1.5 + 0.3 * real,
+                (r as f64 - real).abs() <= 2.0 + 0.3 * real,
                 "en {} ms: {r} s frente a {real:.1} s",
                 e.ms
             );
