@@ -139,8 +139,12 @@ fn copia_lenta(leer: Duration, escribir: Duration) -> Vec<Limitante> {
         }),
         Arc::new(SistemaStd::nuevo()),
     );
+    // Sin verificar: ni hash ni relectura, que en una máquina lenta (macOS
+    // de la CI, compilación de depuración) pesan tanto como la espera
+    // simulada.
     let op = Opciones {
         hilos: 1,
+        verificacion: copyza_core::Verificacion::Ninguna,
         ..opciones(&t.path().join("diarios"))
     };
     let (ev, inf) = copiar(&motor, &origen, &t.path().join("d"), op);
