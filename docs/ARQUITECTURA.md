@@ -5,11 +5,11 @@
 | Pieza | Elección | Motivo |
 |---|---|---|
 | Lenguaje | **Rust** (decidido) | Rendimiento nativo, seguridad de memoria, binario único, compila para los tres sistemas |
-| E/S asíncrona | **compio** (candidato) | io_uring en Linux, IOCP en Windows, polling en macOS, todo con una API de completado. Alternativa: backends propios con `io-uring` + `windows-sys` + hilos |
+| E/S | **Pool de hilos con llamadas bloqueantes** (decidido) detrás de un trait de backend síncrono y por lotes | compio no ganó en ninguna medida y obligaba a escribir el motor en async; io_uring se midió en la Fase 2 y se descartó (menos del 5 % de mejora). Ver [06-spike-io](investigacion/06-spike-io.md) |
 | Hash | **BLAKE3** por defecto; XXH3 para comparación rápida; SHA-256 para manifiestos compatibles | BLAKE3: más de 5 GB/s por núcleo y paralelizable |
 | Compresión | **zstd** (niveles adaptativos + diccionarios entrenados) | El mejor equilibrio entre velocidad y ratio |
-| Diario y historial | **redb** o SQLite (`rusqlite`) | Reanudación tras cortes, historial con búsqueda |
-| Interfaz | **Tauri 2** (candidato) frente a Slint o Iced | Ver la decisión pendiente en el plan |
+| Diario y historial | **redb** (decidido) | Solo Rust, transaccional y sin dependencias de C. Diario para reanudar tras cortes; historial con búsqueda en un fichero aparte ([diseno/fase3](diseno/fase3.md) §3.4) |
+| Interfaz | **Slint** (decidido) | Arranque de ~180-200 ms frente a ~650 con Tauri 2, 55 MiB de PSS en reposo frente a 195, cinco veces menos CPU al actualizar y sin WebKitGTK. Licencia GPLv3. Ver [05-spike-interfaz](investigacion/05-spike-interfaz.md) y [diseno/fase3](diseno/fase3.md) |
 | Red | SSH (agente por stdio) primero; **QUIC** (`quinn`) nativo después | QUIC: cifrado, varios flujos sin bloqueo en cabeza de cola, buen comportamiento en wifi |
 | Descubrimiento LAN | mDNS (`mdns-sd`) + emparejamiento con clave fijada | Como LocalSend o Syncthing |
 
@@ -23,12 +23,15 @@ crates/
   copyza-opt      modelo de costes y bucle de control adaptativo
   copyza-net      agente remoto, protocolo, transportes (stdio/SSH, QUIC), empaquetado, zstd
   copyza-cli      binario `copyza`
-  copyza-app      interfaz gráfica
+  copyza-vista    estado de la interfaz sin Slint: eventos → instantáneas, límite de refresco, formato, textos y ajustes
+  copyza-app      interfaz gráfica (Slint): ventana, bandeja, notificaciones, al terminar
   copyza-shell    integraciones con Explorador, Finder, Nautilus, Dolphin, Thunar…
   copyza-bench    corpus de pruebas y comparativas contra cp, rsync, robocopy, FastCopy, TeraCopy
 ```
 
 El núcleo no sabe nada de la interfaz: emite **eventos** (progreso, decisión, conflicto, error) por un canal. La CLI y la GUI son dos consumidores del mismo flujo, así que todo lo que muestra la GUI también se puede pedir en JSON desde la CLI.
+
+La GUI ejecuta las tareas en su propio proceso, sin servicio aparte: un hilo «puente» vacía los canales de eventos de todas las tareas y entrega al hilo de la interfaz como mucho una instantánea por tic (10 por segundo con la ventana visible, una con ella oculta). Las copias de varios procesos se coordinan con los cerrojos por disco del motor. Detalle en [diseno/fase3](diseno/fase3.md) §2.
 
 ## Flujo de una copia
 
