@@ -1,0 +1,332 @@
+# Comparativas de la Fase 2 en la CI (docs/diseno/fase2.md §4.2 y §5.I).
+#
+# Corre copyza-bench en Linux, macOS y Windows, sobre el disco del runner y
+# sobre volúmenes de otros sistemas de ficheros creados en el propio runner
+# (imágenes loop en Linux, hdiutil en macOS, VHDX en Windows), y sube los JSON
+# como artefactos. Las cifras se leen en docs/benchmarks.md («Fase 2 en la CI»).
+#
+# Este flujo NO falla por rendimiento: no hay umbrales. Solo falla si
+# copyza-bench se rompe (sale con error) en el disco del propio runner. Un
+# volumen que no se pueda crear o montar, o una copia que no pase la
+# comprobación, se anotan en el resumen del run y en los artefactos, sin
+# marcar el run como fallido.
+#
+# Los runners son máquinas virtuales con discos compartidos y ruidosos: solo
+# valen las comparaciones dentro de la misma tanda (Copyza frente a cp, rsync o
+# Robocopy en el mismo runner), nunca las cifras absolutas.
+
+name: Comparativas
+
+on:
+  # Un flujo nuevo solo se puede lanzar a mano cuando ya está en main: hasta
+  # entonces corre al empujar un cambio suyo a la rama del paquete.
+  push:
+    branches: [fase2-i]
+    paths: [.github/workflows/bench.yml]
+  workflow_dispatch:
+    inputs:
+      escala:
+        description: "Escala del corpus (1 = 100 000 ficheros en pequenos y ~15 GiB)"
+        default: "0.1"
+      repeticiones:
+        description: "Repeticiones de cada medida (se publica la mediana)"
+        default: "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  ESCALA: ${{ inputs.escala || '0.1' }}
+  REPETICIONES: ${{ inputs.repeticiones || '3' }}
+
+jobs:
+  linux:
+    name: bench (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Herramientas
+        # Sin `set -e` en el apt: si falta un paquete, ese sistema de ficheros
+        # se salta más abajo.
+        run: |
+          sudo apt-get update -q || true
+          sudo apt-get install -y -q xfsprogs btrfs-progs ntfs-3g rsync || true
+          sudo modprobe ntfs3 || true
+          sudo modprobe btrfs || true
+      - name: Compilar
+        run: cargo build --release --locked -p copyza-cli -p copyza-bench
+      - name: Medir
+        run: |
+          # Sin -e: los errores se recogen a mano y solo el disco del runner decide.
+          set +e -u
+          export PATH="$PWD/target/release:$PATH"
+          B="$PWD/target/release/copyza-bench"
+          mkdir -p resultados
+          uname -r | tee resultados/nucleo.txt
+          { echo "## Linux (escala $ESCALA, $REPETICIONES repeticiones)"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          "$B" herramientas | tee resultados/herramientas.txt
+
+          # medir <nombre> <carpeta>: corpus y copyza-bench dentro de <carpeta>.
+          medir() {
+            local nombre=$1 dir=$2
+            echo "::group::$nombre"
+            local r=0
+            "$B" corpus --dir "$dir/corpus" --escala "$ESCALA" || r=$?
+            if [ "$r" -eq 0 ]; then
+              "$B" run --corpus "$dir/corpus" --destino "$dir/destino" \
+                --repeticiones "$REPETICIONES" --vaciar-cache --verificar \
+                --maquina "GitHub ubuntu-latest, $nombre" \
+                --salida "resultados/$nombre" > "resultados/$nombre.md" 2> "resultados/$nombre.log" || r=$?
+            fi
+            cat "resultados/$nombre.log" 2>/dev/null | grep -E 'FALLO|aviso|copyza-bench:' || true
+            echo "::endgroup::"
+            {
+              echo "### $nombre"; echo
+              if [ "$r" -eq 0 ]; then grep '^|' "resultados/$nombre.md"; else echo "copyza-bench salió con el código $r (ver el artefacto)."; fi
+              grep -q 'FALLO' "resultados/$nombre.log" 2>/dev/null && echo && echo "Hubo copias que no pasaron la comprobación: ver $nombre.log en el artefacto."
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+            return "$r"
+          }
+
+          # 1. El disco del runner (ext4): es el único que puede fallar el run.
+          medir runner-ext4 "$RUNNER_TEMP/runner"
+          base=$?
+          rm -rf "$RUNNER_TEMP/runner"
+
+          # 2. Imágenes loop, una tras otra (se crean, se miden y se borran).
+          for fs in ext4 xfs btrfs ntfs3 ntfs-3g; do
+            img="$RUNNER_TEMP/$fs.img"; mnt="/mnt/bench-$fs"
+            truncate -s 8G "$img"
+            ok=1
+            case $fs in
+              ext4) mkfs.ext4 -q -F "$img" || ok=0 ;;
+              xfs) mkfs.xfs -q -f -m reflink=1 "$img" || ok=0 ;;
+              btrfs) mkfs.btrfs -q -f "$img" || ok=0 ;;
+              ntfs3|ntfs-3g) mkfs.ntfs -Q -F -q "$img" || ok=0 ;;
+            esac
+            dev=""
+            if [ "$ok" = 1 ]; then dev=$(sudo losetup -f --show "$img") || ok=0; fi
+            if [ "$ok" = 1 ]; then
+              sudo mkdir -p "$mnt"
+              case $fs in
+                ntfs3) sudo mount -t ntfs3 -o "uid=$(id -u),gid=$(id -g)" "$dev" "$mnt" || ok=0 ;;
+                ntfs-3g) sudo mount -t ntfs-3g -o "uid=$(id -u),gid=$(id -g)" "$dev" "$mnt" || ok=0 ;;
+                *) { sudo mount "$dev" "$mnt" && sudo chown "$(id -u):$(id -g)" "$mnt"; } || ok=0 ;;
+              esac
+            fi
+            if [ "$ok" = 1 ]; then
+              medir "loop-$fs" "$mnt" || echo "::warning::copyza-bench falló en $fs (no marca el run como fallido)"
+              sudo umount "$mnt" || true
+            else
+              echo "::warning::no se pudo preparar $fs; se salta"
+              printf '### loop-%s\n\nNo se pudo crear o montar el volumen en este runner.\n\n' "$fs" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            [ -n "$dev" ] && sudo losetup -d "$dev" || true
+            rm -f "$img"
+          done
+          exit "$base"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-linux
+          path: resultados/
+      # Los binarios, para medir en las máquinas del usuario sin compilar
+      # (docs/benchmarks/protocolo.md).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binarios-linux
+          path: |
+            target/release/copyza
+            target/release/copyza-bench
+
+  macos:
+    name: bench (macos)
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilar
+        run: cargo build --release --locked -p copyza-cli -p copyza-bench
+      - name: Medir
+        run: |
+          # Sin -e: los errores se recogen a mano y solo el disco del runner decide.
+          set +e -u
+          export PATH="$PWD/target/release:$PATH"
+          B="$PWD/target/release/copyza-bench"
+          mkdir -p resultados
+          sw_vers | tee resultados/sistema.txt
+          { echo "## macOS (escala $ESCALA, $REPETICIONES repeticiones)"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          "$B" herramientas | tee resultados/herramientas.txt
+
+          medir() {
+            local nombre=$1 dir=$2
+            echo "::group::$nombre"
+            local r=0
+            "$B" corpus --dir "$dir/corpus" --escala "$ESCALA" || r=$?
+            if [ "$r" -eq 0 ]; then
+              "$B" run --corpus "$dir/corpus" --destino "$dir/destino" \
+                --repeticiones "$REPETICIONES" --vaciar-cache --verificar \
+                --maquina "GitHub macos-latest, $nombre" \
+                --salida "resultados/$nombre" > "resultados/$nombre.md" 2> "resultados/$nombre.log" || r=$?
+            fi
+            cat "resultados/$nombre.log" 2>/dev/null | grep -E 'FALLO|aviso|copyza-bench:' || true
+            echo "::endgroup::"
+            {
+              echo "### $nombre"; echo
+              if [ "$r" -eq 0 ]; then grep '^|' "resultados/$nombre.md"; else echo "copyza-bench salió con el código $r (ver el artefacto)."; fi
+              grep -q 'FALLO' "resultados/$nombre.log" 2>/dev/null && echo && echo "Hubo copias que no pasaron la comprobación: ver $nombre.log en el artefacto."
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+            return "$r"
+          }
+
+          # 1. El disco del runner (APFS): es el único que puede fallar el run.
+          medir runner-apfs "$RUNNER_TEMP/runner"
+          base=$?
+          rm -rf "$RUNNER_TEMP/runner"
+
+          # 2. Imágenes de disco sin root: APFS y HFS+ (sin clonado).
+          for fs in APFS JHFS+; do
+            nombre=$(echo "img-$fs" | tr -d '+' | tr '[:upper:]' '[:lower:]')
+            mnt="/Volumes/bench-$nombre"
+            if hdiutil create -size 8g -fs "$fs" -volname "bench-$nombre" -type SPARSE "$RUNNER_TEMP/$nombre" \
+               && hdiutil attach -nobrowse -mountpoint "$mnt" "$RUNNER_TEMP/$nombre.sparseimage"; then
+              medir "$nombre" "$mnt" || echo "::warning::copyza-bench falló en $fs (no marca el run como fallido)"
+              hdiutil detach "$mnt" -force || true
+            else
+              echo "::warning::no se pudo preparar $fs; se salta"
+              printf '### %s\n\nNo se pudo crear o montar la imagen en este runner.\n\n' "$nombre" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            rm -f "$RUNNER_TEMP/$nombre.sparseimage"
+          done
+          exit "$base"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-macos
+          path: resultados/
+      # Los binarios, para medir en las máquinas del usuario sin compilar
+      # (docs/benchmarks/protocolo.md).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binarios-macos
+          path: |
+            target/release/copyza
+            target/release/copyza-bench
+
+  windows:
+    name: bench (windows)
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilar
+        run: cargo build --release --locked -p copyza-cli -p copyza-bench
+      - name: Volúmenes VHDX (NTFS y ReFS)
+        # El runner es administrador: diskpart crea y monta los discos virtuales.
+        # Si uno no se puede crear (p. ej., ReFS no disponible), se salta.
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $volumenes = @()
+          foreach ($v in @(@{fs='ntfs'; letra='N'}, @{fs='refs'; letra='R'})) {
+            $vhd = Join-Path $env:RUNNER_TEMP "$($v.fs).vhdx"
+            $guion = Join-Path $env:RUNNER_TEMP "$($v.fs).txt"
+            @(
+              "create vdisk file=`"$vhd`" maximum=10240 type=expandable",
+              "select vdisk file=`"$vhd`"",
+              "attach vdisk",
+              "create partition primary",
+              "format fs=$($v.fs) quick label=bench$($v.fs)",
+              "assign letter=$($v.letra)"
+            ) | Set-Content -Encoding ascii $guion
+            diskpart /s $guion
+            if ($LASTEXITCODE -eq 0 -and (Test-Path "$($v.letra):\")) {
+              $volumenes += "vhdx-$($v.fs)=$($v.letra):/"
+            } else {
+              Write-Output "::warning::no se pudo preparar $($v.fs); se salta"
+            }
+          }
+          Get-Volume | Format-Table -AutoSize | Out-String | Write-Output
+          $volumenes | Set-Content -Encoding ascii (Join-Path $env:RUNNER_TEMP 'volumenes.txt')
+      - name: Medir
+        shell: bash
+        run: |
+          # Sin -e: los errores se recogen a mano y solo el disco del runner decide.
+          set +e -u
+          export PATH="$PWD/target/release:$PATH"
+          B="$PWD/target/release/copyza-bench.exe"
+          mkdir -p resultados
+          { echo "## Windows (escala $ESCALA, $REPETICIONES repeticiones, caché caliente)"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          "$B" herramientas | tee resultados/herramientas.txt
+
+          medir() {
+            local nombre=$1 dir=$2
+            echo "::group::$nombre"
+            local r=0
+            "$B" corpus --dir "$dir/corpus" --escala "$ESCALA" || r=$?
+            if [ "$r" -eq 0 ]; then
+              "$B" run --corpus "$dir/corpus" --destino "$dir/destino" \
+                --repeticiones "$REPETICIONES" --verificar \
+                --maquina "GitHub windows-latest, $nombre" \
+                --salida "resultados/$nombre" > "resultados/$nombre.md" 2> "resultados/$nombre.log" || r=$?
+            fi
+            cat "resultados/$nombre.log" 2>/dev/null | grep -E 'FALLO|aviso|copyza-bench:' || true
+            echo "::endgroup::"
+            {
+              echo "### $nombre"; echo
+              if [ "$r" -eq 0 ]; then grep '^|' "resultados/$nombre.md"; else echo "copyza-bench salió con el código $r (ver el artefacto)."; fi
+              grep -q 'FALLO' "resultados/$nombre.log" 2>/dev/null && echo && echo "Hubo copias que no pasaron la comprobación: ver $nombre.log en el artefacto."
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+            return "$r"
+          }
+
+          # 1. El disco del runner (NTFS): es el único que puede fallar el run.
+          T=$(cygpath -m "$RUNNER_TEMP")
+          medir runner-ntfs "$T/runner"
+          base=$?
+          rm -rf "$T/runner"
+
+          # 2. Los VHDX que se hayan podido crear.
+          if [ -f "$T/volumenes.txt" ]; then
+            while IFS='=' read -r nombre dir; do
+              nombre=$(echo "$nombre" | tr -d '\r'); dir=$(echo "$dir" | tr -d '\r')
+              [ -n "$nombre" ] || continue
+              medir "$nombre" "$dir" || echo "::warning::copyza-bench falló en $nombre (no marca el run como fallido)"
+            done < "$T/volumenes.txt"
+          fi
+          exit "$base"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-windows
+          path: resultados/
+      # Los binarios, para medir en las máquinas del usuario sin compilar
+      # (docs/benchmarks/protocolo.md).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binarios-windows
+          path: |
+            target/release/copyza.exe
+            target/release/copyza-bench.exe

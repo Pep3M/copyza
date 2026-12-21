@@ -40,15 +40,17 @@ $B run --corpus ~/copyza-corpus --destino ~/copyza-destino \
 
 El resumen sale en Markdown por la salida estándar y el detalle, en JSON, en `bench-results/`.
 
+Para medir en otras máquinas (Windows, macOS, HDD, USB o entre dos discos) está el [protocolo](benchmarks/protocolo.md), con los comandos de cada caso y qué devolver. En la CI, el flujo manual «Comparativas» ([bench.yml](../.github/workflows/bench.yml)) corre copyza-bench en los tres sistemas (ver «Fase 2 en la CI»).
+
 El catálogo de copiadores está en [crates/copyza-bench/herramientas.toml](../crates/copyza-bench/herramientas.toml). Los marcados como `manual` (Explorador, Finder y TeraCopy) no se pueden cronometrar bien desde fuera: se miden con `--herramienta <nombre>` cuando lo permiten, o a mano, con cronómetro y tres repeticiones.
 
 ## Línea base (Fase 0)
 
 | Máquina | Sistema | Herramientas | Estado |
 |---|---|---|---|
-| Portátil de desarrollo (NVMe Crucial P3, Btrfs) | Linux | cp, cp-sin-clonar, rsync, xcp 0.24.9, fcp 0.2.2 | Medida el 2026-12-19; Copyza, el 2026-12-20 (ver abajo) |
-| — | Windows | Robocopy, Robocopy /MT, FastCopy, TeraCopy, Explorador | Pendiente |
-| — | macOS | cp, rsync, ditto, Finder | Pendiente |
+| Portátil de desarrollo (NVMe Crucial P3, Btrfs) | Linux | cp, cp-sin-clonar, rsync, xcp 0.24.9, fcp 0.2.2 | Medida el 2026-12-19; Copyza, el 2026-12-20 y el 2026-12-21 (ver abajo) |
+| Máquina Windows del usuario | Windows | Robocopy, Robocopy /MT, FastCopy, TeraCopy, Explorador | Pendiente: caso 6 del [protocolo](benchmarks/protocolo.md). En la CI solo Robocopy (ver «Fase 2 en la CI») |
+| Máquina macOS del usuario | macOS | cp, rsync, ditto, Finder | Pendiente: caso 6 del [protocolo](benchmarks/protocolo.md). En la CI, cp, rsync y ditto |
 
 ### Linux: portátil de desarrollo (2026-12-19)
 
@@ -161,3 +163,181 @@ Notas de la tanda: `cargo install` deja xcp y fcp en `~/.cargo/bin`, que en esta
 4. **La verificación completa** relee sin caché origen y destino de cada clonado: +5,8 s en `grandes` (8,6 GB leídos, ~1,4 GB/s), +4,0 s en `video` y +4 s en `mezcla`; en `pequenos` y `codigo` no se nota porque domina el `fsync`. En Btrfs, origen y destino clonados comparten los mismos bloques, así que la relectura completa lee dos veces los mismos sectores: comprueba las sumas de Btrfs y que el clonado apunta a lo correcto, no dos copias físicas.
 5. **xcp y fcp siguen siendo la referencia con ficheros pequeños**: 22 600 y 26 400 ficheros/s en `pequenos` (algo más que en la línea base, con menos ruido). Es el objetivo de Copyza cuando clona.
 6. **Carencias encontradas**: (a) la CLI no permite desactivar el clonado (`--sin-clonar` o `--estrategia`), lo que impide medir el camino de datos en el mismo disco; (b) no hay forma de elegir la sincronización desde la CLI (`Sincronizacion::Agrupada` existe en `copyza-core` pero se trata como `PorFichero`); (c) copyza-bench no recoge la CPU de las herramientas (`getrusage` de los hijos), que habría servido de perfil; (d) siguen sin TRIM (`discard_max_bytes` = 0 en dm-0 y `fstrim.timer` desactivado), sin sudo y sin un segundo disco, así que sigue sin poder medirse el objetivo «fichero grande ≥ 95 % del límite del disco».
+
+## Fase 2
+
+Comparativas del cierre de la Fase 2 ([diseno/fase2](diseno/fase2.md) §3.9 y §5.I): la tanda final en el portátil de desarrollo, la de la CI en los tres sistemas y lo que queda por medir en las máquinas del usuario, con el [protocolo](benchmarks/protocolo.md) para hacerlo.
+
+### Linux: portátil de desarrollo (2026-12-21)
+
+- **Máquina y método**: los mismos de la línea base y de la Fase 1 (NVMe Crucial P3 QLC al 82 %, LUKS + Btrfs `compress=zstd:1`, 16 hilos, núcleo 7.3.6), corpus a escala 1 sin regenerar, `--vaciar-cache --verificar`, `sync` incluido. **Sigue sin TRIM** (`discard_max_bytes` = 0 en dm-0, `fstrim.timer` desactivado) y sin sudo, así que la caché se vació con fadvise (solo datos). Copyza en release desde `main` 8e911e6 (paquetes A-H, renombrado por descriptor, `--limite` y hash repartido); coreutils 9.12, rsync 3.5.2, xcp 0.24.9 y fcp 0.2.2. Cada tanda, bajo el `flock` del cerrojo de medidas. Ninguna copia falló la verificación con BLAKE3 (165 + 135).
+- **Dos tandas**:
+  1. **Completa** (00:22-01:16): las 11 variantes sobre los 5 conjuntos, 3 repeticiones. Detalle en [benchmarks/linux-2026-12-21-fase2.json](benchmarks/linux-2026-12-21-fase2.json).
+  2. **Tranquila** (01:19-01:58): `pequenos`, `codigo` y `mezcla`, sin `copyza-fichero` ni `copyza-verificar-completa`, con 5 repeticiones. Detalle en [benchmarks/linux-2026-12-21-fase2-tranquila.json](benchmarks/linux-2026-12-21-fase2-tranquila.json).
+- **Carga** (`/proc/loadavg` cada 10 s): en la completa, de 5,6 a 57 (mediana 13,8); en la tranquila, de 2,5 a 19,9 (mediana 11,0). No había otros agentes ni compilaciones: la tanda tranquila empezó tras esperar a que la carga bajase de 3. La carga la ponen sobre todo las propias copias (hilos esperando E/S) y Btrfs borrando el destino anterior en segundo plano (hilos `kcryptd` y `btrfs-endio`); además había un gestor de descargas activo y 14 GB de swap en uso. Las copias **de datos** (`*-sin-clonar`, rsync, `copyza-flujo-sin-verificar`) varían de 2× a 4× entre repeticiones por el QLC sin TRIM; las que clonan tienen rangos estrechos, salvo donde se dice.
+
+**Tanda completa** (mediana de 3). «Fase 1» y «Línea base» son las medianas en segundos de la misma herramienta en las tablas de arriba (2026-12-20 y 2026-12-19).
+
+| Conjunto | Herramienta | Mediana (s) | Rango (s) | MB/s | Ficheros/s | CPU usr (s) | CPU sys (s) | Fase 1 (s) | Línea base (s) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| grandes (4 GiB, 3) | **copyza** | 0,39 | 0,34–0,44 | 11 080 | 8 | 0,0 | 0,2 | 0,35 | — |
+|  | copyza-sin-verificar | 0,35 | 0,34–0,35 | 12 358 | 9 | 0,0 | 0,2 | 0,35 | — |
+|  | copyza-verificar-completa | 2,97 | 2,91–3,06 | 1 446 | 1 | 5,8 | 3,8 | 6,13 | — |
+|  | copyza-fichero | 0,37 | 0,34–0,42 | 11 548 | 8 | 0,0 | 0,2 | — | — |
+|  | copyza-sin-clonar | 18,82 | 8,00–32,48 | 228 | 0 | 5,4 | 6,7 | — | — |
+|  | copyza-flujo-sin-verificar | 12,84 | 3,94–36,35 | 334 | 0 | 0,2 | 5,0 | — | — |
+|  | cp | 0,24 | 0,23–0,25 | 17 626 | 12 | 0,0 | 0,1 | 0,25 | 0,25 |
+|  | cp-sin-clonar | 9,92 | 4,24–16,99 | 433 | 0 | 0,0 | 2,8 | 20,55 | 33,62 |
+|  | rsync | 9,14 | 7,35–19,82 | 470 | 0 | 2,3 | 5,5 | 13,54 | 20,21 |
+|  | xcp | 0,24 | 0,23–0,25 | 17 847 | 12 | 0,0 | 0,1 | 0,30 | 0,43 |
+|  | fcp | 0,24 | 0,22–0,24 | 17 970 | 13 | 0,0 | 0,1 | 0,35 | 0,36 |
+| pequenos (454 MiB, 100 000) | **copyza** | 12,22 | 8,52–12,77 | 39 | 8 184 | 3,1 | 33,1 | 130,88 | — |
+|  | copyza-sin-verificar | 7,60 | 7,58–7,96 | 63 | 13 162 | 3,8 | 36,8 | 127,26 | — |
+|  | copyza-verificar-completa | 9,31 | 9,29–13,67 | 51 | 10 740 | 7,1 | 48,8 | 128,93 | — |
+|  | copyza-fichero | 122,26 | 116,28–126,57 | 4 | 818 | 4,9 | 75,7 | — | — |
+|  | copyza-sin-clonar | 12,66 | 12,32–12,80 | 38 | 7 897 | 6,3 | 38,9 | — | — |
+|  | copyza-flujo-sin-verificar | 11,80 | 11,78–12,42 | 40 | 8 471 | 4,1 | 34,7 | — | — |
+|  | cp | 8,87 | 8,85–9,24 | 54 | 11 272 | 0,6 | 7,7 | 8,79 | 9,05 |
+|  | cp-sin-clonar | 29,18 | 24,94–35,61 | 16 | 3 426 | 1,3 | 15,8 | 24,67 | 26,76 |
+|  | rsync | 18,54 | 18,24–20,26 | 26 | 5 394 | 2,8 | 19,2 | 17,51 | 17,70 |
+|  | xcp | 6,16 | 4,87–7,30 | 77 | 16 231 | 1,6 | 15,1 | 4,43 | 5,07 |
+|  | fcp | 9,00 | 6,95–9,69 | 53 | 11 109 | 1,3 | 20,5 | 3,79 | 4,70 |
+| mezcla (6,3 GiB, 10 002) | **copyza** | 1,16 | 1,01–1,25 | 5 799 | 8 624 | 0,4 | 3,1 | 10,63 | — |
+|  | copyza-sin-verificar | 1,08 | 1,06–1,14 | 6 204 | 9 226 | 0,4 | 3,0 | 10,55 | — |
+|  | copyza-verificar-completa | 5,59 | 5,01–6,35 | 1 203 | 1 789 | 8,7 | 7,9 | 14,57 | — |
+|  | copyza-fichero | 10,69 | 10,58–13,23 | 629 | 935 | 0,5 | 6,8 | — | — |
+|  | copyza-sin-clonar | 22,98 | 14,30–38,72 | 293 | 435 | 9,5 | 20,0 | — | — |
+|  | copyza-flujo-sin-verificar | 25,96 | 22,51–39,19 | 259 | 385 | 0,9 | 16,7 | — | — |
+|  | cp | 1,08 | 1,05–1,10 | 6 212 | 9 238 | 0,1 | 0,8 | 1,45 | 1,12 |
+|  | cp-sin-clonar | 37,76 | 26,09–38,93 | 178 | 265 | 0,2 | 6,3 | 28,88 | 38,06 |
+|  | rsync | 16,25 | 15,93–18,27 | 414 | 616 | 3,6 | 10,6 | 27,52 | 28,17 |
+|  | xcp | 0,57 | 0,56–0,75 | 11 876 | 17 661 | 0,2 | 1,3 | 0,56 | 0,60 |
+|  | fcp | 0,57 | 0,46–0,59 | 11 819 | 17 576 | 0,1 | 1,6 | 0,51 | 0,88 |
+| video (4,9 GiB, 30) | **copyza** | 0,43 | 0,39–0,51 | 12 406 | 70 | 0,0 | 0,2 | 0,18 | — |
+|  | copyza-sin-verificar | 0,43 | 0,41–6,69 | 12 323 | 70 | 0,0 | 0,5 | 0,16 | — |
+|  | copyza-verificar-completa | 3,12 | 3,10–3,13 | 1 693 | 10 | 7,2 | 2,4 | 4,21 | — |
+|  | copyza-fichero | 0,32 | 0,18–0,35 | 16 481 | 94 | 0,0 | 0,1 | — | — |
+|  | copyza-sin-clonar | 57,33 | 12,07–57,75 | 92 | 1 | 7,4 | 9,1 | — | — |
+|  | copyza-flujo-sin-verificar | 45,63 | 38,74–56,21 | 116 | 1 | 0,4 | 6,8 | — | — |
+|  | cp | 0,10 | 0,06–0,10 | 52 123 | 296 | 0,0 | 0,0 | 0,06 | 0,06 |
+|  | cp-sin-clonar | 58,09 | 54,65–62,36 | 91 | 1 | 0,0 | 3,3 | 23,64 | 35,10 |
+|  | rsync | 44,50 | 23,80–52,97 | 119 | 1 | 2,6 | 6,9 | 17,94 | 32,44 |
+|  | xcp | 0,05 | 0,04–0,06 | 107 665 | 611 | 0,0 | 0,0 | 0,05 | 0,05 |
+|  | fcp | 0,05 | 0,05–0,05 | 103 991 | 590 | 0,0 | 0,1 | 0,04 | 0,06 |
+| codigo (328 MiB, 35 000) | **copyza** | 5,80 | 3,81–7,17 | 59 | 6 033 | 1,8 | 13,1 | 38,91 | — |
+|  | copyza-sin-verificar | 3,77 | 3,77–3,95 | 91 | 9 285 | 1,9 | 12,8 | 46,61 | — |
+|  | copyza-verificar-completa | 4,85 | 4,82–5,53 | 71 | 7 222 | 3,3 | 17,7 | 43,42 | — |
+|  | copyza-fichero | 41,03 | 39,93–43,36 | 8 | 853 | 1,9 | 23,9 | — | — |
+|  | copyza-sin-clonar | 7,30 | 7,11–7,35 | 47 | 4 792 | 2,7 | 14,2 | — | — |
+|  | copyza-flujo-sin-verificar | 6,70 | 6,61–7,53 | 51 | 5 224 | 1,9 | 12,6 | — | — |
+|  | cp | 3,35 | 3,31–3,44 | 103 | 10 452 | 0,2 | 2,9 | 3,38 | 3,49 |
+|  | cp-sin-clonar | 10,25 | 10,06–10,41 | 34 | 3 416 | 0,5 | 5,9 | 10,17 | 11,11 |
+|  | rsync | 7,77 | 7,65–8,31 | 44 | 4 505 | 1,4 | 7,6 | 7,54 | 8,87 |
+|  | xcp | 1,61 | 1,58–1,66 | 214 | 21 743 | 0,5 | 4,7 | 1,67 | 1,77 |
+|  | fcp | 1,35 | 1,31–1,37 | 254 | 25 869 | 0,4 | 5,7 | 1,37 | 1,84 |
+
+**Tanda tranquila** (mediana de 5):
+
+| Conjunto | Herramienta | Mediana (s) | Rango (s) | MB/s | Ficheros/s | CPU usr (s) | CPU sys (s) | Fase 1 (s) | Línea base (s) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| pequenos (454 MiB, 100 000) | **copyza** | 12,07 | 10,58–15,57 | 39 | 8 286 | 3,4 | 32,9 | 130,88 | — |
+|  | copyza-sin-verificar | 7,77 | 7,57–8,24 | 61 | 12 878 | 4,0 | 34,6 | 127,26 | — |
+|  | copyza-sin-clonar | 13,24 | 11,94–13,64 | 36 | 7 552 | 6,3 | 40,4 | — | — |
+|  | copyza-flujo-sin-verificar | 12,72 | 11,44–13,51 | 37 | 7 860 | 4,1 | 35,9 | — | — |
+|  | cp | 9,07 | 8,87–9,24 | 52 | 11 025 | 0,6 | 7,7 | 8,79 | 9,05 |
+|  | cp-sin-clonar | 24,84 | 24,74–30,10 | 19 | 4 026 | 1,3 | 15,0 | 24,67 | 26,76 |
+|  | rsync | 17,20 | 17,11–25,57 | 28 | 5 815 | 2,7 | 18,7 | 17,51 | 17,70 |
+|  | xcp | 4,45 | 4,24–4,78 | 107 | 22 489 | 1,4 | 13,5 | 4,43 | 5,07 |
+|  | fcp | 3,73 | 3,50–3,90 | 127 | 26 783 | 1,0 | 15,0 | 3,79 | 4,70 |
+| mezcla (6,3 GiB, 10 002) | **copyza** | 1,14 | 1,09–1,16 | 5 886 | 8 753 | 0,4 | 3,0 | 10,63 | — |
+|  | copyza-sin-verificar | 1,22 | 1,07–1,30 | 5 525 | 8 217 | 0,4 | 3,0 | 10,55 | — |
+|  | copyza-sin-clonar | 34,37 | 16,87–64,99 | 196 | 291 | 9,6 | 20,4 | — | — |
+|  | copyza-flujo-sin-verificar | 39,45 | 28,45–42,51 | 170 | 254 | 1,0 | 15,9 | — | — |
+|  | cp | 1,07 | 1,06–1,11 | 6 310 | 9 383 | 0,1 | 0,8 | 1,45 | 1,12 |
+|  | cp-sin-clonar | 25,97 | 18,31–40,86 | 259 | 385 | 0,2 | 6,5 | 28,88 | 38,06 |
+|  | rsync | 26,13 | 17,20–30,38 | 257 | 383 | 3,6 | 10,9 | 27,52 | 28,17 |
+|  | xcp | 0,64 | 0,60–0,67 | 10 550 | 15 689 | 0,1 | 1,3 | 0,56 | 0,60 |
+|  | fcp | 0,57 | 0,51–0,64 | 11 790 | 17 532 | 0,1 | 1,6 | 0,51 | 0,88 |
+| codigo (328 MiB, 35 000) | **copyza** | 3,33 | 3,12–3,80 | 103 | 10 504 | 1,7 | 12,0 | 38,91 | — |
+|  | copyza-sin-verificar | 3,23 | 3,15–3,53 | 106 | 10 828 | 1,7 | 12,1 | 46,61 | — |
+|  | copyza-sin-clonar | 6,86 | 6,72–7,20 | 50 | 5 103 | 2,7 | 14,3 | — | — |
+|  | copyza-flujo-sin-verificar | 6,72 | 6,21–7,33 | 51 | 5 211 | 1,9 | 13,1 | — | — |
+|  | cp | 3,38 | 3,34–3,59 | 102 | 10 350 | 0,2 | 2,9 | 3,38 | 3,49 |
+|  | cp-sin-clonar | 10,28 | 10,10–11,06 | 33 | 3 404 | 0,5 | 5,9 | 10,17 | 11,11 |
+|  | rsync | 7,64 | 7,52–7,69 | 45 | 4 583 | 1,4 | 7,7 | 7,54 | 8,87 |
+|  | xcp | 1,55 | 1,53–1,60 | 222 | 22 593 | 0,5 | 4,7 | 1,67 | 1,77 |
+|  | fcp | 1,36 | 1,28–1,43 | 253 | 25 778 | 0,4 | 5,6 | 1,37 | 1,84 |
+
+**Observaciones**
+
+1. **La sincronización agrupada era la palanca.** Con muchos ficheros Copyza pasa de 764 a ~8 200 ficheros/s en `pequenos` (×10,8), de 900 a 6 000-10 500 en `codigo` y de 941 a ~8 700 en `mezcla` (×9,3). `copyza-fichero` (`--sincronizacion fichero`, el comportamiento de la Fase 1) sigue en 818/s, 853/s y 935/s: la misma cifra de entonces. En `mezcla` y `codigo` (tanda tranquila) Copyza ya empata con `cp`, que clona con un hilo y sin sincronizar ni verificar.
+2. **Anomalía sin explicar: la verificación normal cuesta un 55 % en `pequenos` aunque todo se clona.** Clonando no se relee nada, y aun así `copyza` tarda 12,1-12,2 s y `copyza-sin-verificar` 7,6-7,8 s, en las dos tandas, con la misma CPU (3-4 s de usuario, 33-35 s de sistema): el tiempo de más es espera, no trabajo. `copyza-verificar-completa`, que sí relee, tardó menos (9,3 s). En `codigo` la diferencia salió en la tanda completa (5,8 frente a 3,8 s) y no en la tranquila (3,33 frente a 3,23 s). Hipótesis (sin comprobar): con verificación, el verificador espera al `syncfs` de cada grupo antes de renombrar y la tubería se para entre grupos. Queda para la Fase 6 o un paquete propio; con `--verificar=ninguna` Copyza ya hace 12 900-13 200/s, por encima de `cp` (11 000-11 300/s).
+3. **xcp y fcp siguen siendo el doble de rápidos con ficheros pequeños** (22 500 y 26 800/s en `pequenos`, 22 600 y 25 800/s en `codigo`): escriben el nombre final directamente, sin temporal, renombrado, verificación ni `fsync`. El techo de Copyza en este Btrfs, sin ningún `fsync`, es de unos 13 000/s ([07-camino-por-fichero](investigacion/07-camino-por-fichero.md)): Btrfs creando, clonando y renombrando. La palanca siguiente (temporal sin nombre, `O_TMPFILE` + `linkat`) está en la Fase 6 del plan. La tanda completa muestra cuánto pesa la carga: fcp hizo 11 100/s en `pequenos` (rango 7,0-9,7 s) frente a 26 800/s en la tranquila.
+4. **Camino de datos propio** (`--estrategia flujo`, nuevo en esta fase): 7 550-7 900 ficheros/s en `pequenos`, **1,3-1,5× rsync** (5 400-5 800/s) y 1,9-2,3× `cp-sin-clonar`, pero por debajo de la meta de 8 400/s (90-94 %). En `codigo`, 4 800-5 100/s frente a 4 500-4 600 de rsync (1,1×). Con ficheros grandes manda el disco: `grandes`, `video` y `mezcla` van de 13 a 57 s con rangos de 3-4× para todos los que copian datos, y ninguna diferencia entre Copyza, `cp-sin-clonar` y rsync es significativa aquí. Las medidas fiables del flujo con ficheros grandes son las de tmpfs del §5.G de [fase2](diseno/fase2.md) (`grandes` 2,46 s, el 57 % de `dd` leyendo).
+5. **La verificación normal en el flujo cuesta poco**: `copyza-sin-clonar` frente a `copyza-flujo-sin-verificar` es +4 % en `pequenos` (13,24 frente a 12,72 s), +2-9 % en `codigo` y dentro del ruido en `mezcla` (en las dos tandas sale con signo contrario). Cumple el ≤ 15 % del §2. A cambio, la CPU de usuario sube de 4,1 a 6,3 s en `pequenos` y de 1 a 9,6 s en `mezcla` (el BLAKE3 de la relectura).
+6. **Verificación completa**, con el hash repartido y la relectura con bloques de 8 MiB: `grandes` 2,97 s (6,13 en la Fase 1), `video` 3,12 s (4,21) y `mezcla` 5,59 s (14,57).
+7. **CPU**: clonando `pequenos`, Copyza gasta 33 s de sistema frente a 7,7 de `cp` y 13,5-15 de xcp y fcp (8 hilos, temporal, renombrado y `syncfs`), y 3-4 s de usuario frente a 0,6. En el flujo, el usuario es el hash (6,3 s con verificación, 4,1 sin ella).
+8. **El coste fijo con pocos ficheros subió**: `video` (30 ficheros clonados) tarda 0,43 s frente a 0,18 s en la Fase 1 y 0,05-0,10 s de cp, xcp y fcp; `grandes`, 0,39 frente a 0,35 s. Probablemente el `syncfs` del volumen (vacía todo lo pendiente del sistema de ficheros, incluido lo que deja el borrado del destino anterior) cuesta más que 30 `fsync` sueltos; `copyza-fichero` hace 0,32 s. Es una diferencia de décimas, sin efecto con muchos ficheros.
+
+### Fase 2 en la CI (2026-12-21)
+
+Flujo manual «Comparativas» ([bench.yml](../.github/workflows/bench.yml)): copyza-bench con el corpus a **escala 0,1** (10 000 ficheros en `pequenos`, 3 500 en `codigo`) y 3 repeticiones, sobre el disco del runner y sobre volúmenes de otros sistemas de ficheros creados en el propio runner. Los runners son máquinas virtuales con discos compartidos: **solo valen las comparaciones dentro de la misma fila**, nunca las cifras absolutas, y las diferencias de menos del 20-30 % no son significativas. Run de referencia: [50739861771](https://github.com/Pep3M/copyza/actions/runs/50739861771) (commit 8f4dde2); los JSON y las tablas de cada volumen están en sus artefactos `bench-linux`, `bench-macos` y `bench-windows` (se borran a los 90 días), y los binarios de los tres sistemas, en `binarios-*`.
+
+- **Linux** (ubuntu-latest, núcleo 7.0 de Azure): ext4 del runner, e imágenes loop de 8 GiB con ext4, XFS (`reflink=1`), Btrfs, NTFS con el controlador del núcleo (`ntfs3`) y NTFS con `ntfs-3g` (FUSE). Caché vaciada con `drop_caches` (sudo).
+- **macOS** (macos-latest, arm64): APFS del runner e imágenes `hdiutil` APFS y HFS+ con registro. Caché vaciada con `purge`.
+- **Windows** (windows-latest): NTFS del runner y VHDX de 10 GiB en NTFS y **ReFS**. Caché caliente y **sin vaciar al disco al terminar**: copyza-bench no hace `sync` en Windows (ver la observación 3).
+
+`pequenos`, ficheros por segundo (mediana de 3):
+
+| Volumen | copyza | sin verificar | flujo | flujo sin verificar | `--sincronizacion fichero` | Referencias |
+|---|---:|---:|---:|---:|---:|---|
+| Linux, ext4 del runner | 3 463 | 6 006 | 3 523 | 6 047 | 2 160 | cp 3 372 · cp-sin-clonar 2 960 · rsync 3 759 |
+| Linux, ext4 (loop) | 6 795 | 8 670 | 6 810 | 8 599 | 1 922 | cp 7 741 · cp-sin-clonar 6 317 · rsync 6 984 |
+| Linux, XFS (loop) | 10 423 | 10 981 | 5 636 | 7 224 | 3 064 | cp 9 652 · cp-sin-clonar 4 976 · rsync 5 754 |
+| Linux, Btrfs (loop) | 9 631 | 9 645 | 5 766 | 6 679 | 804 | cp 12 563 · cp-sin-clonar 5 890 · rsync 6 551 |
+| Linux, NTFS `ntfs3` (loop) | 2 427 | 2 458 | 2 452 | 2 501 | 1 153 | cp 2 592 · cp-sin-clonar 2 439 · rsync 3 015 |
+| Linux, NTFS `ntfs-3g` (loop) | 443 | 491 | 433 | 459 | 444 | cp 1 170 · cp-sin-clonar 1 053 · rsync 1 227 |
+| macOS, APFS del runner | 3 332 | 3 659 | 1 260 | 3 631 | 1 525 | cp 2 776 · rsync 2 669 · ditto 2 377 |
+| macOS, APFS (`hdiutil`) | 3 454 | 3 498 | 69 | 1 421 | 112 | cp 1 868 · rsync 1 618 · ditto 1 869 |
+| macOS, HFS+ (`hdiutil`) | **falla** | 1 942 | **falla** | **falla** | **falla** | cp 2 271 · rsync 2 250 · ditto 2 410 |
+| Windows, NTFS del runner | 287 | 347 | 279 | 451 | 283 | Robocopy 3 619 · Robocopy `/MT:16` 6 455 |
+| Windows, NTFS (VHDX) | 157 | 224 | 180 | 242 | 182 | Robocopy 3 229 · Robocopy `/MT:16` 5 692 |
+| Windows, ReFS (VHDX) | 153 | 190 | 170 | 214 | 188 | Robocopy 2 109 · Robocopy `/MT:16` 4 016 |
+
+**Observaciones**
+
+1. **Linux**: en XFS y Btrfs, donde clona, Copyza va a la par de `cp` (10 400 frente a 9 700/s en XFS; 9 600 frente a 12 600/s en Btrfs) y la sincronización agrupada multiplica por 1,6-12 la velocidad frente a `--sincronizacion fichero`. Copiando datos (`flujo`, y ext4 y NTFS, que no clonan), Copyza empata con rsync y `cp-sin-clonar` (0,9-1,2×): en estos discos virtuales manda el disco, y **el ≥ 1,5× rsync del §2 no se ve aquí**. Con `ntfs-3g` Copyza es 2,6× más lento que `cp` y rsync, con y sin verificación: el coste por fichero de FUSE con 8 hilos; queda anotado, no es un caso prioritario (`ntfs3` del núcleo va a la par).
+2. **macOS**: en el APFS del runner Copyza clonando es 1,2× `cp` y 1,4× `ditto`. **La relectura sin caché es muy cara en macOS**: el flujo con verificación va a 1 260/s frente a 3 631/s sin ella en el disco del runner, y en una imagen `hdiutil` a 69/s frente a 1 421/s (`F_NOCACHE` + `msync` por fichero). La verificación completa clonando, igual (321/s frente a 3 454/s en la imagen). Merece un paquete propio antes de la Fase 3.
+3. **Windows: Copyza es 12-36 veces más lento que Robocopy con ficheros pequeños, y la comparación no es justa aún.** Robocopy copia `grandes` (400 MiB) en 0,01-0,14 s: deja los datos en la caché y copyza-bench, en Windows, no espera a que lleguen al disco (no hay `sync`), mientras que Copyza espera a que cada grupo llegue al disco antes de darlo por copiado. Eso explica una parte; la otra es que en Windows `copyza` y `--sincronizacion fichero` tardan lo mismo (287 frente a 283/s): la sincronización agrupada no tiene efecto ahí y Copyza paga un vaciado por fichero, además del antivirus del runner. Antes de medir el objetivo de §2 en la máquina del usuario hacen falta dos cosas: que copyza-bench vacíe la caché de escritura del volumen al terminar cada copia en Windows (`FlushFileBuffers` sobre el volumen, como administrador), y revisar la sincronización agrupada en Windows. Queda como casilla del plan.
+4. **ReFS clona**: primera prueba del clonado en ReFS (`FSCTL_DUPLICATE_EXTENTS_TO_FILE`), que quedó sin probar en la Fase 1. En el primer run ([50727877039](https://github.com/Pep3M/copyza/actions/runs/50727877039)) `grandes` se copió en 0,12 s y `video` en 0,10 s frente a 3,2 y 2,7 s por flujo; en el segundo, con más ruido, salió entre 1,7 y 6,6 s. Todas las copias pasaron la comprobación con BLAKE3.
+5. **HFS+ falla** (macOS, imagen `hdiutil` con `JHFS+`): todas las variantes de Copyza salvo `--verificar=ninguna` terminan con error en la lectura de cada fichero (`Inappropriate ioctl for device`, `ENOTTY`), y la variante sin verificar rechaza el nombre largo de `mezcla` («el nombre es demasiado largo») que `cp`, rsync y `ditto` sí copian. No se pierde nada (la copia acaba con error y sin nombres finales a medias), pero no copia. Probablemente es la lectura sin caché (`F_NOCACHE`/`F_FULLFSYNC` o `msync`) o la comprobación de nombres para HFS+; queda como casilla del plan, con este flujo para reproducirlo.
+6. **Orden físico en SSD** (criterio de F: igual y no más de un 3 % más lento): `copyza-orden-fisico` frente a `copyza-sin-orden-fisico` sale igual dentro del ruido en todos los volúmenes (p. ej., APFS del runner 2,71 frente a 2,65 s; XFS 0,93 frente a 1,19 s).
+
+### Objetivos del §2 al cerrar la Fase 2
+
+Estado: ✓ cumplido, **parcial**, ✗ no cumplido (con la causa) o **pendiente** (con lo que falta). Las medidas pendientes de las máquinas del usuario están en el [protocolo](benchmarks/protocolo.md).
+
+| Objetivo | Meta | Medida | Estado |
+|---|---|---|---|
+| Fichero grande SSD→SSD ≥ 95 % del límite del disco | Copia entre dos discos frente a `dd` con `oflag=direct` | Aquí no hay segundo disco: en el mismo Btrfs se clona (0,39 s para 4 GiB). Con `--estrategia flujo` en el mismo disco, Copyza no queda por debajo de `cp-sin-clonar` de forma significativa (ruido del QLC de 3-4×; §5.G: ≥ `cp` en `grandes` y `video` con mediana de 5) | **Pendiente**: máquina del usuario, caso 1 del protocolo |
+| 100 000 pequeños en NVMe ≥ 1,5× Robocopy `/MT` y FastCopy | Windows | En la CI (escala 0,1), Copyza es **12-36 veces más lento** que Robocopy en `pequenos`, con una comparación aún injusta (Robocopy sin vaciar al disco; «Fase 2 en la CI», observación 3) | **✗ en la CI**. La medida definitiva, pendiente en la máquina Windows del usuario (casos 4 y 6), después de corregir copyza-bench y la sincronización en Windows |
+| 100 000 pequeños copiando datos ≥ 1,5× el mejor que copie datos | ≥ 8 400/s aquí con `--estrategia flujo`; ≥ 1,5× rsync en ext4/XFS | 7 550-7 900/s aquí (1,3-1,5× rsync, 90-94 % de la meta). En la CI (escala 0,1), 0,9-1,2× rsync en ext4 y XFS. | **Parcial** |
+| Clonar siempre que se pueda, y deprisa | `pequenos` ≥ 20 000/s; mínimo 11 400/s (igualar a `cp`) | 8 200-8 300/s con la verificación normal (por defecto); 12 900-13 200/s con `--verificar=ninguna`. Techo de Btrfs sin `fsync`: ~13 000/s | **Parcial**: el mínimo solo sin verificar (observación 2); la meta de 20 000/s, ✗ (techo de Btrfs con temporal y renombrado) |
+| Muchos ficheros en HDD ≥ 2× TeraCopy (en Linux, ≥ 2× rsync) | HDD | Sin HDD aquí ni en la CI | **Pendiente**: máquina del usuario, caso 2 |
+| Copia + verificación: verificación normal ≤ 15 % sobre `--verificar=ninguna` en el flujo | `pequenos` y `mezcla` con `--estrategia flujo` | +4 % en `pequenos`; en `mezcla`, dentro del ruido | ✓ |
+| Cero pérdidas de datos | Batería de integridad en verde | En verde en las tres plataformas en cada paquete (A-H); ninguna copia de las tandas falló la verificación en Linux, Windows ni APFS. En HFS+ (CI de macOS) Copyza **falla con error** en vez de copiar (ver «Fase 2 en la CI»): no pierde datos, pero no copia | ✓ (con el fallo de HFS+ abierto) |
+
+Criterios de los paquetes que quedaron sin cumplir o sin medir (detalle en §5 de [fase2](diseno/fase2.md) y en [07-camino-por-fichero](investigacion/07-camino-por-fichero.md)):
+
+| Paquete | Criterio | Estado |
+|---|---|---|
+| A | `pequenos` clonando ≥ 11 400/s y `mezcla` ≥ 6 900/s | **Parcial**: `mezcla` 8 600-8 750/s ✓; `pequenos` 8 200-8 300/s por defecto (✗), 12 900-13 200/s sin verificar (✓) |
+| A | `--estrategia flujo` ≥ 8 400/s en `pequenos` | ✗ 7 550-7 900/s |
+| E | `pequenos` ≥ 20 000/s y `codigo` ≥ 18 000/s clonando | ✗ ~13 000 y ~10 500/s: techo de Btrfs |
+| E | ≤ 12 llamadas al sistema por fichero clonado | ✓ 11,9 en Btrfs |
+| E | io_uring solo con ≥ 10 % de mejora | ✓ medido y descartado (≤ 4,6 %) |
+| F | Orden físico ≥ 1,5× en `pequenos` desde un HDD | **Pendiente**: máquina del usuario, caso 2 |
+| G | Hacia tmpfs, ≥ 90 % de `dd` en `grandes` | ✗ 57 % (la copia sola, 70-80 %) |
+| G | Aviso de caída de velocidad una vez en el QLC | ✓ aquí; **pendiente** en un USB real (caso 3) |
+| H | Otro lector conserva ≥ 70 % de su velocidad con `--discreto` | ✗ 51-69 % aquí (kyber, NVMe); **pendiente** con HDD (caso 5) |
+| D | Dos tareas sobre el mismo HDD se encadenan | ✓ con dobles en los tests; **pendiente** con un HDD real (caso 2) |

@@ -258,7 +258,10 @@ fn diez_mil_ficheros_nativo_linux() {
         10_000,
     );
     eprintln!("{} en {} ms", c.ver(), c.ms.load(Ordering::SeqCst));
-    comprobar_agrupada(&c, 10);
+    // La misma cota que con los dobles: en el runner arm64 de la CI la copia
+    // tardó 4,8 s y salieron 11 grupos (cierre por tiempo, no por ficheros).
+    let ms = c.ms.load(Ordering::SeqCst);
+    comprobar_agrupada(&c, 10.max(2 * ms.div_ceil(250) + 2));
 }
 
 /// Con el sistema nativo de macOS: `fsync` normal por fichero y un

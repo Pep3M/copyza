@@ -278,8 +278,21 @@ fn vaciar_cache(metodo: MetodoCache, origen: &Path) {
     let _ = origen;
 }
 
+/// Ruta como texto para la línea de órdenes. En Windows, `canonicalize` devuelve
+/// rutas `\\?\C:\…` que Robocopy, FastCopy o TeraCopy no siempre aceptan: se
+/// quita el prefijo (todas manejan rutas largas por su cuenta).
 fn texto_ruta(p: &Path) -> String {
-    p.to_string_lossy().into_owned()
+    sin_prefijo_literal(&p.to_string_lossy())
+}
+
+fn sin_prefijo_literal(s: &str) -> String {
+    if let Some(resto) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{resto}")
+    } else if let Some(resto) = s.strip_prefix(r"\\?\") {
+        resto.to_owned()
+    } else {
+        s.to_owned()
+    }
 }
 
 /// Ejecuta la herramienta y devuelve el tiempo (con el `sync` final si se
@@ -601,6 +614,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rutas_sin_prefijo_literal() {
+        assert_eq!(sin_prefijo_literal(r"\\?\C:\a\b"), r"C:\a\b");
+        assert_eq!(sin_prefijo_literal(r"\\?\UNC\srv\c"), r"\\srv\c");
+        assert_eq!(sin_prefijo_literal("/home/x"), "/home/x");
+    }
+
+    #[test]
     fn el_catalogo_incluido_es_valido() {
         let c: Catalogo = toml::from_str(CATALOGO).unwrap();
         assert!(c.herramienta.len() >= 10);
@@ -630,6 +650,8 @@ mod tests {
         assert!(sin_verificar.contains("--estrategia flujo"));
         assert!(sin_verificar.contains("--verificar=ninguna"));
         assert!(comando("copyza-fichero").contains("--sincronizacion fichero"));
+        assert!(comando("copyza-orden-fisico").contains("--orden-fisico si"));
+        assert!(comando("copyza-sin-orden-fisico").contains("--orden-fisico no"));
     }
 
     #[cfg(unix)]
