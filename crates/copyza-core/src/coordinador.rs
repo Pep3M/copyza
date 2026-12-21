@@ -961,6 +961,11 @@ fn coordinar(
         (simular && estado_final == EstadoTarea::Terminada).then(|| *bloquear(&ctx.vista_previa));
     let mando = Arc::clone(&ctx.mando);
     drop(ctx);
+    // --- I: historial ---
+    if !simular && !abortado {
+        crate::historial::anotar_tarea(&prep, &informe, diario.as_deref());
+    }
+    // --- fin I ---
     // Terminada sin errores: el diario ya no hace falta. Con errores se
     // conserva (estado `terminada`, no se lista como pendiente).
     if let Some(d) = diario {

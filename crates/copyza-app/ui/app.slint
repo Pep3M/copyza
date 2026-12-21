@@ -8,6 +8,11 @@ import { Tema, Esquema, Boton, BarraProgreso, Cifra, Dato, Tarjeta, Desplegar } 
 
 export { Tema, Esquema }
 
+// --- I: historial ---
+import { PanelHistorial } from "historial.slint";
+export { HistorialUi, FilaHistorialUi, DatoHistorialUi, VentanaHistorial } from "historial.slint";
+// --- fin I ---
+
 export component VentanaPrincipal inherits Window {
     title: hay-copia ? @tr("Copyza · {} %", porcentaje) : "Copyza";
     default-font-family: Tema.familia;

@@ -13,6 +13,8 @@
 //! - [`textos`]: catálogo de textos desde los códigos del motor.
 //! - [`grafico`]: historia de la velocidad de los últimos 60 s y su trazo.
 //! - [`ajustes`]: `ajustes.json`, que nunca impide arrancar.
+//! - [`historial`]: lista, búsqueda, detalle e informe en texto del
+//!   historial de copias.
 //!
 //! Todo se prueba sin pantalla y sin Slint; copyza-app solo traslada las
 //! instantáneas a sus modelos.
@@ -21,6 +23,7 @@ pub mod ajustes;
 pub mod estado;
 pub mod formato;
 pub mod grafico;
+pub mod historial;
 pub mod puente;
 pub mod restante;
 pub mod textos;

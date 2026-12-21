@@ -25,7 +25,10 @@ slint-build.workspace = true
 
 [dev-dependencies]
 i-slint-backend-testing.workspace = true
+# Tests del historial (paquete I): informes exportados y carpetas temporales.
+serde_json.workspace = true
 skrifa.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
