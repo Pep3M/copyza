@@ -10,6 +10,10 @@ export component BarraProgreso {
     in property <float> fraccion;
     in property <bool> pausada: false;
     in property <bool> con-error: false;
+    // Interpolar la anchura entre tics. Cuesta repintar a 60 fps sin parar
+    // durante toda la copia (medido en el paquete D: ~2 % de un núcleo con el
+    // renderizador por software), así que la tarjeta de copia no lo usa.
+    in property <bool> interpolar: true;
     in property <string> nombre: @tr("Progreso");
     // Lo que lee el lector de pantalla («42 %»).
     in property <string> valor-texto;
@@ -29,7 +33,7 @@ export component BarraProgreso {
             width: parent.width * clamp(root.fraccion, 0, 1);
             border-radius: parent.border-radius;
             background: root.con-error ? Tema.error : root.pausada ? Tema.texto-secundario : Tema.acento;
-            animate width { duration: Tema.rapido; easing: linear; }
+            animate width { duration: root.interpolar ? Tema.rapido : 0ms; easing: linear; }
             animate background { duration: Tema.medio; }
         }
     }

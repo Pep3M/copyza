@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Tarjeta de una copia con los cuatro niveles de información (fase3 §4.2):
+//
+//   0 · Mínimo     barra, tiempo restante, pausa y cancelar
+//   1 · Normal     + velocidad, ficheros x de y, fichero actual, verificación
+//                    y avisos
+//   2 · Detallado  + gráfico de 60 s, qué limita, estrategia en una frase,
+//                    discos y sistemas de ficheros, cola por disco
+//   3 · Motor      + colas internas, ejecutores y verificadores, sincronización
+//                    pendiente y «Exportar eventos (JSON)»
+//
+// Todo lo que enseña sale de `TarjetaUi`, que Rust rellena desde la
+// instantánea del puente (src/ventana.rs). Rust calcula todos los textos con
+// cualquier nivel; el nivel solo decide qué se instancia, así que cambiarlo
+// no espera al siguiente tic.
+
+import { Tema, Boton, BarraProgreso, Cifra, Dato, Tarjeta, GraficoVelocidad, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+
+// Una pareja etiqueta-valor del nivel 3.
+export struct DatoUi {
+    etiqueta: string,
+    valor: string,
+}
+
+export struct TarjetaUi {
+    // Identificador de la tarea (16 cifras hexadecimales).
+    id: string,
+    // Cambia con cada cambio de la tarea; Rust solo reescribe las filas cuya
+    // generación cambió.
+    generacion: int,
+    // Nivel abierto: 0 a 3.
+    nivel: int,
+
+    // --- Nivel 0 ---
+    titulo: string,
+    // Lo que dice el lector de pantalla de la tarjeta entera.
+    nombre-accesible: string,
+    // «Copiando», «En pausa», «En cola: esperando al disco HDD»…
+    estado: string,
+    porcentaje: string,
+    // «42 %» para el lector de pantalla.
+    valor-barra: string,
+    // «12 min», «al menos 3 min», «calculando…»; vacío si no cuenta.
+    restante: string,
+    pausada: bool,
+    en-cola: bool,
+    terminada: bool,
+    con-error: bool,
+    // Se puede pausar o reanudar (no en cola, ni cancelando, ni terminada).
+    pausable: bool,
+    cancelable: bool,
+
+    // --- Nivel 1 ---
+    velocidad: string,
+    ficheros: string,
+    fichero-actual: string,
+    verificacion: string,
+    // Último aviso, si lo hay.
+    aviso: string,
+    // «2 errores · 3 conflictos sin decidir»; vacío si no hay.
+    problemas: string,
+    errores: int,
+    conflictos: int,
+
+    // --- Nivel 2 ---
+    limita: string,
+    estrategia: string,
+    disco-origen: string,
+    disco-destino: string,
+    cola: string,
+    grafico-linea: string,
+    grafico-area: string,
+    grafico-escala: string,
+    grafico-descripcion: string,
+
+    // --- Nivel 3 ---
+    motor: [DatoUi],
+    // Resultado de «Exportar eventos»: la ruta del fichero o el error.
+    exportado: string,
+}
+
+// Selector del nivel: cuatro botones, el elegido marcado.
+component BotonNivel {
+    in property <string> texto;
+    in property <string> nombre;
+    in property <bool> elegido;
+    callback pulsado();
+
+    height: 28px;
+    min-width: 28px;
+    accessible-role: button;
+    accessible-label: nombre;
+    accessible-checkable: true;
+    accessible-checked: elegido;
+    accessible-action-default => { pulsado(); }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.pulsado();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tema.radio-pequeno;
+            background: root.elegido ? Tema.acento-suave : area.has-hover ? Tema.superficie-encima : transparent;
+            border-width: foco.has-focus ? 2px : 0px;
+            border-color: Tema.foco;
+            Text {
+                text: root.texto;
+                color: root.elegido ? Tema.acento : Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                font-weight: Tema.peso-semi;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.pulsado(); }
+        }
+    }
+}
+
+component SelectorNivel {
+    in property <int> nivel;
+    callback elegir(int);
+
+    accessible-role: groupbox;
+    accessible-label: @tr("Nivel de detalle");
+
+    HorizontalLayout {
+        spacing: 2px;
+        alignment: start;
+        BotonNivel { texto: "0"; nombre: @tr("Nivel mínimo"); elegido: root.nivel == 0; pulsado => { root.elegir(0); } }
+        BotonNivel { texto: "1"; nombre: @tr("Nivel normal"); elegido: root.nivel == 1; pulsado => { root.elegir(1); } }
+        BotonNivel { texto: "2"; nombre: @tr("Nivel detallado"); elegido: root.nivel == 2; pulsado => { root.elegir(2); } }
+        BotonNivel { texto: "3"; nombre: @tr("Nivel del motor"); elegido: root.nivel == 3; pulsado => { root.elegir(3); } }
+    }
+}
+
+// Una línea «Etiqueta: valor» de los niveles 2 y 3.
+component Linea {
+    in property <string> etiqueta;
+    in property <string> valor;
+
+    accessible-role: text;
+    accessible-label: etiqueta + ": " + valor;
+
+    HorizontalLayout {
+        spacing: Tema.e2;
+        Text {
+            text: root.etiqueta;
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-pequeno;
+            min-width: 120px;
+            max-width: 160px;
+            horizontal-stretch: 0;
+        }
+        Text {
+            text: root.valor;
+            color: Tema.texto;
+            font-family: Tema.familia;
+            font-size: Tema.texto-pequeno;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+export component TarjetaCopia {
+    in property <TarjetaUi> t;
+    // La fracción de la barra va aparte de `t`: cambia en cada tic y así no
+    // obliga a repintar toda la tarjeta (fase3 §1, CPU de la interfaz).
+    in property <float> fraccion;
+
+    callback pausar(string);
+    callback cancelar(string);
+    callback cerrar(string);
+    callback nivel(string, int);
+    callback exportar(string);
+    // --- E: conflictos (abrir el panel de la tarjeta) ---
+
+    accessible-role: groupbox;
+    accessible-label: t.nombre-accesible;
+
+    // Atajos sobre la tarjeta con el foco (fase3 §4.4): Ctrl+1 … Ctrl+4 para
+    // el nivel, Espacio para pausar o reanudar y Supr para cancelar.
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control && !e.modifiers.alt) {
+                if (e.text == "1") { root.nivel(root.t.id, 0); return accept; }
+                if (e.text == "2") { root.nivel(root.t.id, 1); return accept; }
+                if (e.text == "3") { root.nivel(root.t.id, 2); return accept; }
+                if (e.text == "4") { root.nivel(root.t.id, 3); return accept; }
+                return reject;
+            }
+            if (e.text == " " && root.t.pausable) {
+                root.pausar(root.t.id);
+                return accept;
+            }
+            if (e.text == Key.Delete && root.t.cancelable) {
+                root.cancelar(root.t.id);
+                return accept;
+            }
+            reject
+        }
+
+        Tarjeta {
+            // Todo el ancho de la lista (fuera de un layout, iría centrada con
+            // su anchura preferida).
+            width: parent.width;
+            titulo: root.t.nombre-accesible;
+            desplegable: false;
+
+            // --- Nivel 0: título, porcentaje, barra y tiempo restante ---
+            HorizontalLayout {
+                spacing: Tema.e3;
+                Text {
+                    text: root.t.titulo;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-grande;
+                    font-weight: Tema.peso-semi;
+                    overflow: elide;
+                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    vertical-alignment: bottom;
+                    horizontal-stretch: 1;
+                }
+                Cifra {
+                    valor: root.t.porcentaje;
+                    unidad: "%";
+                    tamano: Tema.cifra-grande;
+                    alineacion: right;
+                }
+            }
+
+            BarraProgreso {
+                nombre: @tr("Progreso de la copia");
+                fraccion: root.fraccion;
+                // Sin interpolar: a 10 tics por segundo el salto es pequeño y
+                // la animación obligaba a repintar sin parar (fase3 §1: nivel 1
+                // ≤ 2 % de CPU).
+                interpolar: false;
+                pausada: root.t.pausada || root.t.en-cola;
+                con-error: root.t.con-error;
+                valor-texto: root.t.valor-barra;
+            }
+
+            HorizontalLayout {
+                spacing: Tema.e3;
+                Text {
+                    text: root.t.estado;
+                    color: root.t.con-error ? Tema.error : Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    overflow: elide;
+                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    accessible-role: text;
+                    accessible-label: @tr("Estado: {}", root.t.estado);
+                }
+                if root.t.restante != "": Text {
+                    text: root.t.restante;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    font-weight: Tema.peso-semi;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    accessible-role: text;
+                    accessible-label: @tr("Tiempo restante: {}", root.t.restante);
+                }
+            }
+
+            // --- Nivel 1 ---
+            if root.t.nivel >= 1: VerticalLayout {
+                spacing: Tema.e3;
+                HorizontalLayout {
+                    spacing: Tema.e3;
+                    Dato {
+                        etiqueta: @tr("Velocidad");
+                        valor: root.t.velocidad;
+                        horizontal-stretch: 1;
+                    }
+                    Dato {
+                        etiqueta: @tr("Ficheros");
+                        valor: root.t.ficheros;
+                        horizontal-stretch: 2;
+                    }
+                }
+                if root.t.fichero-actual != "": Text {
+                    text: root.t.fichero-actual;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    overflow: elide;
+                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    accessible-role: text;
+                    accessible-label: @tr("Fichero actual: {}", root.t.fichero-actual);
+                }
+                if root.t.verificacion != "": Text {
+                    text: root.t.verificacion;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    accessible-role: text;
+                    accessible-label: root.t.verificacion;
+                }
+                if root.t.aviso != "": AvisoEnLinea {
+                    tipo: TipoAvisoUi.aviso;
+                    texto: root.t.aviso;
+                }
+                if root.t.problemas != "": AvisoEnLinea {
+                    tipo: root.t.errores > 0 ? TipoAvisoUi.error : TipoAvisoUi.aviso;
+                    texto: root.t.problemas;
+                }
+                // --- E: conflictos (resumen y panel dentro de la tarjeta) ---
+            }
+
+            // --- Nivel 2 ---
+            if root.t.nivel >= 2: VerticalLayout {
+                spacing: Tema.e2;
+                GraficoVelocidad {
+                    height: 96px;
+                    linea: root.t.grafico-linea;
+                    area: root.t.grafico-area;
+                    descripcion: root.t.grafico-descripcion;
+                }
+                if root.t.grafico-escala != "": Text {
+                    text: root.t.grafico-escala;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    horizontal-alignment: right;
+                    accessible-role: none;
+                }
+                Linea { etiqueta: @tr("Qué limita"); valor: root.t.limita; }
+                Linea { etiqueta: @tr("Estrategia"); valor: root.t.estrategia; }
+                Linea { etiqueta: @tr("Origen"); valor: root.t.disco-origen; }
+                Linea { etiqueta: @tr("Destino"); valor: root.t.disco-destino; }
+                if root.t.cola != "": Linea { etiqueta: @tr("Cola por disco"); valor: root.t.cola; }
+            }
+
+            // --- Nivel 3 ---
+            if root.t.nivel >= 3: VerticalLayout {
+                spacing: Tema.e1;
+                for d in root.t.motor: Linea { etiqueta: d.etiqueta; valor: d.valor; }
+                HorizontalLayout {
+                    padding-top: Tema.e2;
+                    alignment: start;
+                    Boton {
+                        texto: @tr("Exportar eventos (JSON)");
+                        pulsado => { root.exportar(root.t.id); }
+                    }
+                }
+                if root.t.exportado != "": Text {
+                    text: root.t.exportado;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    // Lleva una ruta, larga y sin espacios: en una línea y cortada
+                    // (con el texto entero para el lector de pantalla), porque
+                    // partida desbarataba la disposición de la tarjeta.
+                    overflow: elide;
+                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    accessible-role: text;
+                    accessible-label: root.t.exportado;
+                }
+            }
+
+            // --- Pie: nivel y órdenes ---
+            HorizontalLayout {
+                spacing: Tema.e2;
+                SelectorNivel {
+                    nivel: root.t.nivel;
+                    horizontal-stretch: 1;
+                    elegir(n) => { root.nivel(root.t.id, n); }
+                }
+                if root.t.pausable: Boton {
+                    texto: root.t.pausada ? @tr("Reanudar") : @tr("Pausar");
+                    pulsado => { root.pausar(root.t.id); }
+                }
+                if root.t.cancelable: Boton {
+                    texto: @tr("Cancelar");
+                    pulsado => { root.cancelar(root.t.id); }
+                }
+                if root.t.terminada: Boton {
+                    texto: @tr("Cerrar");
+                    nombre: @tr("Cerrar la tarjeta");
+                    pulsado => { root.cerrar(root.t.id); }
+                }
+            }
+        }
+    }
+}

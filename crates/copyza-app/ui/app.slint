@@ -1,49 +1,120 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Ventana principal de Copyza. Esqueleto del paquete A de la Fase 3: una
-// tarjeta de copia con el nivel 1 y la zona vacía. El paquete D la convierte
-// en la lista de tarjetas con los niveles 0 a 3 (fase3 §7.D).
+// Ventana principal de Copyza (fase3 §2.4 y §4.2): una cabecera con «pausar
+// todas» y «cancelar todas», la lista de tarjetas de copia (ui/copia.slint) y,
+// sin copias, la zona para soltar y las copias pendientes de reanudar.
+//
+// Los paquetes E, F, G, H, I y J añaden aquí su import, sus propiedades y su
+// panel, cada uno en su sección marcada («// --- X: … ---»), sin tocar las
+// demás.
 
-import { Tema, Esquema, Boton, BarraProgreso, Cifra, Dato, Tarjeta, Desplegar } from "componentes/mod.slint";
-
-export { Tema, Esquema }
-
-// --- I: historial ---
+import { Tema, Esquema, Boton, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+import { ScrollView } from "std-widgets.slint";
+import { TarjetaCopia, TarjetaUi, DatoUi } from "copia.slint";
+// --- E: conflictos (import) ---
+// --- F: nueva copia, soltar, vista previa y atajos (import) ---
+// --- G: bandeja (import) ---
+// --- H: al terminar (import) ---
+// --- I: historial (import) ---
 import { PanelHistorial } from "historial.slint";
 export { HistorialUi, FilaHistorialUi, DatoHistorialUi, VentanaHistorial } from "historial.slint";
-// --- fin I ---
+// --- J: ajustes y perfiles (import) ---
+
+export { Tema, Esquema, TarjetaUi, DatoUi }
+
+// Una copia sin terminar de una sesión anterior (`pendientes()`).
+export struct PendienteUi {
+    // Ruta del diario.
+    ruta: string,
+    titulo: string,
+    detalle: string,
+}
 
 export component VentanaPrincipal inherits Window {
-    title: hay-copia ? @tr("Copyza · {} %", porcentaje) : "Copyza";
+    title: tarjetas.length == 0 ? "Copyza" : @tr("Copyza · {}", titulo-progreso);
     default-font-family: Tema.familia;
     background: Tema.fondo;
     preferred-width: 520px;
+    preferred-height: tarjetas.length == 0 ? 280px : 420px;
     min-width: 360px;
     min-height: 200px;
 
-    // --- Estado de la copia (lo escribe Rust desde la instantánea del puente) ---
-    in property <bool> hay-copia: false;
-    in property <string> titulo-copia;
-    in property <float> fraccion;
-    in property <string> porcentaje: "0";
-    in property <string> velocidad: "—";
-    in property <string> unidad-velocidad;
-    in property <string> ficheros: "—";
-    in property <string> restante: @tr("calculando…");
-    in property <string> fichero-actual;
-    in property <bool> pausada: false;
-    in-out property <bool> detalle: false;
+    // --- Estado (lo escribe Rust desde la instantánea del puente) ---
+    in property <[TarjetaUi]> tarjetas;
+    // Fracción de la barra de cada tarjeta, en el mismo orden (va aparte para
+    // que un tic que solo mueve la barra no repinte la tarjeta entera).
+    in property <[float]> fracciones;
+    in property <[PendienteUi]> pendientes;
+    // Progreso de todas para el título: «42 %».
+    in property <string> titulo-progreso;
+    // «2 copias · 1,2 GB de 3,4 GB».
+    in property <string> resumen;
+    // `true` si todas las copias que se pueden pausar están en pausa.
+    in property <bool> todas-pausadas: false;
+    // Hay alguna copia que se puede pausar o cancelar.
+    in property <bool> hay-activas: false;
+    // Aviso de la ventana (una copia que no pudo empezar…); vacío si no hay.
+    in-out property <string> aviso;
 
-    callback pausar();
-    callback cancelar();
+    // --- Órdenes de las tarjetas (las atiende src/app.rs) ---
+    callback pausar(string);
+    callback cancelar(string);
+    callback cerrar(string);
+    callback nivel(string, int);
+    callback exportar(string);
+    callback pausar-todas();
+    callback cancelar-todas();
+    callback reanudar-pendiente(string);
+    callback descartar-pendiente(string);
+    // --- E: conflictos (propiedades y callbacks) ---
+    // --- F: nueva copia, soltar, vista previa y atajos (propiedades y callbacks) ---
+    // --- G: bandeja (propiedades y callbacks) ---
+    // --- H: al terminar (propiedades y callbacks) ---
+    // --- I: historial (propiedades y callbacks) ---
+    in-out property <bool> historial-abierto: false;
+    callback abrir-historial();
+    // --- J: ajustes y perfiles (propiedades y callbacks) ---
 
     VerticalLayout {
         padding: Tema.e5;
         spacing: Tema.e4;
-        alignment: start;
 
-        if !root.hay-copia: Rectangle {
-            height: 160px;
+        // --- Cabecera: con más de una copia, el total y las órdenes para todas ---
+        if root.tarjetas.length > 1: HorizontalLayout {
+            spacing: Tema.e2;
+            Text {
+                text: root.resumen;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                overflow: elide;
+                // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                min-width: 0px;
+                preferred-width: 0px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                accessible-role: text;
+                accessible-label: root.resumen;
+            }
+            if root.hay-activas: Boton {
+                texto: root.todas-pausadas ? @tr("Reanudar todas") : @tr("Pausar todas");
+                pulsado => { root.pausar-todas(); }
+            }
+            if root.hay-activas: Boton {
+                texto: @tr("Cancelar todas");
+                pulsado => { root.cancelar-todas(); }
+            }
+        }
+
+        if root.aviso != "": AvisoEnLinea {
+            tipo: TipoAvisoUi.error;
+            texto: root.aviso;
+        }
+
+        // --- Sin copias: zona para soltar ---
+        if root.tarjetas.length == 0: Rectangle {
+            height: 140px;
             border-radius: Tema.radio-grande;
             border-width: 1px;
             border-color: Tema.borde;
@@ -57,73 +128,118 @@ export component VentanaPrincipal inherits Window {
                 vertical-alignment: center;
             }
         }
+        // --- F: nueva copia (zona para soltar y panel) ---
+        // --- J: destinos favoritos en la zona vacía ---
 
-        if root.hay-copia: Tarjeta {
-            titulo: root.titulo-copia;
-            desplegada: root.detalle;
-
-            HorizontalLayout {
-                spacing: Tema.e3;
-                Text {
-                    text: root.titulo-copia;
-                    color: Tema.texto;
-                    font-size: Tema.texto-grande;
-                    font-weight: Tema.peso-semi;
-                    overflow: elide;
-                    vertical-alignment: bottom;
-                    horizontal-stretch: 1;
-                }
-                Cifra {
-                    valor: root.porcentaje;
-                    unidad: "%";
-                    tamano: Tema.cifra-grande;
-                    alineacion: right;
-                }
-            }
-
-            BarraProgreso {
-                nombre: @tr("Progreso de la copia");
-                fraccion: root.fraccion;
-                pausada: root.pausada;
-                valor-texto: root.porcentaje + " %";
-            }
-
-            HorizontalLayout {
-                spacing: Tema.e3;
-                Dato {
-                    etiqueta: @tr("Velocidad");
-                    valor: root.pausada ? @tr("en pausa") : root.velocidad;
-                    unidad: root.pausada ? "" : root.unidad-velocidad;
-                    horizontal-stretch: 1;
-                }
-                Dato { etiqueta: @tr("Ficheros"); valor: root.ficheros; horizontal-stretch: 1; }
-                Dato { etiqueta: @tr("Tiempo restante"); valor: root.restante; horizontal-stretch: 1; }
-            }
-
+        // --- Copias pendientes de reanudar (diarios de sesiones anteriores) ---
+        if root.pendientes.length > 0: VerticalLayout {
+            spacing: Tema.e2;
+            accessible-role: list;
+            accessible-label: @tr("Copias sin terminar");
             Text {
-                text: root.fichero-actual;
-                color: Tema.texto-secundario;
-                font-size: Tema.texto-pequeno;
-                overflow: elide;
-                accessible-role: text;
-                accessible-label: @tr("Fichero actual: {}", root.fichero-actual);
+                text: @tr("Copias sin terminar");
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                font-weight: Tema.peso-semi;
             }
-
-            HorizontalLayout {
-                spacing: Tema.e2;
-                Desplegar {
-                    desplegada <=> root.detalle;
-                    horizontal-stretch: 1;
-                }
-                Boton {
-                    texto: root.pausada ? @tr("Reanudar") : @tr("Pausar");
-                    pulsado => { root.pausar(); }
-                }
-                Boton {
-                    texto: @tr("Cancelar");
-                    pulsado => { root.cancelar(); }
+            for p in root.pendientes: Rectangle {
+                border-radius: Tema.radio;
+                background: Tema.superficie;
+                border-width: 1px;
+                border-color: Tema.borde;
+                accessible-role: groupbox;
+                accessible-label: p.titulo;
+                HorizontalLayout {
+                    padding: Tema.e3;
+                    spacing: Tema.e2;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: p.titulo;
+                            color: Tema.texto;
+                            font-family: Tema.familia;
+                            font-size: Tema.texto-normal;
+                            overflow: elide;
+                            // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                            // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                            min-width: 0px;
+                            preferred-width: 0px;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: p.detalle;
+                            color: Tema.texto-secundario;
+                            font-family: Tema.familia;
+                            font-size: Tema.texto-pequeno;
+                            overflow: elide;
+                            // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                            // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                            min-width: 0px;
+                            preferred-width: 0px;
+                            horizontal-stretch: 1;
+                            accessible-role: text;
+                            accessible-label: p.detalle;
+                        }
+                    }
+                    Boton {
+                        texto: @tr("Reanudar");
+                        nombre: @tr("Reanudar: {}", p.titulo);
+                        principal: true;
+                        pulsado => { root.reanudar-pendiente(p.ruta); }
+                    }
+                    Boton {
+                        texto: @tr("Descartar");
+                        nombre: @tr("Descartar: {}", p.titulo);
+                        pulsado => { root.descartar-pendiente(p.ruta); }
+                    }
                 }
             }
         }
+
+        // --- Lista de tarjetas ---
+        if root.tarjetas.length > 0: ScrollView {
+            vertical-stretch: 1;
+            // Solo se desplaza en vertical: las tarjetas miden lo que mide la
+            // ventana, y un texto largo (una ruta) se corta en vez de
+            // ensancharlas y dejar los botones fuera de la vista.
+            content-width: self.visible-width;
+            VerticalLayout {
+                width: parent.width;
+                spacing: Tema.e3;
+                alignment: start;
+                for t[i] in root.tarjetas: TarjetaCopia {
+                    t: t;
+                    fraccion: root.fracciones[i];
+                    pausar(id) => { root.pausar(id); }
+                    cancelar(id) => { root.cancelar(id); }
+                    cerrar(id) => { root.cerrar(id); }
+                    nivel(id, n) => { root.nivel(id, n); }
+                    exportar(id) => { root.exportar(id); }
+                    // --- E: conflictos (callbacks de la tarjeta) ---
+                }
+            }
+        }
+        // --- E: conflictos (panel) ---
+        // --- G: bandeja ---
+        // --- H: al terminar (cuenta atrás) ---
+        // --- I: historial (vista) ---
+        if !root.historial-abierto: HorizontalLayout {
+            alignment: end;
+            Boton {
+                texto: @tr("Historial");
+                pulsado => {
+                    root.historial-abierto = true;
+                    root.abrir-historial();
+                }
+            }
+        }
+        if root.historial-abierto: PanelHistorial {
+            vertical-stretch: 1;
+            min-height: 320px;
+            cerrar => { root.historial-abierto = false; }
+        }
+        // --- J: ajustes y perfiles (vista) ---
     }
 }
