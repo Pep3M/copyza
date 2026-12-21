@@ -26,6 +26,15 @@ on:
       repeticiones:
         description: "Repeticiones de cada medida (se publica la mediana)"
         default: "3"
+      sistemas:
+        description: "Sistemas que se miden, separados por espacios (linux macos windows)"
+        default: "linux macos windows"
+      conjuntos:
+        description: "Conjuntos del corpus, separados por espacios (vacío = todos)"
+        default: ""
+      herramientas:
+        description: "Herramientas del catálogo, separadas por espacios (vacío = todas las instaladas)"
+        default: ""
 
 permissions:
   contents: read
@@ -39,10 +48,13 @@ env:
   CARGO_INCREMENTAL: 0
   ESCALA: ${{ inputs.escala || '0.1' }}
   REPETICIONES: ${{ inputs.repeticiones || '3' }}
+  CONJUNTOS: ${{ inputs.conjuntos || '' }}
+  HERRAMIENTAS: ${{ inputs.herramientas || '' }}
 
 jobs:
   linux:
     name: bench (linux)
+    if: contains(inputs.sistemas || 'linux macos windows', 'linux')
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -71,16 +83,19 @@ jobs:
           uname -r | tee resultados/nucleo.txt
           { echo "## Linux (escala $ESCALA, $REPETICIONES repeticiones)"; echo; } >> "$GITHUB_STEP_SUMMARY"
           "$B" herramientas | tee resultados/herramientas.txt
+          # Selección opcional de conjuntos y herramientas (entradas del flujo).
+          SEL_CONJUNTOS=""; for c in $CONJUNTOS; do SEL_CONJUNTOS="$SEL_CONJUNTOS --conjunto $c"; done
+          SEL_HERRAMIENTAS=""; for h in $HERRAMIENTAS; do SEL_HERRAMIENTAS="$SEL_HERRAMIENTAS --herramienta $h"; done
 
           # medir <nombre> <carpeta>: corpus y copyza-bench dentro de <carpeta>.
           medir() {
             local nombre=$1 dir=$2
             echo "::group::$nombre"
             local r=0
-            "$B" corpus --dir "$dir/corpus" --escala "$ESCALA" || r=$?
+            "$B" corpus --dir "$dir/corpus" --escala "$ESCALA" $SEL_CONJUNTOS || r=$?
             if [ "$r" -eq 0 ]; then
               "$B" run --corpus "$dir/corpus" --destino "$dir/destino" \
-                --repeticiones "$REPETICIONES" --vaciar-cache --verificar \
+                --repeticiones "$REPETICIONES" $SEL_CONJUNTOS $SEL_HERRAMIENTAS --vaciar-cache --verificar \
                 --maquina "GitHub ubuntu-latest, $nombre" \
                 --salida "resultados/$nombre" > "resultados/$nombre.md" 2> "resultados/$nombre.log" || r=$?
             fi
@@ -148,6 +163,7 @@ jobs:
 
   macos:
     name: bench (macos)
+    if: contains(inputs.sistemas || 'linux macos windows', 'macos')
     runs-on: macos-latest
     timeout-minutes: 150
     steps:
@@ -168,15 +184,18 @@ jobs:
           sw_vers | tee resultados/sistema.txt
           { echo "## macOS (escala $ESCALA, $REPETICIONES repeticiones)"; echo; } >> "$GITHUB_STEP_SUMMARY"
           "$B" herramientas | tee resultados/herramientas.txt
+          # Selección opcional de conjuntos y herramientas (entradas del flujo).
+          SEL_CONJUNTOS=""; for c in $CONJUNTOS; do SEL_CONJUNTOS="$SEL_CONJUNTOS --conjunto $c"; done
+          SEL_HERRAMIENTAS=""; for h in $HERRAMIENTAS; do SEL_HERRAMIENTAS="$SEL_HERRAMIENTAS --herramienta $h"; done
 
           medir() {
             local nombre=$1 dir=$2
             echo "::group::$nombre"
             local r=0
-            "$B" corpus --dir "$dir/corpus" --escala "$ESCALA" || r=$?
+            "$B" corpus --dir "$dir/corpus" --escala "$ESCALA" $SEL_CONJUNTOS || r=$?
             if [ "$r" -eq 0 ]; then
               "$B" run --corpus "$dir/corpus" --destino "$dir/destino" \
-                --repeticiones "$REPETICIONES" --vaciar-cache --verificar \
+                --repeticiones "$REPETICIONES" $SEL_CONJUNTOS $SEL_HERRAMIENTAS --vaciar-cache --verificar \
                 --maquina "GitHub macos-latest, $nombre" \
                 --salida "resultados/$nombre" > "resultados/$nombre.md" 2> "resultados/$nombre.log" || r=$?
             fi
@@ -227,6 +246,7 @@ jobs:
 
   windows:
     name: bench (windows)
+    if: contains(inputs.sistemas || 'linux macos windows', 'windows')
     runs-on: windows-latest
     timeout-minutes: 150
     steps:
@@ -272,17 +292,30 @@ jobs:
           export PATH="$PWD/target/release:$PATH"
           B="$PWD/target/release/copyza-bench.exe"
           mkdir -p resultados
-          { echo "## Windows (escala $ESCALA, $REPETICIONES repeticiones, caché caliente)"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          # Caché de lectura caliente; la de escritura se vacía tras cada copia
+          # (FlushFileBuffers del volumen: el runner es administrador).
+          { echo "## Windows (escala $ESCALA, $REPETICIONES repeticiones, caché de lectura caliente, vaciado del volumen tras cada copia)"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          powershell -NoProfile -Command "Get-MpComputerStatus | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,OnAccessProtectionEnabled | Format-List" | tee resultados/defender.txt
           "$B" herramientas | tee resultados/herramientas.txt
+          # Selección opcional de conjuntos y herramientas (entradas del flujo).
+          SEL_CONJUNTOS=""; for c in $CONJUNTOS; do SEL_CONJUNTOS="$SEL_CONJUNTOS --conjunto $c"; done
+          SEL_HERRAMIENTAS=""; for h in $HERRAMIENTAS; do SEL_HERRAMIENTAS="$SEL_HERRAMIENTAS --herramienta $h"; done
 
           medir() {
             local nombre=$1 dir=$2
             echo "::group::$nombre"
             local r=0
-            "$B" corpus --dir "$dir/corpus" --escala "$ESCALA" || r=$?
+            "$B" corpus --dir "$dir/corpus" --escala "$ESCALA" $SEL_CONJUNTOS || r=$?
+            # Coste por fichero de cada operación del motor sobre pequenos
+            # (no cuenta para el resultado del run).
+            if [ "$r" -eq 0 ] && [ -d "$dir/corpus/pequenos" ]; then
+              "$B" perfil --origen "$dir/corpus/pequenos" --destino "$dir/perfil" --max 2000 \
+                > "resultados/$nombre-perfil.md" 2>&1 || echo "::warning::perfil falló en $nombre"
+              { echo "### $nombre: perfil por fichero"; echo; grep -E '^(\||###|Perfil)' "resultados/$nombre-perfil.md"; echo; } >> "$GITHUB_STEP_SUMMARY"
+            fi
             if [ "$r" -eq 0 ]; then
               "$B" run --corpus "$dir/corpus" --destino "$dir/destino" \
-                --repeticiones "$REPETICIONES" --verificar \
+                --repeticiones "$REPETICIONES" $SEL_CONJUNTOS $SEL_HERRAMIENTAS --verificar \
                 --maquina "GitHub windows-latest, $nombre" \
                 --salida "resultados/$nombre" > "resultados/$nombre.md" 2> "resultados/$nombre.log" || r=$?
             fi

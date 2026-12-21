@@ -1064,8 +1064,58 @@ pub(crate) fn sincronizacion_volumen(_ruta: &Path) -> crate::SincronizacionVolum
     crate::SincronizacionVolumen::No
 }
 
-pub(crate) fn sincronizar_volumen(_ruta: &Path) -> io::Result<()> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
+/// Nombre del volumen que contiene `ruta`, para abrirlo con `CreateFileW`:
+/// `\\?\Volume{GUID}` (sin la barra final, que CreateFile no acepta) o,
+/// si el volumen no tiene GUID, `\\.\C:`. Las unidades de red no tienen
+/// volumen local: `Unsupported`.
+fn nombre_de_volumen(ruta: &Path) -> io::Result<Vec<u16>> {
+    const DRIVE_REMOTE: u32 = 4;
+    // Sin el prefijo `\\?\` (como en `dispositivo/windows.rs`): así
+    // devuelve `C:\` o la carpeta del punto de montaje.
+    let w: Vec<u16> = std::path::absolute(ruta)?
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut raiz = vec![0u16; 1024];
+    // SAFETY: `w` termina en nulo y `raiz` tiene la capacidad que se pasa.
+    comprobar(unsafe { sf::GetVolumePathNameW(w.as_ptr(), raiz.as_mut_ptr(), 1024) })?;
+    // SAFETY: `raiz` es una cadena terminada en nulo.
+    if unsafe { sf::GetDriveTypeW(raiz.as_ptr()) } == DRIVE_REMOTE {
+        return Err(io::Error::from(io::ErrorKind::Unsupported));
+    }
+    let mut volumen = vec![0u16; 64];
+    // SAFETY: `raiz` termina en nulo y `volumen` tiene la capacidad que se pasa.
+    let ok =
+        unsafe { sf::GetVolumeNameForVolumeMountPointW(raiz.as_ptr(), volumen.as_mut_ptr(), 64) };
+    let mut nombre: Vec<u16> = if ok != 0 {
+        volumen.into_iter().take_while(|&c| c != 0).collect()
+    } else {
+        // Sin GUID (raro): `\\.\C:`. `raiz` es `\\?\C:\` o `C:\`.
+        let r: Vec<u16> = raiz.into_iter().take_while(|&c| c != 0).collect();
+        let texto = String::from_utf16_lossy(&r);
+        let letra = texto.trim_start_matches(r"\\?\").trim_end_matches('\\');
+        format!(r"\\.\{letra}").encode_utf16().collect()
+    };
+    while nombre.last() == Some(&u16::from(b'\\')) {
+        nombre.pop();
+    }
+    Ok(nombre)
+}
+
+/// `FlushFileBuffers` sobre el volumen: lleva al disco todo lo pendiente
+/// del volumen (datos y metadatos de todos los ficheros, también los ya
+/// cerrados, y el registro de NTFS) y vacía la caché del propio disco. Es
+/// lo que hacen `Write-VolumeCache` y `sync` de Sysinternals. Abrir el
+/// volumen con permiso de escritura exige ser administrador (con UAC, en
+/// una consola elevada): si no, `PermissionDenied`.
+pub(crate) fn sincronizar_volumen(ruta: &Path) -> io::Result<()> {
+    let nombre = nombre_de_volumen(ruta)?;
+    let volumen = OpenOptions::new()
+        .write(true)
+        .share_mode(sf::FILE_SHARE_READ | sf::FILE_SHARE_WRITE)
+        .open(PathBuf::from(OsString::from_wide(&nombre)))?;
+    volumen.sync_all()
 }
 
 /// `FlushFileBuffers` (exige abrir con permiso de escritura).

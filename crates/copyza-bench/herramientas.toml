@@ -47,6 +47,12 @@ sistemas = ["linux", "macos", "windows"]
 comando = ["copyza", "cp", "--sincronizacion", "fichero", "{origen}", "{destino}"]
 
 [[herramienta]]
+nombre = "copyza-sin-metadatos"
+descripcion = "Copyza sin copiar fechas, permisos, ACL, xattrs ni flujos alternativos (--sin-metadatos): el coste de los metadatos por diferencia con copyza"
+sistemas = ["linux", "macos", "windows"]
+comando = ["copyza", "cp", "--sin-metadatos", "{origen}", "{destino}"]
+
+[[herramienta]]
 nombre = "copyza-orden-fisico"
 descripcion = "Copyza leyendo el origen en orden físico aunque no sea un disco duro (--orden-fisico si); con un HDD de origen, comparar con copyza-sin-orden-fisico"
 sistemas = ["linux", "macos", "windows"]
