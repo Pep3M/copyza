@@ -24,11 +24,12 @@ use copyza_core::{
     TipoError, VERSION_EVENTOS,
 };
 use copyza_vista::decisiones::{Decisor, Reintento};
+use copyza_vista::fecha::Zona;
 use copyza_vista::{EstadoTareas, Idioma, Instantanea, Nivel};
 use i_slint_backend_testing::{
     AccessibleRole, ElementHandle, ElementQuery, TestingBackend, TestingBackendOptions,
 };
-use slint::platform::{Platform, WindowAdapter};
+use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, Model, PlatformError};
 use std::path::PathBuf;
 
@@ -134,6 +135,7 @@ fn conectar(ui: &VentanaPrincipal) -> Rc<Apuntes> {
             recordar: Rc::new(move |r| b.recordadas.borrow_mut().push(r)),
             reintentar: Rc::new(move |r| c.reintentos.borrow_mut().push(r)),
             idioma: Idioma::Es,
+            zona: Zona::Reglas(|_| 3600),
         },
     );
     apuntes
@@ -569,6 +571,119 @@ fn el_codigo_no_abre_ventanas() {
         assert!(
             !rust.contains(prohibido),
             "src/conflictos.rs usa {prohibido}"
+        );
+    }
+}
+
+/// Una copia con el nivel mínimo, un destino de nombre larguísimo y la
+/// ventana de `ancho` puntos.
+fn minima(conflictos: u64, destino: &str, ancho: f32) -> (VentanaPrincipal, Rc<Apuntes>) {
+    let ui = nueva_ventana();
+    let apuntes = conectar(&ui);
+    ui.window().set_size(slint::LogicalSize::new(ancho, 1000.0));
+    let (estado, _) = estado_con(conflictos);
+    let mut inst = estado.instantanea();
+    for t in &mut inst.tareas {
+        t.destino = Some(r(destino));
+        // Con la copia en marcha el pie lleva todos sus botones.
+        t.estado = EstadoTarea::EnCurso;
+    }
+    ventana::aplicar(&ui, &inst, Idioma::Es, Nivel::Minimo);
+    conflictos::aplicar(&inst);
+    (ui, apuntes)
+}
+
+fn panel_abierto(ui: &VentanaPrincipal) -> bool {
+    ui.get_panel_conflictos().tarea == ventana::id_texto(TAREA)
+}
+
+/// En el nivel 0 la tarjeta dice que hay conflictos o errores y abre el
+/// panel, con la acción del lector de pantalla y con el ratón.
+#[test]
+fn el_nivel_0_avisa_y_abre_el_panel() {
+    let (ui, _a) = minima(3, "/d", 640.0);
+    let texto = "2 errores · 3 conflictos sin decidir";
+    uno(&ui, texto, AccessibleRole::Text);
+    // Lo del nivel 1 sigue sin salir.
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Velocidad: ")
+            .next()
+            .is_none()
+    );
+    abrir_panel(&ui);
+    pulsar(&ui, "Cerrar el panel de conflictos");
+    assert!(!panel_abierto(&ui));
+
+    let b = boton(&ui, "Decidir conflictos: Copia a «d»");
+    let (p, t) = (b.absolute_position(), b.size());
+    let position = slint::LogicalPosition::new(p.x + t.width / 2.0, p.y + t.height / 2.0);
+    let button = PointerEventButton::Left;
+    for evento in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(evento);
+    }
+    assert!(panel_abierto(&ui), "el ratón no abre el panel");
+
+    // Solo errores: el botón cambia de nombre.
+    let (ui, _a) = minima(0, "/d", 640.0);
+    uno(&ui, "2 errores", AccessibleRole::Text);
+    pulsar(&ui, "Ver errores: Copia a «d»");
+    assert!(panel_abierto(&ui));
+}
+
+/// Se llega al botón con el tabulador y se abre con Intro o con Espacio.
+#[test]
+fn el_nivel_0_abre_el_panel_con_el_teclado() {
+    for tecla in ["\n", " "] {
+        let abre = (1..=12).any(|tabuladores| {
+            let (ui, _a) = minima(3, "/d", 640.0);
+            let pulsar_tecla = |text: slint::SharedString| {
+                ui.window()
+                    .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+                ui.window()
+                    .dispatch_event(WindowEvent::KeyReleased { text });
+            };
+            ui.window()
+                .dispatch_event(WindowEvent::WindowActiveChanged(true));
+            for _ in 0..tabuladores {
+                pulsar_tecla(Key::Tab.into());
+            }
+            pulsar_tecla(tecla.into());
+            panel_abierto(&ui)
+        });
+        assert!(abre, "no se llega al botón con el teclado ({tecla:?})");
+    }
+}
+
+/// Con textos largos y la ventana en su ancho mínimo, el aviso se corta y
+/// los botones de la tarjeta siguen dentro.
+#[test]
+fn el_aviso_del_nivel_0_no_empuja_los_botones() {
+    let largo = format!("/media/{}", "carpeta-larguisima-sin-espacios-".repeat(8));
+    let titulo = format!("Copia a «{}»", largo.trim_start_matches("/media/"));
+    for ancho in [360.0, 560.0] {
+        let (ui, _a) = minima(1001, &largo, ancho);
+        for nombre in [
+            &*format!("Decidir conflictos: {titulo}"),
+            "Nivel mínimo",
+            "Nivel del motor",
+            "Pausar",
+            "Cancelar",
+        ] {
+            let b = boton(&ui, nombre);
+            let (x, w) = (b.absolute_position().x, b.size().width);
+            assert!(
+                x >= 0.0 && w > 0.0 && x + w <= ancho,
+                "«{nombre}» se sale con {ancho}: {x} + {w}"
+            );
+        }
+        uno(
+            &ui,
+            "2 errores · 1\u{a0}001 conflictos sin decidir",
+            AccessibleRole::Text,
         );
     }
 }

@@ -1054,6 +1054,7 @@ version = "0.0.0"
 name = "copyza-vista"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "copyza-core",
  "crossbeam-channel",
  "serde",

@@ -27,6 +27,9 @@ copyza-vista = { path = "crates/copyza-vista" }
 anstream = "1.0.1"
 anstyle = "1.0.15"
 blake3 = { version = "1.8.9", features = ["rayon"] }
+# Zona horaria del sistema para las fechas de la interfaz. Ya está en el árbol
+# por Slint (con `clock`), así que no añade ningún crate al binario.
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 clap = { version = "4.6.10", features = ["derive"] }
 crossbeam-channel = "0.5.17"
 ctrlc = "3.5.4"

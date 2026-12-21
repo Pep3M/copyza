@@ -32,6 +32,7 @@ use std::rc::{Rc, Weak};
 use copyza_core::{ErrorCopia, IdConflicto, IdTarea, Resolucion};
 use copyza_vista::decisiones::{self, CambioLista, Decisor, ListaConflictos, Reintento};
 use copyza_vista::estado::{ConflictoVista, InstantaneaTarea};
+use copyza_vista::fecha::Zona;
 use copyza_vista::{Idioma, Instantanea};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -51,12 +52,15 @@ pub struct Enlaces {
     pub reintentar: Rc<dyn Fn(Reintento)>,
     /// Idioma de los textos.
     pub idioma: Idioma,
+    /// Zona horaria de las fechas de cada lado.
+    pub zona: Zona,
 }
 
 impl std::fmt::Debug for Enlaces {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Enlaces")
             .field("idioma", &self.idioma)
+            .field("zona", &self.zona)
             .finish_non_exhaustive()
     }
 }
@@ -139,13 +143,13 @@ pub fn abrir(id: IdTarea) {
     }
 }
 
-fn conflicto_ui(c: &ConflictoVista, idioma: Idioma) -> ConflictoUi {
+fn conflicto_ui(c: &ConflictoVista, idioma: Idioma, zona: Zona) -> ConflictoUi {
     ConflictoUi {
         id: c.id.0.to_string().into(),
         nombre: decisiones::nombre(c.destino.ruta()).into(),
         ruta: c.destino.ruta().display().to_string().into(),
-        origen: decisiones::lado(&c.origen, idioma).into(),
-        existente: decisiones::lado(&c.existente, idioma).into(),
+        origen: decisiones::lado(&c.origen, idioma, zona).into(),
+        existente: decisiones::lado(&c.existente, idioma, zona).into(),
         comparacion: decisiones::comparacion(&c.origen, &c.existente, idioma).into(),
     }
 }
@@ -245,7 +249,8 @@ impl Panel {
                 }
                 CambioLista::Anadir(v) => {
                     for c in &v {
-                        self.conflictos.push(conflicto_ui(c, idioma));
+                        self.conflictos
+                            .push(conflicto_ui(c, idioma, self.enlaces.zona));
                     }
                 }
                 CambioLista::Vaciar => self.conflictos.set_vec(Vec::new()),
