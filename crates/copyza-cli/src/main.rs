@@ -345,6 +345,10 @@ struct ArgsCopia {
     #[arg(short = 'n', long, alias = "dry-run")]
     simular: bool,
 
+    /// Con --simular, confirma los idénticos leyendo los dos lados (más lento)
+    #[arg(long, requires = "simular")]
+    comparar: bool,
+
     /// Escribe un manifiesto de hashes del destino (.blake3 o .sha256)
     #[arg(long, value_name = "FICHERO")]
     manifiesto: Option<PathBuf>,
@@ -637,6 +641,7 @@ fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
         // (también clonados y renombrados); la calcula el motor.
         calcular_huellas: a.manifiesto.is_some() && !a.simular,
         simular: a.simular,
+        comparar_en_vista_previa: a.comparar,
         carpeta_diarios: a.diarios.clone(),
         estrategia: a.avanzadas.estrategia.into(),
         orden_fisico: a.avanzadas.orden_fisico.into(),

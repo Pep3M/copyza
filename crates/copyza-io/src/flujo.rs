@@ -135,8 +135,10 @@ pub(crate) fn copiar_en_flujo(
         if obs.trozo(t.id, desplazamiento, datos) == Control::Cancelar {
             return Err(ErrorIo::Cancelado);
         }
+        let antes = std::time::Instant::now();
         plataforma::escribir_en(destino, datos, desplazamiento)
             .map_err(|e| ErrorIo::sistema(Operacion::Escribir, &t.destino, e))?;
+        obs.escrito(t.id, antes.elapsed());
         pos = desplazamiento + datos.len() as u64;
         if t.escritura_suave {
             suave.tras_escribir(destino, pos);

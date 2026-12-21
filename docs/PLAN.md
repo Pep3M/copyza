@@ -81,8 +81,8 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 ### Fase 3: interfaz y comodidad (5 semanas)
 - [ ] Sistema de diseño: tipografía, números tabulares, color de acento, claro y oscuro, y movimiento informativo.
 - [ ] Ventana de copia con los niveles de información 0 a 3 desplegables.
-- [ ] Indicador de qué limita la copia y de la estrategia elegida, explicada en una frase.
-- [ ] Tiempo restante estabilizado y honesto.
+- [x] Indicador de qué limita la copia y de la estrategia elegida, explicada en una frase (motor y CLI: `limita` en `progreso` y `copyza cp --detalle`, [fase3](diseno/fase3.md) §7.B; en la ventana, paquete D).
+- [ ] Tiempo restante estabilizado y honesto. Estimador del motor y CLI hechos y probados con trazas sintéticas; falta que cumpla con trazas reales (error medio del 23 al 365 % en este portátil frente al 20 % pedido, ver [fase3](diseno/fase3.md) §7.B) y el redondeo en la ventana (paquetes C y D).
 - [ ] Panel de conflictos y errores no modal, con decisiones recordadas.
 - [ ] Vista previa antes de copiar (qué se copia, qué se salta y si cabe).
 - [ ] Bandeja del sistema, arrastrar y soltar, y atajos de teclado.

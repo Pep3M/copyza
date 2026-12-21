@@ -406,12 +406,64 @@ fn simular_no_escribe() {
         assert!(!e.ruta("copia").exists(), "{opcion} creó el destino");
         assert!(!e.ruta("diarios").exists(), "{opcion} creó un diario");
         assert!(texto(&out.stderr).contains("Se copiarían 4 ficheros"));
+        // Fase 3: la vista previa dice si cabe.
+        assert!(
+            texto(&out.stderr).contains("Cabe"),
+            "{}",
+            texto(&out.stderr)
+        );
     }
-    // También con --json: eventos `plan` y nada escrito.
+    // También con --json: eventos `plan`, el resumen `vista_previa` justo
+    // antes de `fin` y nada escrito.
     let out = copyza(&["cp", "--simular", "--json", &e.s("origen"), &e.s("copia")]);
     esperar_codigo(&out, EXITO);
-    assert!(eventos(&out).iter().any(|v| v["tipo"] == "plan"));
+    let ev = eventos(&out);
+    assert!(ev.iter().any(|v| v["tipo"] == "plan"));
+    let n = ev.len();
+    assert_eq!(ev[n - 2]["tipo"], "vista_previa", "{:?}", ev[n - 2]);
+    let copiar = &ev[n - 2]["copiar"];
+    let ficheros: u64 = ["clonar", "en_nucleo", "flujo", "renombrar"]
+        .iter()
+        .map(|a| copiar[*a]["ficheros"].as_u64().unwrap_or(0))
+        .sum();
+    assert_eq!(ficheros, 4);
+    assert_eq!(ev[n - 2]["espacio"]["cabe"], true);
     assert!(!e.ruta("copia").exists());
+    // --comparar solo con --simular.
+    let out = copyza(&["cp", "--comparar", &e.s("origen"), &e.s("copia")]);
+    assert_ne!(codigo(&out), EXITO);
+}
+
+/// `--detalle` dice qué limita la copia (Fase 3): aquí, el límite de
+/// velocidad (12 MiB a 4 MB/s, unos 3 s).
+#[test]
+fn detalle_dice_que_limita() {
+    let e = Entorno::nuevo();
+    let datos: Vec<u8> = (0..4 * 1024 * 1024u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+        .collect();
+    for i in 0..3 {
+        e.escribir(&format!("origen/f{i}.bin"), &datos);
+    }
+    let out = copyza(&[
+        "cp",
+        "--detalle",
+        "--limite",
+        "4M",
+        // Lo clonado no pasa por el límite (Btrfs, APFS).
+        "--estrategia",
+        "flujo",
+        "--diarios",
+        &e.diarios(),
+        &e.s("origen"),
+        &e.s("copia"),
+    ]);
+    esperar_codigo(&out, EXITO);
+    let err = texto(&out.stderr);
+    assert!(
+        err.contains("limita: el límite de velocidad que pusiste"),
+        "{err}"
+    );
 }
 
 #[test]

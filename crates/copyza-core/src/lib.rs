@@ -25,6 +25,7 @@ mod diario;
 mod ejecutor;
 mod error;
 mod escaner;
+mod estimador;
 mod evento;
 mod hilo_diario;
 mod informe;
@@ -50,13 +51,14 @@ pub mod pruebas;
 pub use conflicto::{Decision, IdConflicto, PoliticaConflictos, Resolucion, nombre_alternativo};
 pub use diario::{ClaveRuta, Diario, EstadoFichero, Registro, ResumenDiario, VERSION_DIARIO};
 pub use error::{CodigoSugerencia, ErrorCopia, ErrorMotor, Etapa, Sugerencia, TipoError};
+pub use estimador::{EntradaEstimador, Estimacion, Estimador};
 pub use evento::{
     ConflictosPrevistos, CopiaPrevista, CuentaPrevista, CuerpoEvento, DatosAviso, DatosLado,
     DiscosRuta, EspacioPrevisto, EstadoTarea, Evento, Fase, IdenticosPrevistos, MetricasMotor,
     ProblemasPrevistos, Progreso, ResumenVistaPrevia, TipoAviso, VERSION_EVENTOS,
 };
 pub use informe::{Informe, Resultado, ResumenAcciones};
-pub use limitante::Limitante;
+pub use limitante::{HISTERESIS, Histeresis, Limitante, Reparto, decidir as decidir_limitante};
 pub use mando::Mando;
 pub use motor::{
     IdTarea, Motor, PREFIJO_TEMPORAL, Tarea, carpeta_diarios_por_defecto, es_temporal,
