@@ -19,7 +19,7 @@ Compresibilidad con zstd -3: texto 3,7×, binario 2,0×, vídeo 1,0× y árbol d
 ## Método
 
 - El destino no existe antes de cada copia; la herramienta lo crea.
-- **El tiempo incluye `sync`** (Linux y macOS): sin él, quien deja los datos en la caché parece más rápido de lo que es. Se puede desactivar con `--sin-sync`.
+- **El tiempo incluye `sync`** (Linux y macOS) o, en Windows, el vaciado de la caché de escritura del volumen de destino (`FlushFileBuffers` del volumen, como `Write-VolumeCache`; hace falta ser administrador y, si no, se avisa y se mide sin él): sin eso, quien deja los datos en la caché parece más rápido de lo que es. Se puede desactivar con `--sin-sync`; el JSON guarda el método en `metodo_sync`.
 - **Caché fría** con `--vaciar-cache`: antes de cada copia se vacía la caché de páginas (`drop_caches` en Linux, `purge` en macOS) para que el origen se lea del disco. Eso necesita sudo sin contraseña. Si no lo hay, en Linux se recorre el origen y se llama a `posix_fadvise(POSIX_FADV_DONTNEED)` en cada fichero, sin root: los datos salen de la caché (comprobado con `fincore`), pero los metadatos (dentries, inodos y árboles de Btrfs) siguen en memoria, así que con muchos ficheros pequeños la medida es algo optimista. El JSON guarda el método en `metodo_cache` (`drop_caches`, `purge`, `fadvise` o `ninguno`). En Windows no hay equivalente fiable: se mide con caché caliente o reiniciando entre tandas.
 - Tras cada copia se comprueba que el destino tenga las mismas entradas, carpetas vacías incluidas, y los mismos tamaños. Con `--verificar`, además se compara el contenido con BLAKE3. Una copia incompleta cuenta como fallo, no como tiempo.
 - Se repite cada medida (3 veces por defecto) y se publica la mediana.
@@ -39,6 +39,8 @@ $B run --corpus ~/copyza-corpus --destino ~/copyza-destino \
 ```
 
 El resumen sale en Markdown por la salida estándar y el detalle, en JSON, en `bench-results/`.
+
+`copyza-bench perfil --origen <carpeta> --destino <disco a medir>` mide aparte el coste por fichero de cada operación del motor (escribir, sincronizar, estado, cada parte de los metadatos, renombrar, vaciar el volumen), con 1 y 8 hilos: sirve donde no hay `strace` ni `perf` (Windows).
 
 Para medir en otras máquinas (Windows, macOS, HDD, USB o entre dos discos) está el [protocolo](benchmarks/protocolo.md), con los comandos de cada caso y qué devolver. En la CI, el flujo manual «Comparativas» ([bench.yml](../.github/workflows/bench.yml)) corre copyza-bench en los tres sistemas (ver «Fase 2 en la CI»).
 
@@ -285,7 +287,7 @@ Flujo manual «Comparativas» ([bench.yml](../.github/workflows/bench.yml)): cop
 
 - **Linux** (ubuntu-latest, núcleo 7.0 de Azure): ext4 del runner, e imágenes loop de 8 GiB con ext4, XFS (`reflink=1`), Btrfs, NTFS con el controlador del núcleo (`ntfs3`) y NTFS con `ntfs-3g` (FUSE). Caché vaciada con `drop_caches` (sudo).
 - **macOS** (macos-latest, arm64): APFS del runner e imágenes `hdiutil` APFS y HFS+ con registro. Caché vaciada con `purge`.
-- **Windows** (windows-latest): NTFS del runner y VHDX de 10 GiB en NTFS y **ReFS**. Caché caliente y **sin vaciar al disco al terminar**: copyza-bench no hace `sync` en Windows (ver la observación 3).
+- **Windows** (windows-latest): NTFS del runner y VHDX de 10 GiB en NTFS y **ReFS**. Caché caliente y, en este run, **sin vaciar al disco al terminar** (copyza-bench aún no lo hacía en Windows; ya lo hace, ver «Windows con ficheros pequeños» más abajo).
 
 `pequenos`, ficheros por segundo (mediana de 3):
 
@@ -308,10 +310,48 @@ Flujo manual «Comparativas» ([bench.yml](../.github/workflows/bench.yml)): cop
 
 1. **Linux**: en XFS y Btrfs, donde clona, Copyza va a la par de `cp` (10 400 frente a 9 700/s en XFS; 9 600 frente a 12 600/s en Btrfs) y la sincronización agrupada multiplica por 1,6-12 la velocidad frente a `--sincronizacion fichero`. Copiando datos (`flujo`, y ext4 y NTFS, que no clonan), Copyza empata con rsync y `cp-sin-clonar` (0,9-1,2×): en estos discos virtuales manda el disco, y **el ≥ 1,5× rsync del §2 no se ve aquí**. Con `ntfs-3g` Copyza es 2,6× más lento que `cp` y rsync, con y sin verificación: el coste por fichero de FUSE con 8 hilos; queda anotado, no es un caso prioritario (`ntfs3` del núcleo va a la par).
 2. **macOS**: en el APFS del runner Copyza clonando es 1,2× `cp` y 1,4× `ditto`. **La relectura sin caché es muy cara en macOS**: el flujo con verificación va a 1 260/s frente a 3 631/s sin ella en el disco del runner, y en una imagen `hdiutil` a 69/s frente a 1 421/s (`F_NOCACHE` + `msync` por fichero). La verificación completa clonando, igual (321/s frente a 3 454/s en la imagen). Merece un paquete propio antes de la Fase 3.
-3. **Windows: Copyza es 12-36 veces más lento que Robocopy con ficheros pequeños, y la comparación no es justa aún.** Robocopy copia `grandes` (400 MiB) en 0,01-0,14 s: deja los datos en la caché y copyza-bench, en Windows, no espera a que lleguen al disco (no hay `sync`), mientras que Copyza espera a que cada grupo llegue al disco antes de darlo por copiado. Eso explica una parte; la otra es que en Windows `copyza` y `--sincronizacion fichero` tardan lo mismo (287 frente a 283/s): la sincronización agrupada no tiene efecto ahí y Copyza paga un vaciado por fichero, además del antivirus del runner. Antes de medir el objetivo de §2 en la máquina del usuario hacen falta dos cosas: que copyza-bench vacíe la caché de escritura del volumen al terminar cada copia en Windows (`FlushFileBuffers` sobre el volumen, como administrador), y revisar la sincronización agrupada en Windows. Queda como casilla del plan.
+3. **Windows: Copyza era 12-36 veces más lento que Robocopy con ficheros pequeños.** Robocopy copia `grandes` (400 MiB) en 0,01-0,14 s porque deja los datos en la caché, y copyza-bench, en Windows, no esperaba a que llegaran al disco; pero la causa principal era otra: en Windows no había sincronización agrupada (`copyza` y `--sincronizacion fichero` tardan lo mismo, 287 frente a 283/s) y cada ejecutor vaciaba su fichero a la vez que los demás. Corregido después en la rama `windows-pequenos`: ver «Windows con ficheros pequeños» a continuación.
 4. **ReFS clona**: primera prueba del clonado en ReFS (`FSCTL_DUPLICATE_EXTENTS_TO_FILE`), que quedó sin probar en la Fase 1. En el primer run ([50727877039](https://github.com/Pep3M/copyza/actions/runs/50727877039)) `grandes` se copió en 0,12 s y `video` en 0,10 s frente a 3,2 y 2,7 s por flujo; en el segundo, con más ruido, salió entre 1,7 y 6,6 s. Todas las copias pasaron la comprobación con BLAKE3.
 5. **HFS+ falla** (macOS, imagen `hdiutil` con `JHFS+`): todas las variantes de Copyza salvo `--verificar=ninguna` terminan con error en la lectura de cada fichero (`Inappropriate ioctl for device`, `ENOTTY`), y la variante sin verificar rechaza el nombre largo de `mezcla` («el nombre es demasiado largo») que `cp`, rsync y `ditto` sí copian. No se pierde nada (la copia acaba con error y sin nombres finales a medias), pero no copia. Probablemente es la lectura sin caché (`F_NOCACHE`/`F_FULLFSYNC` o `msync`) o la comprobación de nombres para HFS+; queda como casilla del plan, con este flujo para reproducirlo.
 6. **Orden físico en SSD** (criterio de F: igual y no más de un 3 % más lento): `copyza-orden-fisico` frente a `copyza-sin-orden-fisico` sale igual dentro del ruido en todos los volúmenes (p. ej., APFS del runner 2,71 frente a 2,65 s; XFS 0,93 frente a 1,19 s).
+
+### Windows con ficheros pequeños (2026-12-21, rama `windows-pequenos`)
+
+Dos runs del flujo «Comparativas» solo en Windows (`sistemas=windows`, `pequenos` y `codigo`, escala 0,1, 3 repeticiones), ahora con **la caché de escritura del volumen vaciada tras cada copia** para todas las herramientas (copyza-bench hace `FlushFileBuffers` del volumen; el runner es administrador). Antes: [50760271571](https://github.com/Pep3M/copyza/actions/runs/50760271571) (commit 3010227, el motor de `main`); después: [50778294738](https://github.com/Pep3M/copyza/actions/runs/50778294738) (commit 441fd2f). Defender: el runner tiene la protección en tiempo real **desactivada** (`RealTimeProtectionEnabled: False`), así que nada de lo que sigue es el antivirus.
+
+**Causa** (perfil por fichero, `copyza-bench perfil`, en el NTFS del runner; µs por fichero con 1 y 8 hilos):
+
+| Operación | 1 hilo | 8 hilos |
+|---|---:|---:|
+| Crear y escribir el temporal | 116 | 200 |
+| Crear, escribir y `FlushFileBuffers` en el mismo handle (lo que hacía cada ejecutor) | 389 | **4 204** |
+| `FlushFileBuffers` reabriendo, con los datos ya escritos | 251 | 482 |
+| Renombrar con `MOVEFILE_WRITE_THROUGH` | 299 | 325 |
+| Renombrar sin él | 61 | 151 |
+| Un `FlushFileBuffers` del volumen para los 2 000 ficheros | 73 (repartido) | 64 (repartido) |
+| Metadatos por defecto (fechas, atributos, DACL y flujos alternativos) | 155 | 107 |
+| … de ellos, la DACL | 120 | 85 |
+
+En Windows, `sincronizacion_volumen` devolvía `No`, así que no había sincronizador y cada ejecutor hacía `FlushFileBuffers` de su temporal **a la vez que los demás**: en NTFS, varios vaciados simultáneos de ficheros recién escritos cuestan unos 4,2 ms cada uno, diez veces más que en serie, y nada se reparte entre hilos. El renombrado con write-through añadía otros 0,3 ms que tampoco se reparten. Eso da los ~3,5 ms por fichero (unos 160-290/s) que se medían. ETW no se usó: el runner no tiene WPA ni xperf para analizar las trazas, y el perfil por fases basta para ver dónde se va el tiempo.
+
+**Qué se cambió** (detalle en §3.1 de [diseno/fase2](diseno/fase2.md)): como administrador, sincronización agrupada con un vaciado del volumen por grupo y renombrados sin write-through (los hace duraderos el vaciado siguiente, como `syncfs` en Linux); sin administrador, cada temporal se vacía en el sincronizador, de uno en uno; y la DACL solo heredada no se vuelve a fijar en el destino.
+
+Ficheros por segundo (mediana de 3). «Sin admin» es `copyza-sin-admin` (`COPYZA_WINDOWS_SIN_VOLUMEN=1`, lo que verá quien copie desde una ventana normal):
+
+| Volumen | Conjunto | copyza antes | copyza después | sin admin | `--sincronizacion fichero` | Robocopy | Robocopy `/MT:16` | después frente a Robocopy / `/MT:16` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| NTFS del runner | pequenos | 160 | **1 864** | 320 | 146 | 2 618 | 3 950 | 0,71 / 0,47 |
+| NTFS del runner | codigo | 151 | **1 758** | 311 | 130 | 2 161 | 3 219 | 0,81 / 0,55 |
+| NTFS (VHDX) | pequenos | 139 | **1 672** | 271 | 131 | 2 274 | 3 594 | 0,74 / 0,47 |
+| NTFS (VHDX) | codigo | 129 | **1 529** | 280 | 122 | 1 870 | 2 992 | 0,82 / 0,51 |
+| ReFS (VHDX) | pequenos | 130 | **1 348** | 830 | 123 | 1 515 | 2 386 | 0,89 / 0,56 |
+| ReFS (VHDX) | codigo | 127 | **714** | 739 | 127 | 1 327 | 2 150 | 0,54 / 0,33 |
+
+(Robocopy en el run de antes: 1 525-2 740/s sin `/MT` y 2 663-4 360/s con `/MT:16`, dentro del ruido del de después.)
+
+- **Con administrador, de 12-19 veces más lento que Robocopy a 1,1-1,9 veces** (de 21-29 a 1,8-3 veces frente a `/MT:16`): Copyza pasa de 127-160 a 1 350-1 860 ficheros/s en `pequenos` (710-1 760 en `codigo`), con verificación y metadatos incluidos, y todas las copias pasaron la comprobación con BLAKE3. `--sincronizacion fichero` sigue como en la Fase 1 (122-146/s).
+- **Sin administrador, solo el doble que antes** (270-320/s en NTFS, 740-830/s en ReFS): cada fichero sigue necesitando su `FlushFileBuffers`, y en el disco del runner cuesta ~3 ms con otros ficheros escribiéndose a la vez, aunque vayan de uno en uno. En un NVMe de verdad el vaciado cuesta mucho menos: hay que medirlo en la máquina del usuario (caso 4 del protocolo, que ya incluye `copyza-sin-admin`).
+- Lo que queda con administrador: los metadatos (`copyza-sin-metadatos`, 2 107 frente a 1 864/s en `pequenos`), la relectura de la verificación (2 013/s sin verificar, por flujo) y crear y renombrar, que NTFS no reparte bien entre hilos en una misma carpeta (200 µs por fichero con 8 hilos frente a 116 con uno).
 
 ### Objetivos del §2 al cerrar la Fase 2
 
@@ -320,7 +360,7 @@ Estado: ✓ cumplido, **parcial**, ✗ no cumplido (con la causa) o **pendiente*
 | Objetivo | Meta | Medida | Estado |
 |---|---|---|---|
 | Fichero grande SSD→SSD ≥ 95 % del límite del disco | Copia entre dos discos frente a `dd` con `oflag=direct` | Aquí no hay segundo disco: en el mismo Btrfs se clona (0,39 s para 4 GiB). Con `--estrategia flujo` en el mismo disco, Copyza no queda por debajo de `cp-sin-clonar` de forma significativa (ruido del QLC de 3-4×; §5.G: ≥ `cp` en `grandes` y `video` con mediana de 5) | **Pendiente**: máquina del usuario, caso 1 del protocolo |
-| 100 000 pequeños en NVMe ≥ 1,5× Robocopy `/MT` y FastCopy | Windows | En la CI (escala 0,1), Copyza es **12-36 veces más lento** que Robocopy en `pequenos`, con una comparación aún injusta (Robocopy sin vaciar al disco; «Fase 2 en la CI», observación 3) | **✗ en la CI**. La medida definitiva, pendiente en la máquina Windows del usuario (casos 4 y 6), después de corregir copyza-bench y la sincronización en Windows |
+| 100 000 pequeños en NVMe ≥ 1,5× Robocopy `/MT` y FastCopy | Windows | En la CI (escala 0,1, vaciando la caché de escritura tras cada copia), como administrador Copyza va a 0,47 veces Robocopy `/MT:16` en `pequenos` (antes, 0,04) y a 0,71 veces Robocopy sin `/MT`; sin administrador, a 0,08 veces («Windows con ficheros pequeños») | **✗ en la CI**. La medida definitiva, pendiente en la máquina Windows del usuario (casos 4 y 6) |
 | 100 000 pequeños copiando datos ≥ 1,5× el mejor que copie datos | ≥ 8 400/s aquí con `--estrategia flujo`; ≥ 1,5× rsync en ext4/XFS | 7 550-7 900/s aquí (1,3-1,5× rsync, 90-94 % de la meta). En la CI (escala 0,1), 0,9-1,2× rsync en ext4 y XFS. | **Parcial** |
 | Clonar siempre que se pueda, y deprisa | `pequenos` ≥ 20 000/s; mínimo 11 400/s (igualar a `cp`) | 8 200-8 300/s con la verificación normal (por defecto); 12 900-13 200/s con `--verificar=ninguna`. Techo de Btrfs sin `fsync`: ~13 000/s | **Parcial**: el mínimo solo sin verificar (observación 2); la meta de 20 000/s, ✗ (techo de Btrfs con temporal y renombrado) |
 | Muchos ficheros en HDD ≥ 2× TeraCopy (en Linux, ≥ 2× rsync) | HDD | Sin HDD aquí ni en la CI | **Pendiente**: máquina del usuario, caso 2 |

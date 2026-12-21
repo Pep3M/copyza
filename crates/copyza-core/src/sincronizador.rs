@@ -26,8 +26,15 @@
 //! - `Completa` (Linux, `syncfs`): una llamada por volumen y grupo.
 //! - `CacheDelDisco` (macOS): `fsync` normal de cada fichero, en paralelo, y
 //!   un `F_FULLFSYNC` por volumen y grupo.
-//! - `No` (Windows; FUSE y red): fichero a fichero, en paralelo. Si el
-//!   destino entero es así, no hay sincronizador y todo va como en la Fase 1.
+//! - `FicheroEnSerie` (Windows sin ser administrador): fichero a fichero,
+//!   de uno en uno (los `FlushFileBuffers` simultáneos se estorban).
+//! - `No` (FUSE y red): fichero a fichero, en paralelo. Si el destino entero
+//!   es así, no hay sincronizador y todo va como en la Fase 1.
+//!
+//! En Windows con administrador, `Completa` (`FlushFileBuffers` del
+//! volumen), y los temporales que cubre se renombran sin esperar al disco
+//! (sin `MOVEFILE_WRITE_THROUGH`): los hace duraderos la sincronización
+//! siguiente, que el diario espera.
 //!
 //! Si una sincronización de volumen tarda más de 2 s (otro proceso con mucho
 //! pendiente en el mismo sistema de ficheros), el grupo siguiente se

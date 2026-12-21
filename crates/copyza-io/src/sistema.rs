@@ -49,11 +49,12 @@ pub struct IdentidadCarpeta {
 #[non_exhaustive]
 pub enum SincronizacionVolumen {
     /// No hay sincronización de volumen: cada fichero se sincroniza por su
-    /// cuenta (Windows sin ser administrador, sistemas de red y FUSE, donde
-    /// `syncfs` no llega al almacenamiento de verdad).
+    /// cuenta (sistemas de red y FUSE, donde `syncfs` no llega al
+    /// almacenamiento de verdad).
     No,
     /// Lo hace duradero todo lo escrito en el volumen: datos, metadatos y
-    /// entradas de carpeta (Linux: `syncfs`).
+    /// entradas de carpeta (Linux: `syncfs`; Windows con administrador:
+    /// `FlushFileBuffers` del volumen).
     Completa,
     /// Solo vacía la caché del propio disco: lo que ya se le entregó con
     /// [`SistemaFicheros::sincronizar_fichero`] y
@@ -200,7 +201,8 @@ pub trait SistemaFicheros: Send + Sync {
 
     /// Hace duradero lo escrito en el volumen que contiene `ruta` (una
     /// carpeta o un fichero que existe), con el alcance que diga
-    /// [`Self::sincronizacion_volumen`]. Linux: `syncfs`; macOS:
+    /// [`Self::sincronizacion_volumen`]. Linux: `syncfs`; Windows:
+    /// `FlushFileBuffers` del volumen (administrador); macOS:
     /// `F_FULLFSYNC`. Vacía también lo que hayan escrito otros procesos en
     /// el mismo sistema de ficheros, así que puede tardar.
     fn sincronizar_volumen(&self, ruta: &Path) -> Result<(), ErrorIo> {
