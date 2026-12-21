@@ -447,3 +447,54 @@ fn la_barra_llega_a_su_valor() {
     );
     assert_eq!(barra.accessible_value().as_deref(), Some("100 %"));
 }
+
+#[test]
+fn una_ruta_larga_no_ensancha_la_tarjeta() {
+    // Como la de «Exportar eventos» en Windows o macOS: larga y sin espacios.
+    let ruta = format!(
+        "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\.tmpRkmWSI\\eventos\\{}.jsonl",
+        "tarea-8b3b7eafd581a055-1797863840339".repeat(3)
+    );
+    let mut t = Traza::nueva();
+    t.ev(ID, inicio()).ev(ID, progreso(420, 1000));
+    let v = ventana_con(&t.inst(), Nivel::Motor);
+    ventana::anotar_exportado(
+        &v,
+        &format!("{:016x}", ID.0),
+        &format!("13 eventos guardados en {ruta}"),
+    );
+    // Los botones siguen a la vista y el texto entero, para el lector.
+    comun::uno(&v, "Exportar eventos (JSON)", AccessibleRole::Button);
+    comun::uno(&v, "Cancelar", AccessibleRole::Button);
+    assert!(hay(&v, &format!("13 eventos guardados en {ruta}")));
+    comun::uno(&v, "Nivel normal", AccessibleRole::Button);
+}
+
+#[test]
+fn un_destino_y_un_fichero_largos_no_ensanchan_la_tarjeta() {
+    let largo = "carpeta-con-un-nombre-muy-largo-y-sin-espacios-".repeat(6);
+    let mut t = Traza::nueva();
+    let mut ini = inicio();
+    if let CuerpoEvento::Inicio { destino, .. } = &mut ini {
+        *destino = r(&format!("/media/{largo}"));
+    }
+    let mut p = progreso(420, 1000);
+    if let CuerpoEvento::Progreso(p) = &mut p {
+        p.fichero_actual = Some(r(&format!("/home/ana/{largo}/{largo}.jpg")));
+    }
+    t.ev(ID, ini).ev(ID, p);
+    let v = ventana_con(&t.inst(), Nivel::Normal);
+    comun::uno(&v, "Pausar", AccessibleRole::Button);
+    comun::uno(&v, "Nivel normal", AccessibleRole::Button);
+    let barra = comun::uno(
+        &v,
+        "Progreso de la copia",
+        AccessibleRole::ProgressIndicator,
+    );
+    assert!(
+        barra.absolute_position().x >= 0.0 && barra.size().width <= 560.0,
+        "la barra se sale de la ventana: {:?} {:?}",
+        barra.absolute_position(),
+        barra.size()
+    );
+}

@@ -84,6 +84,10 @@ export component VentanaPrincipal inherits Window {
                 font-family: Tema.familia;
                 font-size: Tema.texto-normal;
                 overflow: elide;
+                // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                min-width: 0px;
+                preferred-width: 0px;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 accessible-role: text;
@@ -154,6 +158,11 @@ export component VentanaPrincipal inherits Window {
                             font-family: Tema.familia;
                             font-size: Tema.texto-normal;
                             overflow: elide;
+                            // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                            // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                            min-width: 0px;
+                            preferred-width: 0px;
+                            horizontal-stretch: 1;
                         }
                         Text {
                             text: p.detalle;
@@ -161,6 +170,11 @@ export component VentanaPrincipal inherits Window {
                             font-family: Tema.familia;
                             font-size: Tema.texto-pequeno;
                             overflow: elide;
+                            // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                            // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                            min-width: 0px;
+                            preferred-width: 0px;
+                            horizontal-stretch: 1;
                             accessible-role: text;
                             accessible-label: p.detalle;
                         }
@@ -183,6 +197,10 @@ export component VentanaPrincipal inherits Window {
         // --- Lista de tarjetas ---
         if root.tarjetas.length > 0: ScrollView {
             vertical-stretch: 1;
+            // Solo se desplaza en vertical: las tarjetas miden lo que mide la
+            // ventana, y un texto largo (una ruta) se corta en vez de
+            // ensancharlas y dejar los botones fuera de la vista.
+            content-width: self.visible-width;
             VerticalLayout {
                 spacing: Tema.e3;
                 alignment: start;
