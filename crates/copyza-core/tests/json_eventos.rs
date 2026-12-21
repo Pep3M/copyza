@@ -452,3 +452,20 @@ fn los_campos_desconocidos_se_ignoran() {
         }
     );
 }
+
+/// Eventos grabados con el binario de la Fase 2 (commit 8a4336b, antes de
+/// los cambios de la Fase 3): `cp --detalle` con conflictos, enlace y FIFO,
+/// `cp --simular`, `cp --si-existe ambos`, `mv` y `verify` con un fichero
+/// distinto. Cada línea se lee y se vuelve a escribir byte a byte igual: los
+/// campos nuevos son opcionales y no aparecen.
+#[test]
+fn los_eventos_grabados_en_la_fase_2_se_leen_igual() {
+    let texto = include_str!("datos/eventos-fase2.jsonl");
+    let mut n = 0;
+    for (i, l) in texto.lines().enumerate() {
+        let e = Evento::de_json(l).unwrap_or_else(|err| panic!("línea {}: {err}", i + 1));
+        assert_eq!(e.a_json().expect("serializa"), l, "línea {}", i + 1);
+        n += 1;
+    }
+    assert!(n >= 50, "{n} líneas");
+}

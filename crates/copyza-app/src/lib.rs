@@ -14,6 +14,8 @@ pub mod al_terminar;
 // --- fin H ---
 pub mod app;
 pub mod argumentos;
+// --- E: conflictos ---
+pub mod conflictos;
 pub mod escritorio;
 // --- I: historial ---
 pub mod historial;

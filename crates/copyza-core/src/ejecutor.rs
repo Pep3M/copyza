@@ -332,7 +332,9 @@ pub(crate) fn ejecutor(
         }
         let lote = match ctx.reintento_vencido() {
             Some(l) => l,
-            None => match rx.recv_timeout(Duration::from_millis(20)) {
+            None => match crate::limitante::cronometrar(&ctx.tiempos.esperando_trabajo, || {
+                rx.recv_timeout(Duration::from_millis(20))
+            }) {
                 Ok(l) => {
                     ctx.c.cola_ejecucion.fetch_sub(1, Ordering::Relaxed);
                     l
@@ -357,10 +359,10 @@ pub(crate) fn ejecutor(
             emitir_espacio_si_toca(ctx);
             continue;
         }
-        match lote {
+        crate::limitante::lote(&ctx.tiempos, || match lote {
             Lote::Copia(piezas) => copiar(ctx, piezas, &mut buffers, &tx_verificar, &s),
             Lote::Comparar(p) => comparar_pieza(ctx, *p, &mut buffers, &s),
-        }
+        });
         ctx.c.ejecutores_activos.fetch_sub(1, Ordering::SeqCst);
         emitir_espacio_si_toca(ctx);
     }
@@ -448,6 +450,9 @@ fn copiar(
         metadatos: (0..n).map(|_| None).collect(),
     };
     ctx.backend.copiar_lote(&trabajos, buffers, &mut obs);
+    // Tiempo bloqueado entregando a la cola siguiente: se suma una vez por
+    // lote (sumar por fichero desde todos los ejecutores cuesta).
+    let mut salida = Duration::ZERO;
     for (i, pieza) in piezas.into_iter().enumerate() {
         let r = obs.resultados[i]
             .take()
@@ -499,7 +504,10 @@ fn copiar(
                 if agrupada {
                     ctx.sinc.entra(&escrito);
                 }
-                if let Err(e) = tx_verificar.send(escrito) {
+                let antes = Instant::now();
+                let enviado = tx_verificar.send(escrito);
+                salida += antes.elapsed();
+                if let Err(e) = enviado {
                     if agrupada {
                         ctx.sinc.sale(&e.0);
                     }
@@ -532,6 +540,7 @@ fn copiar(
             }
         }
     }
+    crate::limitante::sumar_tiempo(&ctx.tiempos.esperando_salida, salida);
 }
 
 fn comparar_pieza(ctx: &Contexto, pieza: Pieza, buffers: &mut PoolDeBuffers, s: &Salidas) {
@@ -605,7 +614,9 @@ pub(crate) fn verificador(ctx: &Contexto, rx: Receiver<Escrito>, s: Salidas) {
             continue;
         }
         sumar(&ctx.c.verificadores_activos, 1);
-        verificar_uno(ctx, e, &mut buffers, &s);
+        crate::limitante::cronometrar(&ctx.tiempos.verificando, || {
+            verificar_uno(ctx, e, &mut buffers, &s);
+        });
         restar(&ctx.c.verificadores_activos, 1);
     }
 }

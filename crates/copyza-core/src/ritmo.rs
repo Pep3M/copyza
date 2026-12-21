@@ -68,7 +68,17 @@ impl Ritmo {
         let Some(caida) = ctx.ritmo.tomar_caida() else {
             return;
         };
-        ctx.aviso(TipoAviso::CaidaVelocidad, None, caida.texto());
+        ctx.aviso_con_datos(
+            TipoAviso::CaidaVelocidad,
+            None,
+            caida.texto(),
+            Some(crate::DatosAviso {
+                velocidad_antes: Some(caida.antes),
+                velocidad_despues: Some(caida.despues),
+                un_hilo: Some(caida.bajar_a_un_hilo),
+                ..crate::DatosAviso::default()
+            }),
+        );
         if caida.bajar_a_un_hilo {
             for id in ctx.ritmo.destinos_usb() {
                 ctx.discos.fijar_paralelismo(&id, 1);
