@@ -37,7 +37,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        # macOS en Intel: los runners ARM escasean y, si GitHub no encuentra
+        # uno a tiempo, cancela el job y manda un correo de fallo.
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -58,14 +60,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: linux-x86_64, os: ubuntu-latest }
-          - { name: linux-arm64, os: ubuntu-24.04-arm }
-          - { name: macos-arm64, os: macos-15 }
-          - { name: macos-x86_64, os: macos-15-intel }
-          - { name: windows-x86_64, os: windows-latest }
-          - { name: windows-arm64, os: windows-11-arm }
-    runs-on: ${{ matrix.os }}
+        name: [linux-x86_64, linux-arm64, macos-x86_64, windows-x86_64, windows-arm64, macos-arm64]
+        # Lanzada a mano en una rama, sin macos-arm64 (runners escasos): ahí
+        # lo prueba prueba-rama.yml, y hay que leer su RESULTADO. En main y en
+        # los PR sí está.
+        rama:
+          - ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        exclude:
+          - { name: macos-arm64, rama: true }
+    runs-on: >-
+      ${{ fromJSON('{
+      "linux-x86_64": "ubuntu-latest",
+      "linux-arm64": "ubuntu-24.04-arm",
+      "macos-arm64": "macos-15",
+      "macos-x86_64": "macos-15-intel",
+      "windows-x86_64": "windows-latest",
+      "windows-arm64": "windows-11-arm"
+      }')[matrix.name] }}
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@master
