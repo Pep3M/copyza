@@ -171,7 +171,7 @@ El nivel por defecto se elige en los ajustes; cada tarjeta se despliega o se pli
 
 ### 4.4 Atajos de teclado
 
-Ctrl en Windows y Linux, Cmd en macOS (el paquete F comprueba cómo entrega Slint la tecla Cmd y, si no la traduce, lo hace `atajos.slint`).
+Ctrl en Windows y Linux, Cmd en macOS. Comprobado en el paquete F: en macOS el backend winit de Slint 1.19.1 entrega Cmd como `control` (y Control como `meta`), así que `@keys(Control + N)` ya es Cmd+N allí y `atajos.slint` no traduce nada.
 
 | Atajo | Acción |
 |---|---|
@@ -412,7 +412,7 @@ Una lista corta en `docs/benchmarks/protocolo.md` (sección nueva, la escribe L)
 ## 9. Riesgos
 
 - **Arranque sin margen** (178-200 ms en el spike, con una ventana más simple). Mitigación: nada antes del primer fotograma salvo los ajustes y la fuente (§2.5); medir FemtoVG, Skia y software en el paquete A; recortar características; la medida de L decide. Si aun así no llega, se mide qué parte es la creación del contexto EGL y se prueba crear la ventana antes de cargar la fuente.
-- **Soltar ficheros en Linux con Wayland**: winit 0.30 no lo implementa y Slint 1.19.1 no entrega los ficheros soltados desde fuera en ningún sistema (hay que engancharse a los eventos de winit con una API inestable). Mitigación: «Abrir…», pegar rutas y, en la Fase 4, «Copiar con Copyza» desde el explorador, que es la vía principal en Linux. Revisar cada versión nueva de Slint: si su backend entrega los ficheros a `DropArea`, se quita el gancho.
+- **Soltar ficheros en Linux con Wayland**: winit 0.30 no lo implementa y Slint 1.19.1 no entrega los ficheros soltados desde fuera en ningún sistema (hay que engancharse a los eventos de winit con una API inestable). Mitigación: «Abrir…», pegar rutas y, en la Fase 4, «Copiar con Copyza» desde el explorador, que es la vía principal en Linux. Revisar cada versión nueva de Slint: si su backend entrega los ficheros a `DropArea`, se quita el gancho. Hecho en el paquete F: con `WAYLAND_DISPLAY` (y sin `WINIT_UNIX_BACKEND=x11`) la zona para soltar dice que ahí no se puede y ofrece «Abrir…» y «Pegar rutas» (Ctrl+V, que también entiende `text/uri-list`).
 - **APIs inestables o internas de Slint** (`unstable-winit-030`, `i-slint-backend-testing`): pueden cambiar en cualquier versión. Mitigación: versión exacta (`=1.19.1`) y actualizar Slint a propósito, con su propio commit y las pruebas de humo.
 - **Bandeja**: GNOME no la muestra sin extensión; en Windows, la notificación de un programa sin instalador puede no salir o salir como «PowerShell» (falta el AppUserModelID), y en macOS un binario sin paquete `.app` no puede pedir permiso de notificaciones. Mitigación: la ventana nunca depende de la bandeja (§2.5) y la identidad de la app llega con los instaladores de la Fase 7; hasta entonces, el protocolo lo anota.
 - **Accesibilidad de Slint** más joven que la de un navegador: AccessKit en Windows y macOS no se ha probado con un lector real. Mitigación: protocolo con Narrador y VoiceOver al cerrar la ola 2, no al final, para tener tiempo de rodear lo que falle.
