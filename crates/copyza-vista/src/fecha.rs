@@ -7,8 +7,6 @@
 //! solo se les suma el desfase de la [`Zona`], que se pide para cada fecha
 //! porque cambia con el horario de verano.
 
-use chrono::{DateTime, Local, Offset as _, TimeZone as _};
-
 use crate::formato::Idioma;
 
 /// Zona horaria con la que se escriben las fechas.
@@ -29,14 +27,11 @@ impl Zona {
     /// Segundos al este de UTC en el instante `ms`.
     pub fn desfase(self, ms: i64) -> i32 {
         match self {
-            // Fuera de lo que admite chrono (más de 260 000 años) no hay
-            // reglas que aplicar: se queda en UTC.
-            Self::Sistema => DateTime::from_timestamp_millis(ms).map_or(0, |t| {
-                Local
-                    .offset_from_utc_datetime(&t.naive_utc())
-                    .fix()
-                    .local_minus_utc()
-            }),
+            // Fuera de lo que admite jiff (años -9999 a 9999) no hay reglas
+            // que aplicar: se queda en UTC. Si no se sabe la zona del
+            // sistema, jiff usa UTC.
+            Self::Sistema => jiff::Timestamp::from_millisecond(ms)
+                .map_or(0, |t| jiff::tz::TimeZone::system().to_offset(t).seconds()),
             Self::Reglas(f) => f(ms),
         }
     }

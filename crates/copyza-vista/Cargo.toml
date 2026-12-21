@@ -11,7 +11,7 @@ publish.workspace = true
 
 [dependencies]
 # Zona horaria del sistema (fecha.rs).
-chrono.workspace = true
+jiff.workspace = true
 copyza-core.workspace = true
 crossbeam-channel.workspace = true
 serde.workspace = true
