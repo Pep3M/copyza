@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Lógica de la interfaz de Copyza, sin Slint (§2.2, §2.3 y §5.1 del diseño de
+//! la Fase 3, `docs/diseno/fase3.md`).
+//!
+//! - [`estado`]: pliega los eventos del motor en [`EstadoTareas`] y da
+//!   [`Instantanea`]s con lo que enseñan los cuatro niveles de la tarjeta.
+//! - [`puente`]: el hilo que vacía los canales de todas las tareas y entrega
+//!   instantáneas a la interfaz a un ritmo acotado ([`Puente`]), con la
+//!   lógica pura en [`NucleoPuente`] y un reloj inyectable.
+//! - [`formato`] y [`restante`]: cifras para leer en español y en inglés y el
+//!   tiempo restante redondeado.
+//! - [`textos`]: catálogo de textos desde los códigos del motor.
+//! - [`grafico`]: historia de la velocidad de los últimos 60 s y su trazo.
+//! - [`ajustes`]: `ajustes.json`, que nunca impide arrancar.
+//!
+//! Todo se prueba sin pantalla y sin Slint; copyza-app solo traslada las
+//! instantáneas a sus modelos.
+
+pub mod ajustes;
+pub mod estado;
+pub mod formato;
+pub mod grafico;
+pub mod puente;
+pub mod restante;
+pub mod textos;
+
+pub use ajustes::{Ajustes, AlTerminar, Carga, Nivel, ProblemaAjustes, Tema};
+pub use estado::{Cambio, EstadoTareas, Instantanea, InstantaneaTarea};
+pub use formato::Idioma;
+pub use grafico::{HistoriaVelocidad, Trazo};
+pub use puente::{Buzon, Entrega, NucleoPuente, Puente, Reloj, RelojReal, RelojSimulado, Ritmo};
+pub use restante::Restante;
