@@ -9,13 +9,13 @@
 
 mod comun;
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use comun::{Registro, Suceso, fichero, saltar};
+use comun::{Registro, Suceso, fichero};
 use copyza_io::{
     Backend, BackendBloqueante, ClaseError, ErrorIo, Estrategia, IdTrabajo, Lectura, PoolDeBuffers,
     Trabajo, UMBRAL_DOBLE_BUFFER,
@@ -211,6 +211,8 @@ fn asignado(ruta: &Path) -> u64 {
 #[cfg(target_os = "linux")]
 #[test]
 fn huecos_con_doble_buffer() {
+    use comun::saltar;
+    use std::fs::File;
     use std::os::unix::fs::FileExt;
     let dir = tempfile::tempdir().unwrap();
     let origen = dir.path().join("disperso");
