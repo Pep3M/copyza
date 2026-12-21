@@ -49,13 +49,13 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Cola automática por disco físico: encadenar en el mismo disco y paralelizar entre discos distintos.
 - [x] Camino rápido por fichero: caché de carpetas abiertas y metadatos por descriptor (io_uring medido y descartado, menos del 5 % de mejora).
 - [ ] Quitar las comprobaciones statx repetidas para llegar a 20 000 ficheros pequeños/s y 12 llamadas al sistema por fichero.
-- [ ] Mostrar en la CLI «En cola» cuando otra copia usa el mismo disco.
+- [x] Mostrar en la CLI «En cola» cuando otra copia usa el mismo disco.
 - [ ] Orden físico de lectura en HDD (FIEMAP y FSCTL_GET_RETRIEVAL_POINTERS).
 - [x] Reserva previa del tamaño y fsync agrupados con el diario como garantía.
 - [x] Tamaño de bloque y buffers adaptativos, con detección de la caída de velocidad de los USB (caché SLC).
 - [ ] Repartir el hash BLAKE3 de un fichero grande entre hilos para llegar al 90 % de dd hacia tmpfs.
-- [ ] No calcular el hash al copiar cuando la verificación está desactivada.
-- [ ] Emitir el aviso de sincronización lenta una sola vez por tarea.
+- [x] No calcular el hash al copiar cuando la verificación está desactivada.
+- [x] Emitir el aviso de sincronización lenta una sola vez por tarea.
 - [ ] Modo discreto con prioridad de E/S y CPU baja.
 - [x] Estrategia y sincronización elegibles a mano (--estrategia, --sincronizacion) y medida de CPU en las comparativas.
 - [ ] Comparativas contra la línea base de la Fase 0 publicadas en docs/benchmarks.md.
