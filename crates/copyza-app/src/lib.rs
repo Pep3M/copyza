@@ -12,6 +12,9 @@
 pub mod app;
 pub mod argumentos;
 pub mod escritorio;
+// --- I: historial ---
+pub mod historial;
+// --- fin I ---
 pub mod ventana;
 
 use std::process::ExitCode;
