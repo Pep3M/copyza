@@ -46,10 +46,10 @@ use std::time::Duration;
 const VIDA_MEDIA_S: f64 = 40.0;
 /// Coste de verificar un byte frente al de copiarlo (la relectura sin
 /// caché va más deprisa que la escritura).
-const RHO: f64 = 0.1;
+const RHO: f64 = 0.3;
 /// Coste fijo de un fichero, en MiB equivalentes (crear, sincronizar,
 /// renombrar y anotar).
-const KAPPA: f64 = 0.05;
+const KAPPA: f64 = 0.02;
 /// Duración de cada incremento del ajuste.
 const INCREMENTO_S: f64 = 1.0;
 /// Datos mínimos antes de publicar nada (salvo con el 2 % hecho).
