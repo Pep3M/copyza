@@ -1,0 +1,521 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Panel de conflictos y errores (fase3 §4.3, paquete E). No es una ventana ni
+// un diálogo: es un panel dentro de la ventana principal que se abre desde la
+// tarjeta de la copia y no bloquea nada (las demás tarjetas, sus botones y la
+// copia siguen a lo suyo). En ningún momento se abre una ventana modal.
+//
+// - Conflictos: cada fila enseña los dos lados (tamaño y fecha) y decide solo
+//   para ella; la barra de arriba decide para todos los de esta copia y, con
+//   «Recordar siempre», guarda la decisión como política por defecto.
+// - Errores: causa y sugerencia de cada fichero, y «Reintentar los fallidos»
+//   (una tarea nueva solo con ellos) cuando la copia termina.
+//
+// Las dos listas son virtuales: solo se instancian las filas visibles, así que
+// 1 000 conflictos cuestan lo mismo que 20. Van con el `ListView` de Slint tal
+// cual: el compilador solo virtualiza un `for` cuyo padre se llama
+// exactamente `ListView` (i-slint-compiler 1.19.1, object_tree.rs), así que
+// un componente que herede de él (como `ListaVirtual`) instancia todas las
+// filas. tests/conflictos.rs lo comprueba.
+//
+// Códigos de las decisiones (src/conflictos.rs, copyza_vista::decisiones):
+// 0 saltar, 1 reemplazar, 2 reemplazar si es más nuevo, 3 conservar ambos.
+// Alcance: 0 este, 1 todos los de esta copia, 2 recordar siempre.
+
+import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+import { ListView } from "std-widgets.slint";
+
+// Un conflicto pendiente.
+export struct ConflictoUi {
+    // Identificador del conflicto (decimal).
+    id: string,
+    nombre: string,
+    // Ruta del destino que ya existe.
+    ruta: string,
+    // «1,2 MB · 21/12/2026 14:03 UTC».
+    origen: string,
+    existente: string,
+    // «El que se copia es más nuevo».
+    comparacion: string,
+}
+
+// Un error definitivo.
+export struct ErrorUi {
+    nombre: string,
+    ruta: string,
+    // «Sin permiso al copiar: permiso denegado».
+    causa: string,
+    sugerencia: string,
+}
+
+// Cabecera y estado del panel.
+export struct PanelConflictosUi {
+    // Tarea con el panel abierto (16 cifras hexadecimales); vacío, cerrado.
+    tarea: string,
+    // «Copia a «Fotos»».
+    titulo: string,
+    // «3 conflictos, 2 errores».
+    resumen: string,
+    conflictos: int,
+    errores: int,
+    // «Y 2 345 más…»; vacío si se ven todos.
+    mas-conflictos: string,
+    mas-errores: string,
+    // La copia solo espera al usuario (`esperando_decisiones`).
+    esperando: bool,
+    // Aviso del panel (el de `esperando_decisiones`, el de un reintento…).
+    aviso: string,
+    // «Reintentar los fallidos» disponible (la copia terminó con errores).
+    puede-reintentar: bool,
+    // Por qué no se puede reintentar todavía; vacío si se puede.
+    nota-reintentar: string,
+}
+
+// Casilla con rol y nombre accesibles.
+component Casilla {
+    in property <string> texto;
+    in-out property <bool> marcada: false;
+
+    height: 32px;
+    accessible-role: checkbox;
+    accessible-label: texto;
+    accessible-checkable: true;
+    accessible-checked: marcada;
+    accessible-action-default => { marcada = !marcada; }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " ") {
+                root.marcada = !root.marcada;
+                return accept;
+            }
+            reject
+        }
+        HorizontalLayout {
+            spacing: Tema.e2;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                border-radius: Tema.radio-pequeno;
+                border-width: foco.has-focus ? 2px : 1px;
+                border-color: foco.has-focus ? Tema.foco : Tema.borde;
+                background: root.marcada ? Tema.acento : Tema.superficie;
+                Text {
+                    text: root.marcada ? "✓" : "";
+                    color: Tema.sobre-acento;
+                    font-size: Tema.texto-pequeno;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.texto;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                vertical-alignment: center;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.marcada = !root.marcada; }
+        }
+    }
+}
+
+// Pestaña (conflictos o errores).
+component Pestana {
+    in property <string> texto;
+    in property <bool> elegida;
+    callback pulsado();
+
+    height: 32px;
+    min-width: 96px;
+    accessible-role: tab;
+    accessible-label: texto;
+    accessible-item-selectable: true;
+    accessible-item-selected: elegida;
+    accessible-action-default => { pulsado(); }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.pulsado();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tema.radio;
+            background: root.elegida ? Tema.acento-suave : area.has-hover ? Tema.superficie-encima : transparent;
+            border-width: foco.has-focus ? 2px : 0px;
+            border-color: Tema.foco;
+            HorizontalLayout {
+                padding-left: Tema.e3;
+                padding-right: Tema.e3;
+                Text {
+                    text: root.texto;
+                    color: root.elegida ? Tema.acento : Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    font-weight: Tema.peso-semi;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.pulsado(); }
+        }
+    }
+}
+
+// Una fila de conflicto: los dos lados y las cuatro decisiones para él.
+component FilaConflicto {
+    in property <ConflictoUi> c;
+    callback decidir(string, int);
+
+    accessible-role: list-item;
+    accessible-label: @tr("Conflicto: {}", c.nombre);
+
+    Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.superficie;
+        border-width: 1px;
+        border-color: Tema.borde;
+        VerticalLayout {
+            padding: Tema.e3;
+            spacing: Tema.e1;
+            Text {
+                text: root.c.nombre;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                font-weight: Tema.peso-semi;
+                overflow: elide;
+                accessible-role: none;
+            }
+            Text {
+                text: root.c.ruta;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                overflow: elide;
+                accessible-role: text;
+                accessible-label: @tr("Destino: {}", root.c.ruta);
+            }
+            Text {
+                text: @tr("Se copia: {}", root.c.origen);
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                overflow: elide;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            Text {
+                text: @tr("Ya está: {}", root.c.existente);
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                overflow: elide;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            Text {
+                text: root.c.comparacion;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                overflow: elide;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            HorizontalLayout {
+                padding-top: Tema.e1;
+                spacing: Tema.e2;
+                alignment: start;
+                Boton {
+                    texto: @tr("Saltar");
+                    nombre: @tr("Saltar «{}»", root.c.nombre);
+                    pulsado => { root.decidir(root.c.id, 0); }
+                }
+                Boton {
+                    texto: @tr("Reemplazar");
+                    nombre: @tr("Reemplazar «{}»", root.c.nombre);
+                    pulsado => { root.decidir(root.c.id, 1); }
+                }
+                Boton {
+                    texto: @tr("Si es más nuevo");
+                    nombre: @tr("Reemplazar «{}» si es más nuevo", root.c.nombre);
+                    pulsado => { root.decidir(root.c.id, 2); }
+                }
+                Boton {
+                    texto: @tr("Conservar ambos");
+                    nombre: @tr("Conservar ambos: «{}»", root.c.nombre);
+                    pulsado => { root.decidir(root.c.id, 3); }
+                }
+            }
+        }
+    }
+}
+
+// Una fila de error: qué pasó y qué hacer.
+component FilaError {
+    in property <ErrorUi> e;
+
+    accessible-role: list-item;
+    accessible-label: @tr("Error: {}", e.nombre);
+
+    Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.superficie;
+        border-width: 1px;
+        border-color: Tema.borde;
+        VerticalLayout {
+            padding: Tema.e3;
+            spacing: Tema.e1;
+            Text {
+                text: root.e.nombre;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                font-weight: Tema.peso-semi;
+                overflow: elide;
+                accessible-role: none;
+            }
+            Text {
+                text: root.e.ruta;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                overflow: elide;
+                accessible-role: text;
+                accessible-label: @tr("Origen: {}", root.e.ruta);
+            }
+            Text {
+                text: root.e.causa;
+                color: Tema.error;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            Text {
+                text: root.e.sugerencia;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: @tr("Sugerencia: {}", root.e.sugerencia);
+            }
+        }
+    }
+}
+
+export component PanelConflictos {
+    in property <PanelConflictosUi> p;
+    in property <[ConflictoUi]> conflictos;
+    in property <[ErrorUi]> errores;
+    // Pestaña abierta: `false` conflictos, `true` errores.
+    in-out property <bool> ver-errores: false;
+
+    // decidir(id del conflicto, decisión, alcance)
+    callback decidir(string, int, int);
+    callback reintentar();
+    callback cerrar();
+
+    accessible-role: groupbox;
+    accessible-label: @tr("Conflictos y errores: {}", p.titulo);
+
+    // Esc cierra el panel (§4.4).
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.cerrar();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            background: Tema.superficie-encima;
+            border-radius: Tema.radio-grande;
+            border-width: 1px;
+            border-color: Tema.borde;
+
+            VerticalLayout {
+                padding: Tema.e3;
+                spacing: Tema.e2;
+
+                // --- Cabecera ---
+                HorizontalLayout {
+                    spacing: Tema.e2;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: root.p.titulo;
+                            color: Tema.texto;
+                            font-family: Tema.familia;
+                            font-size: Tema.texto-grande;
+                            font-weight: Tema.peso-semi;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+                        Text {
+                            text: root.p.resumen;
+                            color: Tema.texto-secundario;
+                            font-family: Tema.familia;
+                            font-size: Tema.texto-normal;
+                            accessible-role: text;
+                            accessible-label: root.p.resumen;
+                        }
+                    }
+                    BotonIcono {
+                        icono: "✕";
+                        nombre: @tr("Cerrar el panel de conflictos");
+                        pulsado => { root.cerrar(); }
+                    }
+                }
+
+                if root.p.aviso != "": AvisoEnLinea {
+                    tipo: root.p.esperando ? TipoAvisoUi.aviso : TipoAvisoUi.informacion;
+                    texto: root.p.aviso;
+                }
+
+                // --- Pestañas ---
+                HorizontalLayout {
+                    spacing: Tema.e2;
+                    alignment: start;
+                    accessible-role: tab-list;
+                    accessible-label: @tr("Conflictos o errores");
+                    Pestana {
+                        texto: @tr("Conflictos ({})", root.p.conflictos);
+                        elegida: !root.ver-errores;
+                        pulsado => { root.ver-errores = false; }
+                    }
+                    Pestana {
+                        texto: @tr("Errores ({})", root.p.errores);
+                        elegida: root.ver-errores;
+                        pulsado => { root.ver-errores = true; }
+                    }
+                }
+
+                // --- Conflictos ---
+                if !root.ver-errores && root.p.conflictos > 0: VerticalLayout {
+                    spacing: Tema.e2;
+                    Text {
+                        text: @tr("Para todos los de esta copia:");
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        accessible-role: none;
+                    }
+                    HorizontalLayout {
+                        spacing: Tema.e2;
+                        alignment: start;
+                        Boton {
+                            texto: @tr("Saltar");
+                            nombre: @tr("Saltar todos");
+                            pulsado => { root.decidir(root.conflictos[0].id, 0, recordar.marcada ? 2 : 1); }
+                        }
+                        Boton {
+                            texto: @tr("Reemplazar");
+                            nombre: @tr("Reemplazar todos");
+                            pulsado => { root.decidir(root.conflictos[0].id, 1, recordar.marcada ? 2 : 1); }
+                        }
+                        Boton {
+                            texto: @tr("Si es más nuevo");
+                            nombre: @tr("Reemplazar todos si son más nuevos");
+                            pulsado => { root.decidir(root.conflictos[0].id, 2, recordar.marcada ? 2 : 1); }
+                        }
+                        Boton {
+                            texto: @tr("Conservar ambos");
+                            nombre: @tr("Conservar ambos en todos");
+                            pulsado => { root.decidir(root.conflictos[0].id, 3, recordar.marcada ? 2 : 1); }
+                        }
+                    }
+                    recordar := Casilla {
+                        texto: @tr("Recordar siempre (también en las próximas copias)");
+                    }
+                }
+                if !root.ver-errores && root.p.conflictos == 0: Text {
+                    text: @tr("No hay conflictos sin decidir.");
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+                if !root.ver-errores: ListView {
+                    vertical-stretch: 1;
+                    min-height: 120px;
+                    accessible-label: @tr("Conflictos sin decidir");
+                    for c in root.conflictos: VerticalLayout {
+                        padding-bottom: Tema.e2;
+                        FilaConflicto {
+                            c: c;
+                            decidir(id, d) => { root.decidir(id, d, 0); }
+                        }
+                    }
+                }
+                if !root.ver-errores && root.p.mas-conflictos != "": Text {
+                    text: root.p.mas-conflictos;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+
+                // --- Errores ---
+                if root.ver-errores: HorizontalLayout {
+                    spacing: Tema.e2;
+                    Boton {
+                        texto: @tr("Reintentar los fallidos");
+                        principal: true;
+                        habilitado: root.p.puede-reintentar;
+                        pulsado => { root.reintentar(); }
+                    }
+                    if root.p.nota-reintentar != "": Text {
+                        text: root.p.nota-reintentar;
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                }
+                if root.ver-errores: ListView {
+                    vertical-stretch: 1;
+                    min-height: 120px;
+                    accessible-label: @tr("Errores");
+                    for e in root.errores: VerticalLayout {
+                        padding-bottom: Tema.e2;
+                        FilaError { e: e; }
+                    }
+                }
+                if root.ver-errores && root.p.mas-errores != "": Text {
+                    text: root.p.mas-errores;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+            }
+        }
+    }
+}

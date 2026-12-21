@@ -83,7 +83,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Ventana de copia con los niveles de información 0 a 3 desplegables.
 - [ ] Indicador de qué limita la copia y de la estrategia elegida, explicada en una frase.
 - [ ] Tiempo restante estabilizado y honesto.
-- [ ] Panel de conflictos y errores no modal, con decisiones recordadas.
+- [x] Panel de conflictos y errores no modal, con decisiones recordadas.
 - [ ] Vista previa antes de copiar (qué se copia, qué se salta y si cabe).
 - [ ] Bandeja del sistema, arrastrar y soltar, y atajos de teclado.
 - [ ] Al terminar: notificación, expulsar el USB, suspender o apagar, e impedir la suspensión durante la copia.

@@ -183,6 +183,7 @@ export component TarjetaCopia {
     callback nivel(string, int);
     callback exportar(string);
     // --- E: conflictos (abrir el panel de la tarjeta) ---
+    callback abrir-conflictos(string);
 
     accessible-role: groupbox;
     accessible-label: t.nombre-accesible;
@@ -310,6 +311,17 @@ export component TarjetaCopia {
                     texto: root.t.problemas;
                 }
                 // --- E: conflictos (resumen y panel dentro de la tarjeta) ---
+                if root.t.conflictos > 0 || root.t.errores > 0: HorizontalLayout {
+                    alignment: start;
+                    Boton {
+                        texto: root.t.conflictos > 0 ? @tr("Decidir conflictos") : @tr("Ver errores");
+                        nombre: root.t.conflictos > 0
+                            ? @tr("Decidir conflictos: {}", root.t.titulo)
+                            : @tr("Ver errores: {}", root.t.titulo);
+                        principal: root.t.conflictos > 0;
+                        pulsado => { root.abrir-conflictos(root.t.id); }
+                    }
+                }
             }
 
             // --- Nivel 2 ---

@@ -13,11 +13,15 @@
 //! - [`textos`]: catálogo de textos desde los códigos del motor.
 //! - [`grafico`]: historia de la velocidad de los últimos 60 s y su trazo.
 //! - [`ajustes`]: `ajustes.json`, que nunca impide arrancar.
+//! - [`decisiones`]: conflictos y errores sin ventanas modales: qué decisión
+//!   y con qué alcance, la política recordada, la lista virtual del panel y
+//!   «Reintentar los fallidos».
 //!
 //! Todo se prueba sin pantalla y sin Slint; copyza-app solo traslada las
 //! instantáneas a sus modelos.
 
 pub mod ajustes;
+pub mod decisiones;
 pub mod estado;
 pub mod formato;
 pub mod grafico;
