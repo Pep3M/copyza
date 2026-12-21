@@ -54,6 +54,10 @@ pub struct Config {
     pub ajustes: Ajustes,
     /// Idioma de los textos que salen de Rust.
     pub idioma: Idioma,
+    /// Límite de velocidad de las copias (`COPYZA_LIMITE`, para medir la
+    /// interfaz durante una copia larga; los perfiles del paquete J lo
+    /// ofrecerán en la interfaz).
+    pub limite_bytes_s: Option<u64>,
 }
 
 impl std::fmt::Debug for Config {
@@ -63,6 +67,7 @@ impl std::fmt::Debug for Config {
             .field("carpeta_eventos", &self.carpeta_eventos)
             .field("ajustes", &self.ajustes)
             .field("idioma", &self.idioma)
+            .field("limite_bytes_s", &self.limite_bytes_s)
             .finish_non_exhaustive()
     }
 }
@@ -79,6 +84,10 @@ impl Config {
             carpeta_eventos: None,
             ajustes,
             idioma,
+            limite_bytes_s: std::env::var("COPYZA_LIMITE")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .filter(|&n: &u64| n > 0),
         }
     }
 
@@ -94,6 +103,7 @@ impl Config {
     /// Opciones del motor para una copia nueva desde la interfaz.
     fn opciones(&self) -> Opciones {
         Opciones {
+            limite_bytes_s: self.limite_bytes_s,
             conflictos: PoliticaConflictos {
                 saltar_identicos: true,
                 si_difieren: self.ajustes.conflictos,

@@ -41,6 +41,9 @@ export component VentanaPrincipal inherits Window {
 
     // --- Estado (lo escribe Rust desde la instantánea del puente) ---
     in property <[TarjetaUi]> tarjetas;
+    // Fracción de la barra de cada tarjeta, en el mismo orden (va aparte para
+    // que un tic que solo mueve la barra no repinte la tarjeta entera).
+    in property <[float]> fracciones;
     in property <[PendienteUi]> pendientes;
     // Progreso de todas para el título: «42 %».
     in property <string> titulo-progreso;
@@ -85,6 +88,10 @@ export component VentanaPrincipal inherits Window {
                 font-family: Tema.familia;
                 font-size: Tema.texto-normal;
                 overflow: elide;
+                // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                min-width: 0px;
+                preferred-width: 0px;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 accessible-role: text;
@@ -155,6 +162,11 @@ export component VentanaPrincipal inherits Window {
                             font-family: Tema.familia;
                             font-size: Tema.texto-normal;
                             overflow: elide;
+                            // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                            // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                            min-width: 0px;
+                            preferred-width: 0px;
+                            horizontal-stretch: 1;
                         }
                         Text {
                             text: p.detalle;
@@ -162,6 +174,11 @@ export component VentanaPrincipal inherits Window {
                             font-family: Tema.familia;
                             font-size: Tema.texto-pequeno;
                             overflow: elide;
+                            // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                            // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                            min-width: 0px;
+                            preferred-width: 0px;
+                            horizontal-stretch: 1;
                             accessible-role: text;
                             accessible-label: p.detalle;
                         }
@@ -184,11 +201,17 @@ export component VentanaPrincipal inherits Window {
         // --- Lista de tarjetas ---
         if root.tarjetas.length > 0: ScrollView {
             vertical-stretch: 1;
+            // Solo se desplaza en vertical: las tarjetas miden lo que mide la
+            // ventana, y un texto largo (una ruta) se corta en vez de
+            // ensancharlas y dejar los botones fuera de la vista.
+            content-width: self.visible-width;
             VerticalLayout {
+                width: parent.width;
                 spacing: Tema.e3;
                 alignment: start;
-                for t in root.tarjetas: TarjetaCopia {
+                for t[i] in root.tarjetas: TarjetaCopia {
                     t: t;
+                    fraccion: root.fracciones[i];
                     pausar(id) => { root.pausar(id); }
                     cancelar(id) => { root.cancelar(id); }
                     cerrar(id) => { root.cerrar(id); }

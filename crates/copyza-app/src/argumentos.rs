@@ -24,7 +24,9 @@ Variables de entorno:
   COPYZA_RENDERIZADOR=femtovg    Usa OpenGL (FemtoVG) en lugar del renderizador
                                  por software; sin OpenGL, vuelve al de software
   SLINT_BACKEND=...              Backend y renderizador de Slint (manda sobre
-                                 la anterior)";
+                                 la anterior)
+  COPYZA_LIMITE=BYTES/S          Límite de velocidad de las copias (para medir
+                                 la interfaz con una copia larga)";
 
 /// Qué hacer.
 #[derive(Debug, Clone, PartialEq, Eq)]
