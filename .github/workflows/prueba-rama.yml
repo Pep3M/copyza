@@ -1,0 +1,56 @@
+name: Prueba de rama
+
+# Para validar una rama de trabajo en macOS y Windows sin mandar correos de
+# fallo: los pasos que pueden fallar llevan continue-on-error, así que el run
+# siempre termina en verde. El resultado real de cada job se lee con:
+#   gh run view <id> --log | grep 'RESULTADO '
+# La CI de verdad (ci.yml) sigue siendo la que vale para main.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prueba-rama-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUSTFLAGS: -D warnings
+
+jobs:
+  prueba:
+    name: prueba (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-latest }
+          - { name: linux-arm64, os: ubuntu-24.04-arm }
+          - { name: macos-arm64, os: macos-latest }
+          - { name: macos-x86_64, os: macos-15-intel }
+          - { name: windows-x86_64, os: windows-latest }
+          - { name: windows-arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - id: clippy
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - id: test
+        continue-on-error: true
+        run: cargo test --workspace --locked
+      - name: Resultado
+        if: always()
+        shell: bash
+        run: |
+          echo "RESULTADO ${{ matrix.name }}: clippy=${{ steps.clippy.outcome }} test=${{ steps.test.outcome }}"
+          echo "RESULTADO ${{ matrix.name }}: clippy=${{ steps.clippy.outcome }} test=${{ steps.test.outcome }}" >> "$GITHUB_STEP_SUMMARY"
