@@ -466,6 +466,7 @@ impl<'a> Planificador<'a> {
             Some(Decision::Saltar) => Resolucion::Saltar,
             Some(Decision::Reemplazar) => Resolucion::Reemplazar,
             Some(Decision::ConservarAmbos) => Resolucion::ConservarAmbos,
+            Some(Decision::ReemplazarSiMasNuevo) => Resolucion::ReemplazarSiMasNuevo,
             None => self.ctx.peticion.opciones.conflictos.si_difieren,
         };
         let c = match r {

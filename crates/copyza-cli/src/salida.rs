@@ -433,7 +433,7 @@ impl Humano {
                 let donde = ruta.as_ref().map(|r| format!(" {r}:")).unwrap_or_default();
                 self.linea(&format!("{amarillo}aviso{amarillo:#}{donde} {texto}"));
             }
-            CuerpoEvento::Estado { estado } => {
+            CuerpoEvento::Estado { estado, .. } => {
                 if *estado == EstadoTarea::EnCola {
                     self.en_cola = true;
                     // En una terminal va en la línea de progreso y desaparece

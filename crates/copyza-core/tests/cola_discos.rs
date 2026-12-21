@@ -218,7 +218,8 @@ fn en_cola(c: &CuerpoEvento) -> bool {
     matches!(
         c,
         CuerpoEvento::Estado {
-            estado: EstadoTarea::EnCola
+            estado: EstadoTarea::EnCola,
+            ..
         }
     )
 }
@@ -275,7 +276,8 @@ fn dos_tareas_en_el_mismo_hdd_se_encadenan() {
         !ev2.iter().any(|e| matches!(
             e.cuerpo,
             CuerpoEvento::Estado {
-                estado: EstadoTarea::EnCurso
+                estado: EstadoTarea::EnCurso,
+                ..
             }
         )),
         "la segunda empezó con el disco tomado: {:?}",
@@ -303,7 +305,8 @@ fn dos_tareas_en_el_mismo_hdd_se_encadenan() {
             matches!(
                 e.cuerpo,
                 CuerpoEvento::Estado {
-                    estado: EstadoTarea::EnCurso
+                    estado: EstadoTarea::EnCurso,
+                    ..
                 }
             )
         })

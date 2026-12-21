@@ -24,15 +24,19 @@ use copyza_hash::Huella;
 use copyza_io::{ClaseDisco, DiscoFisico, SistemaFicheros, TipoSistemaFicheros};
 
 use crate::{
-    Accion, Decision, ErrorCopia, IdConflicto, Informe, MotivoEstrategia, Operacion, Resolucion,
-    RutaEvento,
+    Accion, Decision, ErrorCopia, IdConflicto, Informe, Limitante, MotivoEstrategia, Operacion,
+    Resolucion, RutaEvento,
 };
 
 /// Versión del formato de eventos.
 pub const VERSION_EVENTOS: u32 = 1;
 
 /// Un evento con su sobre: versión, número de secuencia y tiempo.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+///
+/// También se puede leer (`Deserialize`) para reproducir trazas grabadas con
+/// `copyza cp --json` (Fase 3, §2.6): los campos que falten toman su valor
+/// por defecto y los desconocidos se ignoran.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Evento {
     /// Siempre [`VERSION_EVENTOS`].
     pub v: u32,
@@ -50,6 +54,11 @@ impl Evento {
     /// Una línea de JSON, sin salto de línea final.
     pub fn a_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(self)
+    }
+
+    /// Lee una línea de JSON (la inversa de [`Self::a_json`]).
+    pub fn de_json(linea: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(linea)
     }
 }
 
@@ -138,9 +147,19 @@ pub struct Progreso {
     /// Velocidad suavizada (media móvil exponencial de ~5 s), bytes/s.
     pub velocidad: u64,
     /// Segundos restantes estimados; ausente si no hay estimación honesta
-    /// («calculando…»).
+    /// («calculando…») o si la tarea no avanza (pausa, cola, sin espacio,
+    /// esperando decisiones).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restante_s: Option<u64>,
+    /// Cota inferior del tiempo restante mientras el escaneo no ha terminado
+    /// («al menos 3 min»): lo que queda de lo ya conocido. Ausente con el
+    /// escaneo terminado (entonces vale `restante_s`) o sin datos. Fase 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restante_minimo_s: Option<u64>,
+    /// Qué limita la copia ahora mismo (heurística, §3.2 de
+    /// `docs/diseno/fase3.md`). Ausente mientras no hay datos. Fase 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limita: Option<Limitante>,
     /// Fichero que se está copiando (uno cualquiera de los activos).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fichero_actual: Option<RutaEvento>,
@@ -191,8 +210,175 @@ pub enum TipoAviso {
     CaidaVelocidad,
 }
 
+/// Valores de un aviso, para que la interfaz componga la frase en su idioma
+/// (el `texto` del aviso va en español con las cifras dentro). Solo están los
+/// que tienen sentido para cada [`TipoAviso`]. Fase 3, §2.6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatosAviso {
+    /// `caida_velocidad`: velocidad de escritura antes de la caída, bytes/s.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub velocidad_antes: Option<u64>,
+    /// `caida_velocidad`: velocidad después, bytes/s.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub velocidad_despues: Option<u64>,
+    /// `caida_velocidad`: `true` si a partir de ahora se copia de un fichero
+    /// en uno (memorias USB).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub un_hilo: Option<bool>,
+    /// `espacio_justo`: bytes que hay que escribir.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub necesario: Option<u64>,
+    /// `espacio_justo`: bytes libres en el destino.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub libre: Option<u64>,
+    /// `sincronizacion_lenta`: lo que tardó, en milisegundos.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duracion_ms: Option<u64>,
+}
+
+/// Ficheros y bytes de una categoría de la vista previa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CuentaPrevista {
+    /// Ficheros (o enlaces).
+    pub ficheros: u64,
+    /// Bytes.
+    pub bytes: u64,
+}
+
+impl CuentaPrevista {
+    /// Suma un fichero de `bytes`.
+    pub fn sumar(&mut self, bytes: u64) {
+        self.ficheros += 1;
+        self.bytes += bytes;
+    }
+}
+
+/// Lo que se llevaría al destino, por acción.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CopiaPrevista {
+    /// Clonados (CoW): no ocupan sitio nuevo.
+    pub clonar: CuentaPrevista,
+    /// Copia en el núcleo.
+    pub en_nucleo: CuentaPrevista,
+    /// Flujo propio.
+    pub flujo: CuentaPrevista,
+    /// Renombrados (mover en el mismo volumen): no ocupan sitio nuevo.
+    pub renombrar: CuentaPrevista,
+    /// Enlaces simbólicos que se crearían.
+    pub enlaces: u64,
+    /// Carpetas que se crearían o se usarían.
+    pub carpetas: u64,
+}
+
+impl CopiaPrevista {
+    /// Ficheros y bytes de todas las acciones juntas (sin enlaces ni
+    /// carpetas).
+    pub fn total(&self) -> CuentaPrevista {
+        let mut t = CuentaPrevista::default();
+        for c in [self.clonar, self.en_nucleo, self.flujo, self.renombrar] {
+            t.ficheros += c.ficheros;
+            t.bytes += c.bytes;
+        }
+        t
+    }
+}
+
+/// Ficheros que ya están en el destino y se saltarían por idénticos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IdenticosPrevistos {
+    /// Cuántos.
+    pub ficheros: u64,
+    /// Sus bytes.
+    pub bytes: u64,
+    /// `true` si se confirmaron por hash (`comparar_en_vista_previa`);
+    /// `false` si son probables: mismo tamaño y misma fecha de modificación.
+    pub confirmados: bool,
+}
+
+/// Ficheros que existen en el destino y difieren, con lo que haría la
+/// política de conflictos de la tarea.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConflictosPrevistos {
+    /// Política para los que difieren.
+    pub politica: Resolucion,
+    /// Se saltarían.
+    pub saltar: CuentaPrevista,
+    /// Se reemplazarían.
+    pub reemplazar: CuentaPrevista,
+    /// Se copiarían con otro nombre.
+    pub conservar_ambos: CuentaPrevista,
+    /// Se preguntaría (política `preguntar`).
+    pub preguntar: CuentaPrevista,
+}
+
+impl ConflictosPrevistos {
+    /// Todos los conflictos.
+    pub fn total(&self) -> CuentaPrevista {
+        let mut t = CuentaPrevista::default();
+        for c in [
+            self.saltar,
+            self.reemplazar,
+            self.conservar_ambos,
+            self.preguntar,
+        ] {
+            t.ficheros += c.ficheros;
+            t.bytes += c.bytes;
+        }
+        t
+    }
+}
+
+/// Espacio en el destino.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EspacioPrevisto {
+    /// Bytes que ocuparían sitio de verdad (flujo y copia en el núcleo; un
+    /// clonado o un renombrado no ocupan).
+    pub necesario: u64,
+    /// Bytes libres en el destino ahora.
+    pub libre: u64,
+    /// `necesario <= libre`.
+    pub cabe: bool,
+}
+
+/// Lo que fallaría en las comprobaciones previas por fichero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProblemasPrevistos {
+    /// Todos.
+    pub total: u64,
+    /// Ficheros más grandes de lo que admite el destino (4 GB en FAT32).
+    pub demasiado_grandes: u64,
+    /// Nombres o rutas que el destino no admite, y colisiones de mayúsculas.
+    pub nombres_no_validos: u64,
+}
+
+/// Resumen de una vista previa (`Opciones::simular`): evento `vista_previa`,
+/// emitido una vez justo antes de `fin`. Fase 3, §3.3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResumenVistaPrevia {
+    /// Lo que se copiaría, por acción.
+    pub copiar: CopiaPrevista,
+    /// Lo que se saltaría por idéntico.
+    pub identicos: IdenticosPrevistos,
+    /// Lo que choca con algo distinto en el destino.
+    pub conflictos: ConflictosPrevistos,
+    /// FIFO, sockets y dispositivos que se saltarían.
+    pub especiales: u64,
+    /// Si cabe.
+    pub espacio: EspacioPrevisto,
+    /// Lo que fallaría.
+    pub problemas: ProblemasPrevistos,
+}
+
 /// Contenido de un evento. En JSON, el campo `tipo` dice la variante.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tipo", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum CuerpoEvento {
@@ -354,11 +540,19 @@ pub enum CuerpoEvento {
         ruta: Option<RutaEvento>,
         /// Texto en español.
         texto: String,
+        /// Los valores del texto, para traducirlo (Fase 3). Ausente en los
+        /// avisos sin cifras.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        datos: Option<DatosAviso>,
     },
     /// Cambio de estado.
     Estado {
         /// Estado nuevo.
         estado: EstadoTarea,
+        /// Con `en_cola`, el disco que se espera (lo tiene otra copia), si se
+        /// sabe. Ausente en los demás estados. Fase 3.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        disco: Option<DiscoFisico>,
     },
     /// El destino no tiene sitio: la tarea se pausa sola.
     EspacioInsuficiente {
@@ -369,6 +563,9 @@ pub enum CuerpoEvento {
         /// Bytes libres.
         libre: u64,
     },
+    /// Resumen de la vista previa (solo con `simular`), justo antes de
+    /// `fin`. Fase 3.
+    VistaPrevia(ResumenVistaPrevia),
     /// Último evento de toda tarea.
     Fin(Informe),
 }

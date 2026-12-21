@@ -367,7 +367,10 @@ fn coordinar(
         for estado in estados {
             if estado != ultimo_estado {
                 ultimo_estado = estado;
-                ctx.emitir(CuerpoEvento::Estado { estado });
+                ctx.emitir(CuerpoEvento::Estado {
+                    estado,
+                    disco: None,
+                });
             }
         }
         if hs.iter().all(JoinHandle::is_finished) {
@@ -396,7 +399,10 @@ fn coordinar(
         EstadoTarea::Terminada
     };
     if estado != ultimo_estado {
-        ctx.emitir(CuerpoEvento::Estado { estado });
+        ctx.emitir(CuerpoEvento::Estado {
+            estado,
+            disco: None,
+        });
     }
     let resultado = if abortado {
         Resultado::Fallida
