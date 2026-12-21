@@ -202,6 +202,8 @@ fn estado_de(m: &fs::Metadata) -> EstadoEntrada {
 pub struct SistemaStd {
     volumenes: Vec<(PathBuf, InfoVolumen)>,
     sincronizacion: Option<SincronizacionVolumen>,
+    /// Discos físicos simulados por prefijo (colas por disco, paquete D).
+    discos: Vec<(PathBuf, Vec<copyza_io::DiscoFisico>)>,
 }
 
 impl SistemaStd {
@@ -214,6 +216,18 @@ impl SistemaStd {
     /// `volumen` de [`SistemaFicheros::estado`]).
     pub fn con_volumen(mut self, prefijo: impl Into<PathBuf>, info: InfoVolumen) -> Self {
         self.volumenes.push((prefijo.into(), info));
+        self
+    }
+
+    /// Las rutas bajo `prefijo` están en estos discos físicos
+    /// ([`SistemaFicheros::discos`]; ver [`disco_simulado`]). Sin esto, no
+    /// hay discos (el motor los da por desconocidos).
+    pub fn con_discos(
+        mut self,
+        prefijo: impl Into<PathBuf>,
+        discos: Vec<copyza_io::DiscoFisico>,
+    ) -> Self {
+        self.discos.push((prefijo.into(), discos));
         self
     }
 
@@ -406,6 +420,16 @@ impl SistemaFicheros for SistemaStd {
             }
         }
         Ok(informe)
+    }
+
+    fn discos(&self, ruta: &Path) -> Result<Vec<copyza_io::DiscoFisico>, ErrorIo> {
+        Ok(self
+            .discos
+            .iter()
+            .filter(|(p, _)| ruta.starts_with(p))
+            .max_by_key(|(p, _)| p.components().count())
+            .map(|(_, d)| d.clone())
+            .unwrap_or_default())
     }
 
     // ---- Sincronización agrupada (Fase 2, paquete A) ----
@@ -1000,5 +1024,194 @@ impl Backend for BackendConFallos {
                 }
             }
         }
+    }
+}
+
+// ---- Colas por disco físico (Fase 2, paquete D) ----
+
+/// Variable de entorno: fuerza la clase de **todos** los discos para las
+/// colas por disco (`nvme`, `ssd`, `hdd`, `usb`, `red`, `memoria`,
+/// `desconocido`). Sirve para probar con procesos (dos `copyza cp` sobre el
+/// mismo «HDD»). Sin ella, con la feature `pruebas` los discos reales cuentan
+/// como desconocidos y solo los de [`disco_simulado`] tienen clase: así los
+/// tests no dependen del disco de la máquina.
+pub const VARIABLE_CLASE_DISCO: &str = "COPYZA_PRUEBAS_CLASE_DISCO";
+
+/// Variable de entorno: carpeta de los cerrojos de disco entre tareas (en
+/// lugar de `$XDG_RUNTIME_DIR/copyza`), para que los tests no choquen con
+/// copias de verdad.
+pub const VARIABLE_CERROJOS: &str = "COPYZA_PRUEBAS_CERROJOS";
+
+/// Variable de entorno: milisegundos que tarda de más cada fichero copiado
+/// (envuelve el backend en un [`BackendConLatencia`]). Para que una tarea de
+/// un test de procesos tenga un disco ocupado el tiempo que haga falta.
+pub const VARIABLE_LATENCIA: &str = "COPYZA_PRUEBAS_LATENCIA_MS";
+
+/// Prefijo del identificador de los discos simulados.
+pub const PREFIJO_DISCO_SIMULADO: &str = "prueba:";
+
+/// Un disco simulado para [`SistemaStd::con_discos`]: su clase cuenta para
+/// las colas aunque no se fuerce con [`VARIABLE_CLASE_DISCO`]. El
+/// identificador es `prueba:<nombre>` (también el nombre de su cerrojo entre
+/// tareas: conviene que sea único por test).
+pub fn disco_simulado(nombre: &str, clase: copyza_io::ClaseDisco) -> copyza_io::DiscoFisico {
+    copyza_io::DiscoFisico::nuevo(format!("{PREFIJO_DISCO_SIMULADO}{nombre}"), clase)
+}
+
+/// Clase forzada por [`VARIABLE_CLASE_DISCO`], si la hay.
+pub fn clase_forzada() -> Option<copyza_io::ClaseDisco> {
+    use copyza_io::ClaseDisco;
+    let v = std::env::var(VARIABLE_CLASE_DISCO).ok()?;
+    Some(match v.trim().to_ascii_lowercase().as_str() {
+        "nvme" => ClaseDisco::Nvme,
+        "ssd" => ClaseDisco::Ssd,
+        "hdd" => ClaseDisco::Hdd,
+        "usb" => ClaseDisco::Usb,
+        "red" => ClaseDisco::Red,
+        "memoria" => ClaseDisco::Memoria,
+        "desconocido" => ClaseDisco::Desconocido,
+        _ => return None,
+    })
+}
+
+/// Latencia pedida con [`VARIABLE_LATENCIA`], si la hay.
+pub(crate) fn latencia_forzada() -> Option<std::time::Duration> {
+    let ms: u64 = std::env::var(VARIABLE_LATENCIA).ok()?.trim().parse().ok()?;
+    (ms > 0).then(|| std::time::Duration::from_millis(ms))
+}
+
+/// Lo que [`BackendConLatencia`] ha visto de un disco.
+#[derive(Debug, Default)]
+struct UsoDisco {
+    en_curso: usize,
+    maximo: usize,
+    lotes: u64,
+    /// Primer lote empezado y último terminado.
+    ventana: Option<(std::time::Instant, std::time::Instant)>,
+}
+
+/// Envuelve un [`Backend`]: cada fichero copiado tarda `latencia` de más y
+/// se cuenta cuántos lotes hay a la vez en cada «disco» simulado (por
+/// prefijo de ruta, de origen o de destino). Sirve para comprobar que las
+/// colas por disco paralelizan entre discos y serializan en un HDD.
+pub struct BackendConLatencia {
+    interior: Arc<dyn Backend>,
+    latencia: std::time::Duration,
+    discos: Vec<(PathBuf, String)>,
+    /// Por disco.
+    uso: Mutex<HashMap<String, UsoDisco>>,
+}
+
+impl BackendConLatencia {
+    /// Sin discos: solo latencia.
+    pub fn nuevo(interior: Arc<dyn Backend>, latencia: std::time::Duration) -> Self {
+        Self {
+            interior,
+            latencia,
+            discos: Vec::new(),
+            uso: Mutex::default(),
+        }
+    }
+
+    /// Las rutas bajo `prefijo` están en el disco `nombre`.
+    pub fn con_disco(mut self, prefijo: impl Into<PathBuf>, nombre: &str) -> Self {
+        self.discos.push((prefijo.into(), nombre.to_owned()));
+        self
+    }
+
+    /// Máximo de lotes a la vez que ha tenido el disco `nombre`.
+    pub fn max_a_la_vez(&self, nombre: &str) -> usize {
+        bloquear(&self.uso).get(nombre).map_or(0, |u| u.maximo)
+    }
+
+    /// Fracción (0 a 1) de la ventana de trabajo más corta de los discos `a`
+    /// y `b` (del primer lote al último) en la que el otro también
+    /// trabajaba. ≈ 1 si fueron a la vez; ≈ 0 si uno esperó al otro. No
+    /// depende de lo que tarde la máquina en lo demás.
+    pub fn solape(&self, a: &str, b: &str) -> f64 {
+        let uso = bloquear(&self.uso);
+        let (Some((ia, fa)), Some((ib, fb))) = (
+            uso.get(a).and_then(|u| u.ventana),
+            uso.get(b).and_then(|u| u.ventana),
+        ) else {
+            return 0.0;
+        };
+        let comun = fa.min(fb).saturating_duration_since(ia.max(ib));
+        let corta = (fa - ia).min(fb - ib);
+        if corta.is_zero() {
+            return 0.0;
+        }
+        comun.as_secs_f64() / corta.as_secs_f64()
+    }
+
+    /// Lotes que han pasado por el disco `nombre`.
+    pub fn lotes(&self, nombre: &str) -> u64 {
+        bloquear(&self.uso).get(nombre).map_or(0, |u| u.lotes)
+    }
+
+    fn disco(&self, ruta: &Path) -> Option<&str> {
+        self.discos
+            .iter()
+            .filter(|(p, _)| ruta.starts_with(p))
+            .max_by_key(|(p, _)| p.components().count())
+            .map(|(_, n)| n.as_str())
+    }
+
+    fn entrar(&self, lote: &[Trabajo]) -> Vec<String> {
+        let mut v: Vec<String> = lote
+            .iter()
+            .flat_map(|t| [self.disco(&t.origen), self.disco(&t.destino)])
+            .flatten()
+            .map(str::to_owned)
+            .collect();
+        v.sort();
+        v.dedup();
+        let mut uso = bloquear(&self.uso);
+        for d in &v {
+            let u = uso.entry(d.clone()).or_default();
+            u.en_curso += 1;
+            u.maximo = u.maximo.max(u.en_curso);
+            u.lotes += 1;
+            if u.ventana.is_none() {
+                let ahora = std::time::Instant::now();
+                u.ventana = Some((ahora, ahora));
+            }
+        }
+        v
+    }
+
+    fn salir(&self, discos: &[String]) {
+        let mut uso = bloquear(&self.uso);
+        let ahora = std::time::Instant::now();
+        for d in discos {
+            if let Some(u) = uso.get_mut(d) {
+                u.en_curso -= 1;
+                u.ventana = u.ventana.map(|(i, _)| (i, ahora));
+            }
+        }
+    }
+}
+
+impl Backend for BackendConLatencia {
+    fn nombre(&self) -> &'static str {
+        self.interior.nombre()
+    }
+
+    fn capacidades(&self, origen: &InfoVolumen, destino: &InfoVolumen) -> Capacidades {
+        self.interior.capacidades(origen, destino)
+    }
+
+    fn copiar_lote(&self, lote: &[Trabajo], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
+        let discos = self.entrar(lote);
+        std::thread::sleep(
+            self.latencia
+                .saturating_mul(u32::try_from(lote.len()).unwrap_or(1)),
+        );
+        self.interior.copiar_lote(lote, buffers, obs);
+        self.salir(&discos);
+    }
+
+    fn leer_lote(&self, lote: &[Lectura], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
+        self.interior.leer_lote(lote, buffers, obs);
     }
 }

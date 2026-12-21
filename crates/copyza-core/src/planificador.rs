@@ -13,10 +13,13 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use copyza_io::{
-    ClaseError, ErrorIo, EstadoEntrada, Estrategia, IdVolumen, InfoVolumen, MotivoNombre,
-    PoolDeBuffers, Reemplazo, Soporte, TipoEntrada,
+    ClaseDisco, ClaseError, DiscoFisico, ErrorIo, EstadoEntrada, Estrategia, IdVolumen,
+    InfoVolumen, MotivoNombre, PoolDeBuffers, Reemplazo, Soporte, TipoEntrada,
 };
 use crossbeam_channel::{Receiver, Sender, TryRecvError, never, select};
+
+use crate::cola_discos::{Colas, Grupo};
+use crate::orden::Orden;
 
 use crate::contexto::{
     BorrarOrigen, Confirmacion, Contexto, Cuenta, Entrada, Lote, Pieza, punto_de_fallo, restar,
@@ -77,9 +80,17 @@ pub(crate) struct Planificador<'a> {
     decisiones: HashMap<ClaveRuta, Decision>,
     bytes_a_escribir: u64,
     aviso_espacio: bool,
-    lote: Vec<Pieza>,
-    bytes_lote: u64,
-    tx_lotes: Option<Sender<Lote>>,
+    /// Lotes abiertos de ficheros pequeños, uno por grupo de ejecutores:
+    /// `(grupo, piezas, bytes)`.
+    lotes: Vec<(usize, Vec<Pieza>, u64)>,
+    /// Canales de los grupos de ejecutores (`None` al simular).
+    colas: Option<Colas>,
+    /// Discos físicos de la tarea (fase2 §3.5).
+    discos: DiscosTarea,
+    /// Discos de cada volumen de origen, por `(índice de origen, volumen)`.
+    discos_origen: HashMap<(u16, IdVolumen), DiscosOrigen>,
+    /// Ventana de orden físico (paquete F).
+    orden: Orden,
     tx_diario: Option<Sender<Confirmacion>>,
     buffers: PoolDeBuffers,
     simular: bool,
@@ -132,6 +143,18 @@ fn sin_prefijo_appledouble(nombre: &OsStr) -> Option<OsString> {
     }
 }
 
+/// Discos de un volumen de origen, su clase más lenta y su grupo de
+/// ejecutores (cuando ya se calculó).
+type DiscosOrigen = (Vec<DiscoFisico>, Option<ClaseDisco>, Option<usize>);
+
+/// Discos físicos de los orígenes (de su raíz) y del destino, detectados
+/// por el coordinador al empezar.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DiscosTarea {
+    pub origenes: Vec<Vec<DiscoFisico>>,
+    pub destino: Vec<DiscoFisico>,
+}
+
 fn padre(p: &Path) -> PathBuf {
     p.parent().map_or_else(PathBuf::new, Path::to_path_buf)
 }
@@ -141,7 +164,8 @@ impl<'a> Planificador<'a> {
         ctx: &'a Contexto,
         raices_destino: Vec<PathBuf>,
         info_destino: InfoVolumen,
-        tx_lotes: Option<Sender<Lote>>,
+        colas: Option<Colas>,
+        discos: DiscosTarea,
         tx_diario: Option<Sender<Confirmacion>>,
     ) -> Self {
         let (decision_global, decisiones) = match &ctx.diario {
@@ -163,9 +187,11 @@ impl<'a> Planificador<'a> {
             decisiones,
             bytes_a_escribir: 0,
             aviso_espacio: false,
-            lote: Vec::new(),
-            bytes_lote: 0,
-            tx_lotes,
+            lotes: Vec::new(),
+            colas,
+            discos,
+            discos_origen: HashMap::new(),
+            orden: Orden::nuevo(ctx),
             tx_diario,
             buffers: PoolDeBuffers::default(),
             simular: ctx.peticion.opciones.simular,
@@ -195,7 +221,7 @@ impl<'a> Planificador<'a> {
                 match rx.try_recv() {
                     Ok(e) => {
                         c.cola_escaneo.fetch_sub(1, Ordering::Relaxed);
-                        self.planificar(e);
+                        self.entrar(e);
                         continue;
                     }
                     Err(TryRecvError::Disconnected) => escaneo_abierto = false,
@@ -207,8 +233,15 @@ impl<'a> Planificador<'a> {
                 self.planificar(e);
                 continue;
             }
-            // Nada listo: se manda el lote a medias para no retrasarlo.
+            // Nada listo: se suelta la ventana de orden y se manda el lote a
+            // medias para no retrasarlo.
+            while let Some(e) = self.orden.siguiente(true) {
+                self.planificar(e);
+            }
             self.vaciar_lote();
+            if let Some(colas) = &mut self.colas {
+                colas.repartir(self.ctx);
+            }
             if !escaneo_abierto && c.en_vuelo.load(Ordering::SeqCst) <= 0 && rx_reiny.is_empty() {
                 if self.aparcados.is_empty() {
                     break;
@@ -223,7 +256,7 @@ impl<'a> Planificador<'a> {
                     match m {
                         Ok(e) => {
                             c.cola_escaneo.fetch_sub(1, Ordering::Relaxed);
-                            self.planificar(e);
+                            self.entrar(e);
                         }
                         Err(_) => escaneo_abierto = false,
                     }
@@ -242,6 +275,64 @@ impl<'a> Planificador<'a> {
         }
         c.esperando_decisiones.store(false, Ordering::SeqCst);
         self.carpetas
+    }
+
+    // ---- colas por disco (fase2 §3.5) ----
+
+    /// Discos del volumen de origen de `e` y su clase más lenta. La primera
+    /// entrada de cada origen es su raíz, cuyos discos ya detectó el
+    /// coordinador; los demás volúmenes (puntos de montaje dentro del
+    /// origen) se detectan una vez.
+    fn discos_de_origen(&mut self, e: &Entrada) -> (Vec<DiscoFisico>, Option<ClaseDisco>) {
+        let k = (e.indice, e.estado.volumen);
+        if let Some((d, c, _)) = self.discos_origen.get(&k) {
+            return (d.clone(), *c);
+        }
+        let raiz_vista = self.discos_origen.keys().any(|(i, _)| *i == e.indice);
+        let discos = match self.discos.origenes.get(usize::from(e.indice)) {
+            Some(d) if !raiz_vista => d.clone(),
+            _ => crate::DiscosRuta::de(&*self.ctx.sistema, &e.origen).discos,
+        };
+        let clase = crate::cola_discos::mas_lenta(&discos);
+        self.discos_origen.insert(k, (discos.clone(), clase, None));
+        (discos, clase)
+    }
+
+    /// Clase más lenta del volumen de origen de `e` (sin copiar la lista).
+    fn clase_de_origen(&mut self, e: &Entrada) -> Option<ClaseDisco> {
+        match self.discos_origen.get(&(e.indice, e.estado.volumen)) {
+            Some((_, c, _)) => *c,
+            None => self.discos_de_origen(e).1,
+        }
+    }
+
+    /// Grupo de ejecutores de una entrada: el de su clave de cola (se
+    /// calcula una vez por volumen de origen).
+    fn grupo_de(&mut self, e: &Entrada) -> usize {
+        let k = (e.indice, e.estado.volumen);
+        if let Some((_, _, Some(g))) = self.discos_origen.get(&k) {
+            return *g;
+        }
+        let (origen, _) = self.discos_de_origen(e);
+        let ordenado = self.orden.ordenado(e.estado.volumen);
+        let g: std::sync::Arc<Grupo> =
+            self.ctx
+                .discos
+                .grupo(&origen, &self.discos.destino, ordenado);
+        if let Some(c) = self.discos_origen.get_mut(&k) {
+            c.2 = Some(g.indice);
+        }
+        g.indice
+    }
+
+    /// Una entrada del escáner: pasa por la ventana de orden físico.
+    fn entrar(&mut self, e: Entrada) {
+        let clase = self.clase_de_origen(&e);
+        self.orden
+            .entrar(self.ctx, e, clase.unwrap_or(ClaseDisco::Desconocido));
+        while let Some(e) = self.orden.siguiente(false) {
+            self.planificar(e);
+        }
     }
 
     // ---- envío ----
@@ -265,9 +356,9 @@ impl<'a> Planificador<'a> {
         self.confirmar(conf);
     }
 
-    fn enviar(&self, lote: Lote) {
+    fn enviar(&mut self, lote: Lote) {
         let n = lote.len() as i64;
-        let Some(tx) = &self.tx_lotes else {
+        let Some(colas) = &mut self.colas else {
             self.ctx.c.en_vuelo.fetch_sub(n, Ordering::SeqCst);
             return;
         };
@@ -275,20 +366,18 @@ impl<'a> Planificador<'a> {
             self.ctx.c.en_vuelo.fetch_sub(n, Ordering::SeqCst);
             return;
         }
-        self.ctx.c.cola_ejecucion.fetch_add(1, Ordering::Relaxed);
-        if tx.send(lote).is_err() {
-            self.ctx.c.cola_ejecucion.fetch_sub(1, Ordering::Relaxed);
-            self.ctx.c.en_vuelo.fetch_sub(n, Ordering::SeqCst);
-        }
+        colas.enviar(self.ctx, lote);
     }
 
     fn vaciar_lote(&mut self) {
-        if self.lote.is_empty() {
+        if self.lotes.is_empty() {
             return;
         }
-        let lote = std::mem::take(&mut self.lote);
-        self.bytes_lote = 0;
-        self.enviar(Lote::Copia(lote));
+        for (_, piezas, _) in std::mem::take(&mut self.lotes) {
+            if !piezas.is_empty() {
+                self.enviar(Lote::Copia(piezas));
+            }
+        }
     }
 
     fn emitir_plan(&self, entrada: &Entrada, destino: &Path, accion: Accion) {
@@ -1057,6 +1146,7 @@ impl<'a> Planificador<'a> {
         if self.simular {
             return;
         }
+        let grupo = self.grupo_de(&e);
         let par = (e.estado.volumen, self.info_destino.id);
         let temporal = padre(&destino).join(nombre_temporal(self.ctx.id, &clave));
         let pieza = Pieza {
@@ -1071,6 +1161,7 @@ impl<'a> Planificador<'a> {
             intentos: 0,
             nombre_final: None,
             par,
+            grupo,
         };
         self.ctx.c.en_vuelo.fetch_add(1, Ordering::SeqCst);
         self.enviar(Lote::Comparar(Box::new(pieza)));
@@ -1309,7 +1400,8 @@ impl<'a> Planificador<'a> {
                 _ => (Accion::Flujo, MotivoEstrategia::ForzadaNoPosible),
             }
         };
-        self.fijar(par, accion, motivo)
+        let clase_origen = self.clase_de_origen(e);
+        self.fijar(par, accion, motivo, clase_origen)
     }
 
     /// Anota la acción elegida para la pareja de volúmenes, emite el evento
@@ -1319,12 +1411,15 @@ impl<'a> Planificador<'a> {
         par: (IdVolumen, IdVolumen),
         accion: Accion,
         motivo: MotivoEstrategia,
+        clase_origen: Option<ClaseDisco>,
     ) -> (Accion, Estrategia, (IdVolumen, IdVolumen)) {
         if self.estrategias.get(&par) != Some(&(accion, motivo)) {
             self.estrategias.insert(par, (accion, motivo));
             // El de clonado no soportado ya lo emitió el ejecutor que lo vio.
             if motivo != MotivoEstrategia::ClonadoNoSoportado {
-                self.ctx.emitir_estrategia(accion, motivo);
+                let clase_destino = crate::cola_discos::mas_lenta(&self.discos.destino);
+                self.ctx
+                    .emitir_estrategia_con(accion, motivo, clase_origen, clase_destino);
             }
         }
         let estrategia = match accion {
@@ -1498,7 +1593,9 @@ impl<'a> Planificador<'a> {
             return;
         }
         let temporal = padre(&destino).join(nombre_temporal(self.ctx.id, &clave));
+        let grupo = self.grupo_de(&e);
         let pieza = Pieza {
+            grupo,
             borrar_origen: self.ctx.peticion.operacion == Operacion::Mover,
             entrada: e,
             clave,
@@ -1514,12 +1611,21 @@ impl<'a> Planificador<'a> {
         self.ctx.c.en_vuelo.fetch_add(1, Ordering::SeqCst);
         if tamano >= UMBRAL_GRANDE {
             self.enviar(Lote::Copia(vec![pieza]));
-        } else {
-            self.lote.push(pieza);
-            self.bytes_lote += tamano;
-            if self.lote.len() >= MAX_LOTE_FICHEROS || self.bytes_lote >= MAX_LOTE_BYTES {
-                self.vaciar_lote();
+            return;
+        }
+        let i = match self.lotes.iter().position(|(g, _, _)| *g == grupo) {
+            Some(i) => i,
+            None => {
+                self.lotes.push((grupo, Vec::new(), 0));
+                self.lotes.len() - 1
             }
+        };
+        let (_, piezas, bytes) = &mut self.lotes[i];
+        piezas.push(pieza);
+        *bytes += tamano;
+        if piezas.len() >= MAX_LOTE_FICHEROS || *bytes >= MAX_LOTE_BYTES {
+            let (_, piezas, _) = self.lotes.swap_remove(i);
+            self.enviar(Lote::Copia(piezas));
         }
     }
 }

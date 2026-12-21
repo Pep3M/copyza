@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Colas por disco físico (`docs/diseno/fase2.md` §3.5 y §5.D), con discos
+//! simulados ([`SistemaStd::con_discos`]) y un backend que tarda y cuenta
+//! cuántos lotes hay a la vez en cada «disco» ([`BackendConLatencia`]):
+//!
+//! - dos orígenes en discos distintos se copian en paralelo (≈ el máximo de
+//!   los dos, no la suma) y dos en el mismo HDD en serie, con un solo lote a
+//!   la vez en ese disco;
+//! - `hilos` manda sobre la clase;
+//! - dos tareas sobre el mismo HDD se encadenan (la segunda emite `estado
+//!   en_cola`) y cancelar la que espera la termina limpia; en SSD no se
+//!   encadenan.
+
+mod comun;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use comun::*;
+use copyza_core::pruebas::{BackendConLatencia, BackendStd, SistemaStd, disco_simulado};
+use copyza_core::{
+    ClaseDisco, CuerpoEvento, Destino, EstadoTarea, Evento, Motor, Operacion, Peticion, Resultado,
+};
+
+/// `n` ficheros de 1 MiB (cada uno va en su propio lote).
+fn sembrar(dir: &Path, n: usize, semilla: u64) {
+    for i in 0..n {
+        escribir(
+            &dir.join(format!("f{i}.bin")),
+            &datos(1 << 20, semilla + i as u64),
+        );
+    }
+}
+
+struct Escenario {
+    _t: tempfile::TempDir,
+    a: PathBuf,
+    b: PathBuf,
+    destino: PathBuf,
+    diarios: PathBuf,
+}
+
+fn escenario(n: usize) -> Escenario {
+    let t = tempfile::tempdir().expect("tmp");
+    let (a, b) = (t.path().join("a"), t.path().join("b"));
+    sembrar(&a, n, 1);
+    sembrar(&b, n, 100);
+    Escenario {
+        a,
+        b,
+        destino: t.path().join("destino"),
+        diarios: t.path().join("diarios"),
+        _t: t,
+    }
+}
+
+/// Copia `a` y `b` a la vez con `a` en el disco `disco_a` y `b` en
+/// `disco_b` (de clase `clase`) y el destino en un NVMe. Devuelve la
+/// duración, el backend y los eventos.
+fn copiar_dos(
+    e: &Escenario,
+    disco_a: &str,
+    disco_b: &str,
+    clase: ClaseDisco,
+    hilos: u32,
+) -> (Duration, Arc<BackendConLatencia>, Vec<Evento>) {
+    let nvme = format!("{disco_a}-destino");
+    let sistema = SistemaStd::nuevo()
+        .con_discos(&e.a, vec![disco_simulado(disco_a, clase)])
+        .con_discos(&e.b, vec![disco_simulado(disco_b, clase)])
+        .con_discos(&e.destino, vec![disco_simulado(&nvme, ClaseDisco::Nvme)]);
+    let backend = Arc::new(
+        BackendConLatencia::nuevo(Arc::new(BackendStd::nuevo()), Duration::from_millis(60))
+            .con_disco(&e.a, disco_a)
+            .con_disco(&e.b, disco_b)
+            .con_disco(&e.destino, &nvme),
+    );
+    let motor = Motor::con(backend.clone(), Arc::new(sistema));
+    let mut op = opciones(&e.diarios);
+    op.hilos = hilos;
+    let peticion = Peticion {
+        operacion: Operacion::Copiar,
+        origenes: vec![e.a.clone(), e.b.clone()],
+        destino: Destino::Carpeta(e.destino.clone()),
+        opciones: op,
+    };
+    let inicio = Instant::now();
+    let (eventos, informe) = ejecutar(motor.iniciar(peticion).expect("iniciar"));
+    let duracion = inicio.elapsed();
+    let informe = informe.expect("informe");
+    assert_eq!(informe.resultado, Resultado::Completada, "{informe:?}");
+    assert_eq!(mapa(&e.a, false), mapa(&e.destino.join("a"), false));
+    assert_eq!(mapa(&e.b, false), mapa(&e.destino.join("b"), false));
+    (duracion, backend, eventos)
+}
+
+#[test]
+fn paralelo_entre_discos_y_en_serie_en_el_mismo_hdd() {
+    const N: usize = 8;
+    // Mismo HDD: un lote a la vez, así que tarda al menos N·2·60 ms.
+    let e = escenario(N);
+    let (serie, b, eventos) = copiar_dos(&e, "colas-mismo", "colas-mismo", ClaseDisco::Hdd, 0);
+    assert_eq!(
+        b.max_a_la_vez("colas-mismo"),
+        1,
+        "dos lotes a la vez en el HDD"
+    );
+    assert_eq!(b.lotes("colas-mismo"), 2 * N as u64);
+    assert!(
+        serie >= Duration::from_millis(2 * N as u64 * 60),
+        "{serie:?}"
+    );
+    // El evento `estrategia` lleva las clases de los discos.
+    assert!(
+        hay(&eventos, |c| matches!(
+            c,
+            CuerpoEvento::Estrategia {
+                clase_origen: Some(ClaseDisco::Hdd),
+                clase_destino: Some(ClaseDisco::Nvme),
+                ..
+            }
+        )),
+        "{:?}",
+        tipos(&eventos)
+    );
+    // Inicio: un grupo de un HDD, un ejecutor.
+    assert!(hay(&eventos, |c| matches!(
+        c,
+        CuerpoEvento::Inicio { hilos: 1, .. }
+    )));
+
+    // Dos HDD distintos: cada uno en serie, pero los dos a la vez.
+    let e = escenario(N);
+    let (paralelo, b, _) = copiar_dos(&e, "colas-a", "colas-b", ClaseDisco::Hdd, 0);
+    assert_eq!(b.max_a_la_vez("colas-a"), 1);
+    assert_eq!(b.max_a_la_vez("colas-b"), 1);
+    assert_eq!(
+        b.max_a_la_vez("colas-a-destino"),
+        2,
+        "los dos discos no fueron a la vez"
+    );
+    // ≈ el máximo, no la suma: los dos discos trabajan a la vez casi todo
+    // el tiempo. Se mide el solape en el backend y no la duración total,
+    // que en las máquinas lentas de la CI depende sobre todo del resto de
+    // la copia (verificación, sincronización).
+    let solape = b.solape("colas-a", "colas-b");
+    assert!(
+        solape > 0.75,
+        "solape {solape:.2} (en paralelo {paralelo:?}, en serie {serie:?})"
+    );
+}
+
+#[test]
+fn hilos_manda_sobre_la_clase() {
+    let e = escenario(6);
+    let (_, b, _) = copiar_dos(&e, "colas-hilos", "colas-hilos", ClaseDisco::Hdd, 3);
+    assert!(
+        b.max_a_la_vez("colas-hilos") > 1,
+        "con --hilos 3 el HDD tuvo uno solo"
+    );
+    assert!(b.max_a_la_vez("colas-hilos") <= 3);
+}
+
+/// Una tarea que copia `n` ficheros de 1 MiB del disco `disco` (clase
+/// `clase`) a otra carpeta del mismo disco, con `latencia` por fichero.
+fn tarea_en_disco(
+    t: &Path,
+    nombre: &str,
+    disco: &str,
+    clase: ClaseDisco,
+    n: usize,
+    latencia: Duration,
+) -> (copyza_core::Tarea, PathBuf, PathBuf) {
+    let origen = t.join(nombre);
+    sembrar(&origen, n, 7);
+    let destino = t.join(format!("{nombre}-destino"));
+    let sistema = SistemaStd::nuevo().con_discos(t, vec![disco_simulado(disco, clase)]);
+    let backend = BackendConLatencia::nuevo(Arc::new(BackendStd::nuevo()), latencia);
+    let motor = Motor::con(Arc::new(backend), Arc::new(sistema));
+    let tarea = motor
+        .iniciar(peticion(&origen, &destino, opciones(&t.join("diarios"))))
+        .expect("iniciar");
+    (tarea, origen, destino)
+}
+
+/// Espera eventos de `tarea` hasta que `f` se cumpla en uno (o pasen 30 s).
+fn esperar_evento(
+    eventos: &mut Vec<Evento>,
+    tarea: &copyza_core::Tarea,
+    f: impl Fn(&CuerpoEvento) -> bool,
+) {
+    let limite = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < limite {
+        if let Ok(ev) = tarea.eventos().recv_timeout(Duration::from_millis(50)) {
+            let si = f(&ev.cuerpo);
+            eventos.push(ev);
+            if si {
+                return;
+            }
+        }
+    }
+    panic!("no llegó el evento esperado: {:?}", tipos(eventos));
+}
+
+fn en_cola(c: &CuerpoEvento) -> bool {
+    matches!(
+        c,
+        CuerpoEvento::Estado {
+            estado: EstadoTarea::EnCola
+        }
+    )
+}
+
+#[test]
+fn dos_tareas_en_el_mismo_hdd_se_encadenan() {
+    let t = tempfile::tempdir().expect("tmp");
+    let disco = "colas-encadenar";
+    // La primera tiene el disco ~1,2 s.
+    let (t1, _, _) = tarea_en_disco(
+        t.path(),
+        "uno",
+        disco,
+        ClaseDisco::Hdd,
+        12,
+        Duration::from_millis(100),
+    );
+    let mut ev1 = Vec::new();
+    esperar_evento(&mut ev1, &t1, |c| matches!(c, CuerpoEvento::Progreso(_)));
+    // La segunda espera en cola…
+    let (t2, o2, d2) = tarea_en_disco(t.path(), "dos", disco, ClaseDisco::Hdd, 3, Duration::ZERO);
+    let mut ev2 = Vec::new();
+    esperar_evento(&mut ev2, &t2, en_cola);
+    // … y una tercera, cancelada mientras espera, termina limpia y sin
+    // copiar nada.
+    let (t3, _, d3) = tarea_en_disco(t.path(), "tres", disco, ClaseDisco::Hdd, 3, Duration::ZERO);
+    let mut ev3 = Vec::new();
+    esperar_evento(&mut ev3, &t3, en_cola);
+    let cancelada = Instant::now();
+    t3.mando().cancelar().expect("cancelar");
+    let (resto3, inf3) = ejecutar(t3);
+    ev3.extend(resto3);
+    let inf3 = inf3.expect("informe 3");
+    assert!(
+        cancelada.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        cancelada.elapsed()
+    );
+    assert_eq!(inf3.resultado, Resultado::Cancelada);
+    assert_eq!(inf3.ficheros, 0);
+    assert!(!d3.join("tres").exists() || mapa(&d3.join("tres"), false).is_empty());
+    assert!(temporales(&d3).is_empty());
+    sobre_correcto(&ev3);
+
+    // La primera termina; entonces empieza la segunda.
+    let (resto1, inf1) = ejecutar(t1);
+    ev1.extend(resto1);
+    assert_eq!(inf1.expect("informe 1").resultado, Resultado::Completada);
+    assert!(!hay(&ev1, en_cola), "la primera no tenía que esperar");
+    let (resto2, inf2) = ejecutar(t2);
+    ev2.extend(resto2);
+    assert_eq!(inf2.expect("informe 2").resultado, Resultado::Completada);
+    assert_eq!(mapa(&o2, false), mapa(&d2.join("dos"), false));
+    sobre_correcto(&ev2);
+    // en_cola → en_curso, y solo después se copia.
+    let i_cola = ev2
+        .iter()
+        .position(|e| en_cola(&e.cuerpo))
+        .expect("en_cola");
+    let i_curso = ev2
+        .iter()
+        .position(|e| {
+            matches!(
+                e.cuerpo,
+                CuerpoEvento::Estado {
+                    estado: EstadoTarea::EnCurso
+                }
+            )
+        })
+        .expect("en_curso tras la cola");
+    assert!(i_cola < i_curso);
+}
+
+#[test]
+fn en_ssd_no_se_encadenan() {
+    let t = tempfile::tempdir().expect("tmp");
+    let disco = "colas-ssd";
+    let (t1, _, _) = tarea_en_disco(
+        t.path(),
+        "uno",
+        disco,
+        ClaseDisco::Ssd,
+        6,
+        Duration::from_millis(100),
+    );
+    let mut ev1 = Vec::new();
+    esperar_evento(&mut ev1, &t1, |c| matches!(c, CuerpoEvento::Progreso(_)));
+    let (t2, _, _) = tarea_en_disco(t.path(), "dos", disco, ClaseDisco::Ssd, 2, Duration::ZERO);
+    let (ev2, inf2) = ejecutar(t2);
+    assert_eq!(inf2.expect("informe 2").resultado, Resultado::Completada);
+    assert!(!hay(&ev2, en_cola));
+    let (_, inf1) = ejecutar(t1);
+    assert_eq!(inf1.expect("informe 1").resultado, Resultado::Completada);
+}

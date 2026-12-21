@@ -17,6 +17,7 @@
 //! Diseño completo, hilos, ciclo de vida de un fichero y formato del diario en
 //! `docs/diseno/fase1.md`.
 
+mod cola_discos;
 mod conflicto;
 mod contexto;
 mod coordinador;
@@ -28,11 +29,14 @@ mod evento;
 mod hilo_diario;
 mod informe;
 mod lectura;
+mod limitador;
 mod mando;
 mod motor;
 mod opciones;
+mod orden;
 mod plan;
 mod planificador;
+mod ritmo;
 mod ruta;
 mod seguridad;
 mod sincronizador;

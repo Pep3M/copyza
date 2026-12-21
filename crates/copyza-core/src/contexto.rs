@@ -169,6 +169,9 @@ pub(crate) struct Pieza {
     /// Comparación por reanudación (destino sin anotar): si son idénticos se
     /// anota como hecho con un aviso.
     pub reanudacion: bool,
+    /// Grupo de ejecutores de su clave de cola (fase2 §3.5,
+    /// [`crate::cola_discos`]).
+    pub grupo: usize,
 }
 
 /// Unidad de trabajo de los ejecutores.
@@ -185,6 +188,14 @@ impl Lote {
         match self {
             Self::Copia(v) => v.len(),
             Self::Comparar(_) => 1,
+        }
+    }
+
+    /// Grupo de ejecutores del lote (todas sus piezas son del mismo).
+    pub(crate) fn grupo(&self) -> usize {
+        match self {
+            Self::Copia(v) => v.first().map_or(0, |p| p.grupo),
+            Self::Comparar(p) => p.grupo,
         }
     }
 }
@@ -298,6 +309,10 @@ pub(crate) struct Contexto {
     /// Sincronización agrupada: si está activa y qué renombrados ya son
     /// duraderos ([`crate::sincronizador`]).
     pub sinc: crate::sincronizador::EstadoSincronizacion,
+    /// Discos físicos y grupos de ejecutores de la tarea (fase2 §3.5).
+    pub discos: Arc<crate::cola_discos::Discos>,
+    /// Verificadores lanzados (0 hasta lanzarlos).
+    pub verificadores: std::sync::atomic::AtomicU32,
     #[cfg(feature = "pruebas")]
     pub fallos: Option<Arc<crate::pruebas::PuntosDeFallo>>,
 }
@@ -424,13 +439,29 @@ impl Contexto {
         self.abortado.load(Ordering::SeqCst)
     }
 
+    /// Evento `estrategia`. Desde un ejecutor, con las clases de disco de su
+    /// grupo.
     pub(crate) fn emitir_estrategia(&self, accion: Accion, motivo: MotivoEstrategia) {
+        let (o, d) = crate::cola_discos::grupo_actual()
+            .map_or((None, None), |g| (g.clase_origen, g.clase_destino));
+        self.emitir_estrategia_con(accion, motivo, o, d);
+    }
+
+    /// Evento `estrategia` con la clase más lenta de los discos de origen y
+    /// de destino de la pareja.
+    pub(crate) fn emitir_estrategia_con(
+        &self,
+        accion: Accion,
+        motivo: MotivoEstrategia,
+        clase_origen: Option<copyza_io::ClaseDisco>,
+        clase_destino: Option<copyza_io::ClaseDisco>,
+    ) {
         self.emitir(CuerpoEvento::Estrategia {
             accion,
             motivo,
             texto: motivo.texto().to_owned(),
-            clase_origen: None,
-            clase_destino: None,
+            clase_origen,
+            clase_destino,
         });
     }
 
@@ -439,14 +470,16 @@ impl Contexto {
         bloquear(&self.reintentos).push((cuando, lote));
     }
 
-    /// Saca el reintento vencido más antiguo, si lo hay.
+    /// Saca el reintento vencido más antiguo, si lo hay. Un ejecutor solo
+    /// toma los de su grupo (los demás son de otros discos).
     pub(crate) fn reintento_vencido(&self) -> Option<Lote> {
+        let grupo = crate::cola_discos::indice_grupo_actual();
         let mut r = bloquear(&self.reintentos);
         let ahora = Instant::now();
         let i = r
             .iter()
             .enumerate()
-            .filter(|(_, (t, _))| *t <= ahora)
+            .filter(|(_, (t, l))| *t <= ahora && grupo.is_none_or(|g| l.grupo() == g))
             .min_by_key(|(_, (t, _))| *t)
             .map(|(i, _)| i)?;
         Some(r.swap_remove(i).1)
@@ -465,17 +498,21 @@ pub(crate) fn lanzar<T: Send + 'static>(
     cuerpo: impl FnOnce() -> T + Send + 'static,
 ) -> Result<std::thread::JoinHandle<Option<T>>, ErrorMotor> {
     let c = Arc::clone(ctx);
+    let nombre_hilo = nombre.to_owned();
     std::thread::Builder::new()
         .name(format!("copyza-{nombre}"))
-        .spawn(
-            move || match std::panic::catch_unwind(std::panic::AssertUnwindSafe(cuerpo)) {
+        .spawn(move || {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::limitador::al_arrancar_hilo(&c, &nombre_hilo);
+                cuerpo()
+            })) {
                 Ok(v) => Some(v),
                 Err(_) => {
                     c.abortar();
                     None
                 }
-            },
-        )
+            }
+        })
         .map_err(|e| {
             ctx.abortar();
             ErrorMotor::Interno(format!("no se pudo lanzar el hilo {nombre}: {e}"))

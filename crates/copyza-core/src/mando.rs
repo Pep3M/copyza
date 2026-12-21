@@ -40,6 +40,8 @@ pub(crate) struct EstadoMando {
 struct Interno {
     pausada: bool,
     sin_espacio: bool,
+    /// Esperando el cerrojo de un disco que usa otra tarea (fase2 §3.5).
+    en_cola: bool,
     decisiones: Vec<(IdConflicto, Decision, bool)>,
     /// Cambios de estado aún sin emitir, en orden. El coordinador los vacía
     /// con [`EstadoMando::tomar_transiciones`]: así ninguno se pierde aunque
@@ -56,6 +58,8 @@ impl Interno {
             EstadoTarea::SinEspacio
         } else if self.pausada {
             EstadoTarea::Pausada
+        } else if self.en_cola {
+            EstadoTarea::EnCola
         } else {
             EstadoTarea::EnCurso
         }
@@ -211,6 +215,22 @@ impl EstadoMando {
         // Quien espera en una pausa con un temporal abierto lo abandona ya.
         self.despertar.notify_all();
         nuevo
+    }
+
+    /// Entra en la cola de un disco (`true`) o sale de ella (`false`): el
+    /// estado pasa a `en_cola` o vuelve al que toque.
+    pub(crate) fn marcar_en_cola(&self, en_cola: bool) {
+        let cancelado = self.cancelado();
+        bloquear(&self.estado).cambiar(cancelado, |e| e.en_cola = en_cola);
+    }
+
+    /// Espera hasta `tiempo` o hasta que algo despierte a los que esperan
+    /// (cancelar, reanudar). Para la espera de la cola de discos.
+    pub(crate) fn dormir(&self, tiempo: Duration) {
+        let e = bloquear(&self.estado);
+        if !self.cancelado() {
+            let _ = self.despertar.wait_timeout(e, tiempo);
+        }
     }
 
     /// Cambios de estado ocurridos desde la última llamada, en orden.
