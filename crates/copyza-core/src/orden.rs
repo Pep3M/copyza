@@ -31,7 +31,7 @@
 //! - Si un volumen no da ninguna posición en sus primeros
 //!   [`FALLOS_PARA_RENDIRSE`] ficheros con datos, se deja de preguntar: en
 //!   Unix se ordena por número de inodo (aproximación barata, §3.7) y si no,
-//!   sin orden. Nada de esto es un error.
+//!   se quedan en el orden del escáner. Nada de esto es un error.
 //! - El planificador vacía la ventana cada vez que no tiene nada a la vista,
 //!   así que la ventana crece sola cuando los ejecutores son el cuello de
 //!   botella (el escáner se adelanta) y no retrasa nada cuando no lo son.
@@ -133,10 +133,9 @@ impl Orden {
             .entry(volumen)
             .or_insert(Modo::Probando { fallos: 0 });
         let clave = match *modo {
-            Modo::Sin => {
-                self.listas.push_back(e);
-                return;
-            }
+            // Sin preguntar, pero por la ventana: así no adelanta a los
+            // ficheros de este volumen que ya estaban retenidos.
+            Modo::Sin => None,
             Modo::Inodo => Some(e.estado.id_fichero),
             // Un fichero vacío no tiene datos: ni se pregunta ni cuenta.
             _ if e.estado.tamano == 0 => None,

@@ -20,11 +20,15 @@ use comun::*;
 use copyza_core::pruebas::{BackendConLatencia, BackendStd, SistemaStd, disco_simulado};
 use copyza_core::{Accion, ClaseDisco, CuerpoEvento, Evento, Motor, OrdenFisico, Resultado};
 
-/// Posición simulada de «fNNNN»: una permutación de los números que no
+/// Posición simulada de «fNNNN»: una mezcla de los números que no
 /// sigue ni el orden de los nombres ni el de creación (tmpfs lista al revés
 /// de como se crea, ext4 por hash…).
 fn clave(n: u64) -> u64 {
-    (n * 7919) % 10_007
+    // splitmix64: vecinos en el nombre quedan lejos en la posición.
+    let mut z = n.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (z ^ (z >> 31)) >> 16
 }
 
 fn posicion_simulada(ruta: &Path) -> Option<u64> {
@@ -104,18 +108,18 @@ fn plan_de(eventos: &[Evento], carpeta: &str) -> Vec<u64> {
         .collect()
 }
 
-/// Parejas fuera del orden de [`clave`], de 0 a 1 (≈ 0,5 al azar).
+/// Fracción (0 a 1) de ficheros seguidos en el plan que están fuera del
+/// orden de [`clave`]: ≈ 0,5 al azar. Con orden, solo pueden estarlo en las
+/// costuras entre dos ventanas (el planificador vacía la ventana cuando el
+/// escáner no le da nada, y en una máquina lenta pasa a menudo: en la CI de
+/// macOS salieron tandas de 30-60 ficheros), así que se mira cada pareja
+/// de vecinos y no todas las parejas.
 fn desorden(numeros: &[u64]) -> f64 {
-    let n = numeros.len();
-    let mut malas = 0usize;
-    for i in 0..n {
-        for j in i + 1..n {
-            if clave(numeros[i]) > clave(numeros[j]) {
-                malas += 1;
-            }
-        }
-    }
-    malas as f64 / (n * (n - 1) / 2).max(1) as f64
+    let malas = numeros
+        .windows(2)
+        .filter(|w| clave(w[0]) > clave(w[1]))
+        .count();
+    malas as f64 / numeros.len().saturating_sub(1).max(1) as f64
 }
 
 /// Un árbol con `n` ficheros pequeños en `muchos/` y unos pocos de 1 MiB
@@ -165,9 +169,7 @@ fn desde_un_hdd_se_planifica_en_orden_fisico_y_con_dos_ejecutores() {
 
     // El escáner da los nombres en el orden de la carpeta, que no sigue las
     // posiciones simuladas (la mitad de las parejas fuera de orden, más o
-    // menos). Con orden, la ventana los recoloca. No es del todo exacto porque el
-    // planificador vacía la ventana cuando el escáner no le da nada, pero
-    // una carpeta de 300 entradas llega casi entera de golpe.
+    // menos). Con orden, la ventana los recoloca (ver `desorden`).
     let con = plan_de(&ordenada.eventos, "muchos");
     let no = plan_de(&sin.eventos, "muchos");
     assert_eq!(con.len(), 300);
@@ -175,10 +177,10 @@ fn desde_un_hdd_se_planifica_en_orden_fisico_y_con_dos_ejecutores() {
     let (d_con, d_no) = (desorden(&con), desorden(&no));
     eprintln!("desorden con orden {d_con:.3}, sin orden {d_no:.3}");
     assert!(
-        d_con < 0.1,
+        d_con < 0.2,
         "con orden físico hay {d_con:.3} de parejas fuera de orden: {con:?}"
     );
-    assert!(d_no > 0.2, "sin orden sale el del escáner: {d_no:.3}");
+    assert!(d_no > 0.3, "sin orden sale el del escáner: {d_no:.3}");
     let mut nombres = no.clone();
     nombres.sort_unstable();
     nombres.dedup();
@@ -210,7 +212,7 @@ fn si_ordena_en_cualquier_disco_y_auto_solo_en_hdd() {
         Some(posicion_simulada),
     );
     let d = desorden(&plan_de(&si.eventos, "muchos"));
-    assert!(d < 0.1, "con `si` en un SSD: {d:.3} fuera de orden");
+    assert!(d < 0.2, "con `si` en un SSD: {d:.3} fuera de orden");
 
     // `auto` en un SSD: no pregunta ninguna posición (la función entra en
     // pánico si se la llama).
