@@ -600,8 +600,10 @@ impl BackendStd {
             if obs.trozo(t.id, desp, datos) == copyza_io::Control::Cancelar {
                 return Err(ErrorIo::Cancelado);
             }
+            let antes = std::time::Instant::now();
             d.write_all(datos)
                 .map_err(io_err(Operacion::Escribir, &t.destino))?;
+            obs.escrito(t.id, antes.elapsed());
             desp += n as u64;
         }
         let m1 = f.metadata().map_err(io_err(Operacion::Estado, &t.origen))?;
@@ -738,6 +740,9 @@ pub enum Efecto {
     Corromper,
     /// Entra en pánico (corte simulado).
     Panico,
+    /// Espera este tiempo y sigue sin fallar (un disco o un listado lentos;
+    /// Fase 3, «qué limita la copia»).
+    Esperar(std::time::Duration),
 }
 
 /// Una regla de inyección de fallos.
@@ -807,14 +812,20 @@ struct Reglas(Mutex<Vec<Regla>>);
 
 impl Reglas {
     fn efecto(&self, op: OpFallo, ruta: &Path) -> Option<Efecto> {
-        bloquear(&self.0).iter_mut().find_map(|r| r.casa(op, ruta))
+        let e = bloquear(&self.0).iter_mut().find_map(|r| r.casa(op, ruta));
+        // Las esperas se cumplen aquí, sin el cerrojo, y siguen como si nada.
+        if let Some(Efecto::Esperar(d)) = e {
+            std::thread::sleep(d);
+            return None;
+        }
+        e
     }
 
     fn comprobar(&self, op: OpFallo, op_io: Operacion, ruta: &Path) -> Result<(), ErrorIo> {
         match self.efecto(op, ruta) {
             Some(Efecto::Error(k)) => Err(ErrorIo::sistema(op_io, ruta, io::Error::from(k))),
             Some(Efecto::Panico) => panic!("fallo inyectado: {op:?} en «{}»", ruta.display()),
-            Some(Efecto::Corromper) | None => Ok(()),
+            Some(Efecto::Corromper | Efecto::Esperar(_)) | None => Ok(()),
         }
     }
 }
@@ -975,6 +986,10 @@ impl Observador for Interceptor<'_> {
     fn terminado(&mut self, _id: IdTrabajo, resultado: Result<Hecho, ErrorIo>) {
         self.resultado = Some(resultado);
     }
+
+    fn escrito(&mut self, id: IdTrabajo, duracion: std::time::Duration) {
+        self.obs.escrito(id, duracion);
+    }
 }
 
 fn corromper(ruta: &Path) -> io::Result<()> {
@@ -1018,7 +1033,7 @@ impl Backend for BackendConFallos {
                 Some(Efecto::Panico) => {
                     panic!("fallo inyectado al copiar «{}»", t.origen.display())
                 }
-                Some(Efecto::Corromper) | None => {
+                Some(Efecto::Corromper | Efecto::Esperar(_)) | None => {
                     let mut i = Interceptor {
                         obs: &mut *obs,
                         resultado: None,
@@ -1052,7 +1067,7 @@ impl Backend for BackendConFallos {
                     )),
                 ),
                 Some(Efecto::Panico) => panic!("fallo inyectado al leer «{}»", l.ruta.display()),
-                Some(Efecto::Corromper) | None => {
+                Some(Efecto::Corromper | Efecto::Esperar(_)) | None => {
                     self.interior
                         .leer_lote(std::slice::from_ref(l), buffers, obs);
                 }

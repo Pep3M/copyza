@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use anstyle::{AnsiColor, Style};
 use copyza_core::{
-    Accion, CuerpoEvento, ErrorCopia, EstadoTarea, Evento, Fase, Informe, MotivoEstrategia,
-    Operacion, Progreso, Resultado, Tarea, TipoAviso,
+    Accion, CuerpoEvento, DiscoFisico, ErrorCopia, EstadoTarea, Evento, Fase, Informe, Limitante,
+    MotivoEstrategia, Operacion, Progreso, Resultado, ResumenVistaPrevia, Tarea, TipoAviso,
 };
 
 use crate::codigos;
@@ -170,6 +170,68 @@ struct Humano {
     conflictos: u64,
     /// Esperando a que otra copia suelte el mismo disco (estado `en_cola`).
     en_cola: bool,
+    /// Texto de la cola, con el disco que se espera si se sabe.
+    texto_en_cola: String,
+    /// Clases de los discos de origen y de destino («HDD», «USB»), para
+    /// «Limita: disco de destino (USB)».
+    clase_origen: Option<String>,
+    clase_destino: Option<String>,
+    /// Último «qué limita» mostrado con `--detalle`.
+    limita: Option<Limitante>,
+    /// Resumen de la vista previa (simulación).
+    vista_previa: Option<ResumenVistaPrevia>,
+}
+
+/// Clases de unos discos sin repetir: «NVMe», «HDD + USB».
+fn clases(discos: &[DiscoFisico]) -> Option<String> {
+    let mut v: Vec<String> = Vec::new();
+    for d in discos {
+        let c = d.clase.to_string();
+        if !v.contains(&c) {
+            v.push(c);
+        }
+    }
+    (!v.is_empty()).then(|| v.join(" + "))
+}
+
+/// «Limita: …» en español (Fase 3, §3.2).
+fn texto_limita(l: Limitante, origen: Option<&str>, destino: Option<&str>) -> String {
+    let con = |base: &str, clase: Option<&str>| match clase {
+        Some(c) => format!("{base} ({c})"),
+        None => base.to_owned(),
+    };
+    match l {
+        Limitante::Escaneo => "aún se están listando los ficheros".to_owned(),
+        Limitante::DiscoOrigen => con("disco de origen", origen),
+        Limitante::DiscoDestino => con("disco de destino", destino),
+        Limitante::Cpu => "la CPU (cálculo del hash)".to_owned(),
+        Limitante::Verificacion => "la verificación del destino".to_owned(),
+        Limitante::PorFichero if cfg!(windows) => {
+            "muchos ficheros pequeños: manda el sistema de ficheros o el antivirus".to_owned()
+        }
+        Limitante::PorFichero => {
+            "muchos ficheros pequeños: manda el sistema de ficheros".to_owned()
+        }
+        Limitante::Limite => "el límite de velocidad que pusiste".to_owned(),
+        Limitante::Discreto => "modo discreto: otro programa usa el disco".to_owned(),
+        Limitante::EnCola => "otra copia usa el mismo disco".to_owned(),
+        _ => "otra cosa".to_owned(),
+    }
+}
+
+/// Texto de la cola con el disco que se espera: «En cola: otra copia está
+/// usando el mismo disco (USB, Kingston DataTraveler); …».
+fn texto_en_cola(disco: Option<&DiscoFisico>) -> String {
+    let Some(d) = disco else {
+        return TEXTO_EN_COLA.to_owned();
+    };
+    let que = match &d.modelo {
+        Some(m) => format!("{}, {m}", d.clase),
+        None => d.clase.to_string(),
+    };
+    format!(
+        "En cola: otra copia está usando el mismo disco ({que}); esta empieza en cuanto termine…"
+    )
 }
 
 /// Lo que se muestra mientras la tarea espera su turno en el disco.
@@ -200,6 +262,11 @@ impl Humano {
             plan: BTreeMap::new(),
             conflictos: 0,
             en_cola: false,
+            texto_en_cola: TEXTO_EN_COLA.to_owned(),
+            clase_origen: None,
+            clase_destino: None,
+            limita: None,
+            vista_previa: None,
         }
     }
 
@@ -253,6 +320,12 @@ impl Humano {
                 ..
             } => {
                 self.operacion = *operacion;
+                let todos: Vec<DiscoFisico> = discos_origenes
+                    .iter()
+                    .flat_map(|d| d.discos.iter().cloned())
+                    .collect();
+                self.clase_origen = clases(&todos);
+                self.clase_destino = discos_destino.as_ref().and_then(|d| clases(&d.discos));
                 let negrita = Style::new().bold();
                 let verbo = match (self.orden, operacion, reanudada) {
                     (_, Operacion::Verificar, _) => "Verificando",
@@ -361,14 +434,30 @@ impl Humano {
                 }
             }
             CuerpoEvento::Progreso(p) => {
+                // Qué limita la copia (Fase 3): una línea cada vez que cambia.
+                if self.detalle
+                    && p.limita.is_some()
+                    && p.limita != self.limita
+                    && let Some(l) = p.limita
+                {
+                    self.limita = Some(l);
+                    let gris = estilo(AnsiColor::BrightBlack);
+                    let t = texto_limita(
+                        l,
+                        self.clase_origen.as_deref(),
+                        self.clase_destino.as_deref(),
+                    );
+                    self.linea(&format!("{gris}limita:{gris:#} {t}"));
+                }
                 // En cola no hay progreso que contar: se deja el aviso.
                 let t = if self.en_cola {
-                    TEXTO_EN_COLA.to_owned()
+                    self.texto_en_cola.clone()
                 } else {
                     self.texto_progreso(p)
                 };
                 self.progreso_linea(&t);
             }
+            CuerpoEvento::VistaPrevia(r) => self.vista_previa = Some(*r),
             CuerpoEvento::FicheroTerminado {
                 ruta,
                 destino,
@@ -433,15 +522,17 @@ impl Humano {
                 let donde = ruta.as_ref().map(|r| format!(" {r}:")).unwrap_or_default();
                 self.linea(&format!("{amarillo}aviso{amarillo:#}{donde} {texto}"));
             }
-            CuerpoEvento::Estado { estado, .. } => {
+            CuerpoEvento::Estado { estado, disco } => {
                 if *estado == EstadoTarea::EnCola {
                     self.en_cola = true;
+                    self.texto_en_cola = texto_en_cola(disco.as_ref());
+                    let t = self.texto_en_cola.clone();
                     // En una terminal va en la línea de progreso y desaparece
                     // al empezar; si no, queda escrito.
                     if self.terminal {
-                        self.progreso_linea(TEXTO_EN_COLA);
+                        self.progreso_linea(&t);
                     } else {
-                        self.linea(TEXTO_EN_COLA);
+                        self.linea(&t);
                     }
                     return;
                 }
@@ -505,8 +596,9 @@ impl Humano {
             .unwrap_or(0)
             .min(100);
         let mas = if p.total_definitivo { "" } else { "+" };
-        let restante = match p.restante_s {
-            Some(s) if p.total_definitivo => format!("quedan {}", duracion_s(s)),
+        let restante = match (p.restante_s, p.restante_minimo_s) {
+            (Some(s), _) if p.total_definitivo => format!("quedan {}", duracion_s(s)),
+            (_, Some(s)) => format!("quedan al menos {}", duracion_s(s)),
             _ => "calculando…".to_owned(),
         };
         let mut t = format!(
@@ -715,6 +807,25 @@ impl Humano {
                 _ => continue,
             };
             out.push_str(&format!("  {texto}\n"));
+        }
+        if let Some(r) = &self.vista_previa {
+            if r.identicos.ficheros > 0 && !r.identicos.confirmados {
+                out.push_str(
+                    "  (idénticos probables: mismo tamaño y fecha de modificación, sin leerlos)\n",
+                );
+            }
+            let e = &r.espacio;
+            let (color, cabe) = if e.cabe {
+                (AnsiColor::Green, "Cabe")
+            } else {
+                (AnsiColor::Red, "No cabe")
+            };
+            let c = estilo(color).bold();
+            out.push_str(&format!(
+                "  {c}{cabe}{c:#}: ocuparía {} y hay {} libres en el destino\n",
+                bytes(e.necesario),
+                bytes(e.libre)
+            ));
         }
         if !i.errores.is_empty() {
             let rojo = estilo(AnsiColor::Red).bold();

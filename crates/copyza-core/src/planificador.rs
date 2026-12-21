@@ -274,6 +274,7 @@ impl<'a> Planificador<'a> {
             self.vaciar_lote();
         }
         c.esperando_decisiones.store(false, Ordering::SeqCst);
+        self.cerrar_vista_previa();
         self.carpetas
     }
 
@@ -370,8 +371,41 @@ impl<'a> Planificador<'a> {
     }
 
     fn fallar(&self, err: ErrorCopia, clave: Option<ClaveRuta>) {
+        let tipo = err.tipo;
+        self.prevista(|r| {
+            r.problemas.total += 1;
+            match tipo {
+                TipoError::DemasiadoGrande => r.problemas.demasiado_grandes += 1,
+                TipoError::NombreInvalido | TipoError::ColisionMayusculas => {
+                    r.problemas.nombres_no_validos += 1;
+                }
+                _ => {}
+            }
+        });
         let conf = self.ctx.fallo(err, clave);
         self.confirmar(conf);
+    }
+
+    /// Al simular, anota en el resumen de la vista previa (Fase 3, §3.3).
+    fn prevista(&self, f: impl FnOnce(&mut crate::ResumenVistaPrevia)) {
+        if self.simular {
+            f(&mut crate::util::bloquear(&self.ctx.vista_previa));
+        }
+    }
+
+    /// Resumen final de la vista previa: espacio y política.
+    fn cerrar_vista_previa(&self) {
+        let necesario = self.bytes_a_escribir;
+        let libre = self.info_destino.libre;
+        let politica = self.ctx.peticion.opciones.conflictos.si_difieren;
+        self.prevista(|r| {
+            r.conflictos.politica = politica;
+            r.espacio = crate::EspacioPrevisto {
+                necesario,
+                libre,
+                cabe: necesario <= libre,
+            };
+        });
     }
 
     fn enviar(&mut self, lote: Lote) {
@@ -653,6 +687,7 @@ impl<'a> Planificador<'a> {
 
     fn especial(&self, e: &Entrada, clave: ClaveRuta, destino: &Path) {
         self.emitir_plan(e, destino, Accion::SaltarEspecial);
+        self.prevista(|r| r.especiales += 1);
         self.ctx.aviso(
             TipoAviso::EntradaEspecialSaltada,
             Some(e.origen.clone()),
@@ -680,6 +715,7 @@ impl<'a> Planificador<'a> {
     fn carpeta(&mut self, e: &Entrada, clave: ClaveRuta, destino: PathBuf) {
         self.emitir_plan(e, &destino, Accion::CrearCarpeta);
         if self.simular {
+            self.prevista(|r| r.copiar.carpetas += 1);
             self.ctx.aplicar_cuenta(Cuenta {
                 accion: Some(Accion::CrearCarpeta),
                 ..Cuenta::default()
@@ -825,6 +861,10 @@ impl<'a> Planificador<'a> {
                     .is_ok_and(|o| o == objetivo);
             if identico {
                 self.emitir_plan(&e, &destino, Accion::SaltarIdentico);
+                self.prevista(|r| {
+                    r.identicos.ficheros += 1;
+                    r.identicos.confirmados = true;
+                });
                 if !self.simular {
                     self.ctx.emitir(CuerpoEvento::ConflictoResuelto {
                         ruta: RutaEvento(e.origen.clone()),
@@ -876,6 +916,7 @@ impl<'a> Planificador<'a> {
                 }
                 (_, c) => c,
             };
+            self.prevista_conflicto(&camino, 0);
             match camino {
                 Camino::Reemplazar => reemplazo = Reemplazo::Si,
                 Camino::ConservarAmbos => match self.nombre_libre(&destino) {
@@ -903,6 +944,7 @@ impl<'a> Planificador<'a> {
         }
         self.emitir_plan(&e, &final_, Accion::CrearEnlace);
         if self.simular {
+            self.prevista(|r| r.copiar.enlaces += 1);
             self.ctx.aplicar_cuenta(Cuenta {
                 accion: Some(Accion::CrearEnlace),
                 ..Cuenta::default()
@@ -1135,7 +1177,11 @@ impl<'a> Planificador<'a> {
             && ex.tipo == TipoEntrada::Fichero
             && ex.tamano == tamano
         {
-            self.comparar(e, clave, destino);
+            if self.simular {
+                self.comparar_en_vista_previa(e, clave, destino, &ex);
+            } else {
+                self.comparar(e, clave, destino);
+            }
             return;
         }
         self.resolver(e, clave, destino, &ex, None);
@@ -1158,6 +1204,57 @@ impl<'a> Planificador<'a> {
             _ => crate::lectura::comparar(self.ctx, origen, destino, tamano, &mut self.buffers)
                 .is_ok_and(|(iguales, _)| iguales),
         }
+    }
+
+    /// Vista previa de un destino con el mismo tamaño: idéntico probable si
+    /// tiene la misma fecha de modificación o, con
+    /// `Opciones::comparar_en_vista_previa`, idéntico de verdad si el
+    /// contenido coincide (lee los dos lados). Si no, es un conflicto.
+    fn comparar_en_vista_previa(
+        &mut self,
+        mut e: Entrada,
+        clave: ClaveRuta,
+        destino: PathBuf,
+        ex: &EstadoEntrada,
+    ) {
+        let tamano = e.estado.tamano;
+        let confirmar = self.ctx.peticion.opciones.comparar_en_vista_previa;
+        let identicos = if confirmar {
+            crate::lectura::comparar(self.ctx, &e.origen, &destino, tamano, &mut self.buffers)
+                .is_ok_and(|(iguales, _)| iguales)
+        } else {
+            e.estado.modificado == ex.modificado
+        };
+        if !identicos {
+            e.sabido_distinto = true;
+            self.resolver(e, clave, destino, ex, None);
+            return;
+        }
+        self.emitir_plan(&e, &destino, Accion::SaltarIdentico);
+        self.prevista(|r| {
+            r.identicos.ficheros += 1;
+            r.identicos.bytes += tamano;
+            r.identicos.confirmados = confirmar;
+        });
+        sumar(&self.ctx.c.bytes_hechos, tamano);
+        self.ctx.aplicar_cuenta(Cuenta {
+            accion: Some(Accion::SaltarIdentico),
+            fichero: true,
+            ..Cuenta::default()
+        });
+    }
+
+    /// Vista previa: un conflicto y lo que se haría con él.
+    fn prevista_conflicto(&self, camino: &Camino, tamano: u64) {
+        self.prevista(|r| {
+            let c = &mut r.conflictos;
+            match camino {
+                Camino::Saltar => c.saltar.sumar(tamano),
+                Camino::Reemplazar => c.reemplazar.sumar(tamano),
+                Camino::ConservarAmbos => c.conservar_ambos.sumar(tamano),
+                Camino::Preguntar => c.preguntar.sumar(tamano),
+            }
+        });
     }
 
     fn comparar(&mut self, e: Entrada, clave: ClaveRuta, destino: PathBuf) {
@@ -1202,6 +1299,7 @@ impl<'a> Planificador<'a> {
             }
             _ => camino,
         };
+        self.prevista_conflicto(&camino, e.estado.tamano);
         match camino {
             Camino::Saltar => self.saltar_existente(&e, clave, &destino, res),
             Camino::Preguntar if self.simular => self.saltar_existente(&e, clave, &destino, res),
@@ -1488,6 +1586,7 @@ impl<'a> Planificador<'a> {
         self.emitir_plan(&e, &destino, Accion::Renombrar);
         let tamano = e.estado.tamano;
         if self.simular {
+            self.prevista(|r| r.copiar.renombrar.sumar(tamano));
             self.ctx.aplicar_cuenta(Cuenta {
                 accion: Some(Accion::Renombrar),
                 llevado: Some(tamano),
@@ -1593,16 +1692,29 @@ impl<'a> Planificador<'a> {
             if !self.aviso_espacio && self.bytes_a_escribir > self.info_destino.libre {
                 self.aviso_espacio = true;
                 let falta = self.bytes_a_escribir - self.info_destino.libre;
-                self.ctx.aviso(
+                self.ctx.aviso_con_datos(
                     TipoAviso::EspacioJusto,
                     None,
                     format!(
                         "Lo que hay que copiar supera el espacio libre del destino en {falta} bytes (puede caber con compresión o deduplicación)."
                     ),
+                    Some(crate::DatosAviso {
+                        necesario: Some(self.bytes_a_escribir),
+                        libre: Some(self.info_destino.libre),
+                        ..crate::DatosAviso::default()
+                    }),
                 );
             }
         }
         if self.simular {
+            self.prevista(|r| {
+                let c = &mut r.copiar;
+                match accion {
+                    Accion::Clonar => c.clonar.sumar(tamano),
+                    Accion::EnNucleo => c.en_nucleo.sumar(tamano),
+                    _ => c.flujo.sumar(tamano),
+                }
+            });
             self.ctx.aplicar_cuenta(Cuenta {
                 accion: Some(accion),
                 llevado: Some(tamano),

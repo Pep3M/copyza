@@ -247,6 +247,19 @@ fn dos_tareas_en_el_mismo_hdd_se_encadenan() {
     let (t2, o2, d2) = tarea_en_disco(t.path(), "dos", disco, ClaseDisco::Hdd, 3, None);
     let mut ev2 = Vec::new();
     esperar_evento(&mut ev2, &t2, en_cola);
+    // Fase 3: el estado dice qué disco espera.
+    match ev2.last().map(|e| &e.cuerpo) {
+        Some(CuerpoEvento::Estado { disco: Some(d), .. }) => {
+            assert!(d.id.0.ends_with(disco), "{d:?}")
+        }
+        otro => panic!("en_cola sin disco: {otro:?}"),
+    }
+    // Y mientras espera, el progreso dice que limita la cola.
+    esperar_evento(
+        &mut ev2,
+        &t2,
+        |c| matches!(c, CuerpoEvento::Progreso(p) if p.limita == Some(copyza_core::Limitante::EnCola)),
+    );
     // … y una tercera, cancelada mientras espera, termina limpia y sin
     // copiar nada.
     let (t3, _, d3) = tarea_en_disco(t.path(), "tres", disco, ClaseDisco::Hdd, 3, None);

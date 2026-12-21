@@ -326,6 +326,10 @@ pub(crate) struct Contexto {
     /// Detector de caída de velocidad del destino (paquete G; provisional
     /// hasta que D lo ponga por cola de disco).
     pub ritmo: crate::ritmo::RitmoDestino,
+    /// Resumen de la vista previa (solo al simular; Fase 3, §3.3).
+    pub vista_previa: Mutex<crate::ResumenVistaPrevia>,
+    /// Tiempo por etapa, para «qué limita la copia» (Fase 3, §3.2).
+    pub tiempos: Arc<crate::limitante::TiemposEtapa>,
     #[cfg(feature = "pruebas")]
     pub fallos: Option<Arc<crate::pruebas::PuntosDeFallo>>,
 }
@@ -382,12 +386,23 @@ impl Contexto {
     }
 
     pub(crate) fn aviso(&self, aviso: TipoAviso, ruta: Option<PathBuf>, texto: impl Into<String>) {
+        self.aviso_con_datos(aviso, ruta, texto, None);
+    }
+
+    /// Aviso con los valores de su texto, para traducirlo (Fase 3).
+    pub(crate) fn aviso_con_datos(
+        &self,
+        aviso: TipoAviso,
+        ruta: Option<PathBuf>,
+        texto: impl Into<String>,
+        datos: Option<crate::DatosAviso>,
+    ) {
         sumar(&self.c.avisos, 1);
         self.emitir(CuerpoEvento::Aviso {
             aviso,
             ruta: ruta.map(RutaEvento),
             texto: texto.into(),
-            datos: None,
+            datos,
         });
     }
 

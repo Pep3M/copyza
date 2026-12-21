@@ -7,11 +7,13 @@
 //! copyza-bench herramientas
 //! copyza-bench run --corpus /ruta/corpus --destino /otro/disco/bench
 //! copyza-bench perfil --origen /ruta/corpus/pequenos --destino /otro/disco/perfil
+//! copyza-bench estimacion trazas/*.jsonl
 //! ```
 
 mod calma;
 mod comparar;
 mod corpus;
+mod estimacion;
 mod perfil;
 mod rng;
 
@@ -113,6 +115,17 @@ enum Orden {
         /// Ficheros como máximo.
         #[arg(long, default_value_t = 5000)]
         max: usize,
+    },
+    /// Reproduce trazas grabadas con `copyza cp --json` y da el error del
+    /// tiempo restante del estimador frente al que de verdad quedaba.
+    Estimacion {
+        /// Trazas (JSON Lines).
+        #[arg(required = true)]
+        trazas: Vec<PathBuf>,
+        /// Escribe en stderr, segundo a segundo, el restante real, el
+        /// publicado y el del modelo sin estabilizar.
+        #[arg(long)]
+        serie: bool,
     },
 }
 
@@ -218,6 +231,11 @@ fn principal() -> Result<(), String> {
                 &mut std::io::stdout(),
             )
             .map_err(|e| e.to_string())?;
+        }
+        Orden::Estimacion { trazas, serie } => {
+            if !estimacion::ejecutar(&trazas, serie, &mut std::io::stdout())? {
+                return Err("el estimador no cumple el criterio en alguna traza".into());
+            }
         }
     }
     Ok(())

@@ -372,6 +372,8 @@ pub(crate) fn nuevo_contexto(
         discos: Arc::new(Discos::nuevo(peticion_hilos)),
         verificadores: std::sync::atomic::AtomicU32::new(0),
         ritmo: Default::default(),
+        vista_previa: Mutex::default(),
+        tiempos: Arc::default(),
         #[cfg(feature = "pruebas")]
         fallos: piezas.fallos,
     }
@@ -462,12 +464,16 @@ pub(crate) fn lanzar(
     })
 }
 
-/// Velocidad suavizada y tiempo restante honesto (§7.2).
+/// Velocidad suavizada, tiempo restante honesto (§7.2 de fase1; §3.1 de
+/// fase3) y qué limita la copia (§3.2 de fase3).
 pub(crate) struct Muestreo {
     inicio: Instant,
     ultimo_t: Instant,
     ultimo_bytes: u64,
     ema: f64,
+    estimador: crate::Estimador,
+    muestras: crate::limitante::Muestras,
+    histeresis: crate::Histeresis,
 }
 
 impl Muestreo {
@@ -478,6 +484,9 @@ impl Muestreo {
             ultimo_t: ahora,
             ultimo_bytes: 0,
             ema: 0.0,
+            estimador: crate::Estimador::nuevo(),
+            muestras: crate::limitante::Muestras::default(),
+            histeresis: crate::Histeresis::nueva(),
         }
     }
 
@@ -496,9 +505,21 @@ impl Muestreo {
         }
         let total = c.bytes_total.load(Ordering::Relaxed);
         let definitivo = c.escaneo_terminado.load(Ordering::Relaxed);
-        let restante_s =
-            (definitivo && self.inicio.elapsed() >= Duration::from_secs(2) && self.ema >= 1.0)
-                .then(|| (total.saturating_sub(bytes) as f64 / self.ema).ceil() as u64);
+        let ficheros_hechos = c.ficheros_hechos.load(Ordering::Relaxed);
+        let ficheros_total = c.ficheros_total.load(Ordering::Relaxed);
+        let t = self.inicio.elapsed();
+        let estado = efectivo(ctx, ctx.mando.estado());
+        let estimacion = self.estimador.muestra(
+            t,
+            &crate::EntradaEstimador {
+                bytes_hechos: bytes,
+                bytes_total: total,
+                ficheros_hechos,
+                ficheros_total,
+                total_definitivo: definitivo,
+                activa: estado == EstadoTarea::EnCurso,
+            },
+        );
         let cola = |a: &std::sync::atomic::AtomicI64| {
             u32::try_from(a.load(Ordering::Relaxed).max(0)).unwrap_or(u32::MAX)
         };
@@ -511,18 +532,37 @@ impl Muestreo {
             0 => op.hilos,
             n => u32::try_from(n).unwrap_or(u32::MAX),
         };
+        let verificadores_n = match ctx.verificadores.load(Ordering::Relaxed) {
+            0 => verificadores(op, ctx.sinc.agrupada(), ejecutores),
+            m => m,
+        };
+        let mut acumulado = ctx.tiempos.leer();
+        acumulado.ficheros = ficheros_hechos;
+        acumulado.bytes = bytes;
+        acumulado.tamano_medio = total.checked_div(ficheros_total).unwrap_or(0);
+        acumulado.escaneo_terminado = definitivo;
+        acumulado.en_cola = estado == EstadoTarea::EnCola;
+        acumulado.capacidad_verificacion = u64::from(verificadores_n);
+        let (reparto, ventana) = self.muestras.muestra(t, acumulado);
+        let decidido = (reparto.en_cola || ventana >= crate::limitante::VENTANA_MINIMA)
+            .then(|| crate::decidir_limitante(&reparto))
+            .flatten();
+        let limita = match estado {
+            EstadoTarea::EnCurso | EstadoTarea::EnCola => self.histeresis.muestra(t, decidido),
+            _ => None,
+        };
         Progreso {
             fase,
             bytes_hechos: bytes,
             bytes_total: total,
-            ficheros_hechos: c.ficheros_hechos.load(Ordering::Relaxed),
-            ficheros_total: c.ficheros_total.load(Ordering::Relaxed),
+            ficheros_hechos,
+            ficheros_total,
             total_definitivo: definitivo,
             bytes_verificados: c.bytes_verificados.load(Ordering::Relaxed),
             velocidad: self.ema.max(0.0) as u64,
-            restante_s,
-            restante_minimo_s: None,
-            limita: None,
+            restante_s: estimacion.restante_s,
+            restante_minimo_s: estimacion.restante_minimo_s,
+            limita,
             fichero_actual: bloquear(&ctx.fichero_actual).clone().map(RutaEvento),
             errores: c.errores.load(Ordering::Relaxed),
             conflictos_pendientes: c.conflictos_pendientes.load(Ordering::Relaxed),
@@ -534,10 +574,7 @@ impl Muestreo {
                 ejecutores_activos: n(&c.ejecutores_activos),
                 ejecutores,
                 verificadores_activos: n(&c.verificadores_activos),
-                verificadores: match ctx.verificadores.load(Ordering::Relaxed) {
-                    0 => verificadores(op, ctx.sinc.agrupada(), ejecutores),
-                    m => m,
-                },
+                verificadores: verificadores_n,
                 cola_sincronizacion: ctx.sinc.agrupada().then(|| cola(&c.cola_sincronizacion)),
             },
         }
@@ -706,14 +743,21 @@ fn coordinar(
     // Entre tareas (fase2 §3.5): en HDD y USB, una tarea por disco. Si otra
     // lo tiene, esta espera en `en_cola` (Ctrl+C la cancela sin más).
     let mut ultimo_estado = EstadoTarea::EnCurso;
+    let mut muestreo = Muestreo::nuevo();
     let _cerrojos = if simular {
         crate::cola_discos::Cerrojos::default()
     } else {
         let mut todos: Vec<copyza_io::DiscoFisico> = discos.destino.clone();
         todos.extend(discos.origenes.iter().flatten().cloned());
         let ids = crate::cola_discos::exclusivos(&todos);
-        crate::cola_discos::esperar_discos(&ids, &ctx.mando, || {
+        crate::cola_discos::esperar_discos(&ids, &todos, &ctx.mando, || {
             emitir_estados(&ctx, &mut ultimo_estado, diario.as_deref());
+            // En la cola también hay progreso: lleva `limita: en_cola`.
+            if ultimo_estado == EstadoTarea::EnCola {
+                emisor.emitir_progreso(CuerpoEvento::Progreso(
+                    muestreo.progreso(&ctx, Fase::Preparando),
+                ));
+            }
         })
     };
 
@@ -832,7 +876,6 @@ fn coordinar(
     drop(tx_dia);
 
     // Progreso y estado hasta que terminen todos.
-    let mut muestreo = Muestreo::nuevo();
     let mut ritmo = crate::ritmo::Ritmo::nuevo(&ctx);
     let mut limitador = crate::limitador::Limitador::nuevo(&ctx);
     let intervalo = Duration::from_millis(op.intervalo_progreso_ms.max(10));
@@ -914,6 +957,8 @@ fn coordinar(
         Resultado::Completada
     };
     let informe = informe(&ctx, resultado, estado_final, inicio_ms, inicio.elapsed());
+    let vista_previa =
+        (simular && estado_final == EstadoTarea::Terminada).then(|| *bloquear(&ctx.vista_previa));
     let mando = Arc::clone(&ctx.mando);
     drop(ctx);
     // --- I: historial ---
@@ -931,6 +976,9 @@ fn coordinar(
         }
     }
     mando.marcar_terminada();
+    if let Some(resumen) = vista_previa {
+        emisor.emitir(CuerpoEvento::VistaPrevia(resumen));
+    }
     emisor.emitir(CuerpoEvento::Fin(informe.clone()));
     drop(emisor);
     if abortado {
@@ -956,10 +1004,12 @@ fn emitir_estados(ctx: &Contexto, ultimo_estado: &mut EstadoTarea, diario: Optio
         let estado = efectivo(ctx, estado);
         if estado != *ultimo_estado {
             *ultimo_estado = estado;
-            ctx.emitir(CuerpoEvento::Estado {
-                estado,
-                disco: None,
-            });
+            let disco = if estado == EstadoTarea::EnCola {
+                ctx.mando.disco_en_cola()
+            } else {
+                None
+            };
+            ctx.emitir(CuerpoEvento::Estado { estado, disco });
             if estado != EstadoTarea::EnCola
                 && let Some(d) = diario
                 && !ctx.abortado()
