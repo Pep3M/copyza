@@ -120,10 +120,12 @@ impl Backend for BackendLento {
 
 /// Ficheros de varios trozos con un solo ejecutor: así cada fichero pasa
 /// por varios trozos seguidos y el reparto lee/escribe se mide.
+/// La espera simulada (150 ms por trozo) es mucho mayor que leer o
+/// escribir 1 MiB de verdad, también en las máquinas lentas de la CI.
 fn copia_lenta(leer: Duration, escribir: Duration) -> Vec<Limitante> {
     let t = tempfile::tempdir().expect("tmp");
     let origen = t.path().join("o");
-    for i in 0..8 {
+    for i in 0..4 {
         escribir_fichero(&origen.join(format!("f{i}.bin")), 4 << 20, i);
     }
     let motor = Motor::con(
@@ -139,7 +141,7 @@ fn copia_lenta(leer: Duration, escribir: Duration) -> Vec<Limitante> {
         ..opciones(&t.path().join("diarios"))
     };
     let (ev, inf) = copiar(&motor, &origen, &t.path().join("d"), op);
-    assert_eq!(inf.ficheros, 8);
+    assert_eq!(inf.ficheros, 4);
     limitas(&ev)
 }
 
@@ -149,14 +151,14 @@ fn escribir_fichero(p: &Path, n: usize, semilla: u64) {
 
 #[test]
 fn limita_el_disco_de_destino() {
-    let l = copia_lenta(Duration::ZERO, Duration::from_millis(40));
+    let l = copia_lenta(Duration::ZERO, Duration::from_millis(150));
     assert_eq!(l.last(), Some(&Limitante::DiscoDestino), "{l:?}");
     assert!(!l.contains(&Limitante::DiscoOrigen), "{l:?}");
 }
 
 #[test]
 fn limita_el_disco_de_origen() {
-    let l = copia_lenta(Duration::from_millis(40), Duration::ZERO);
+    let l = copia_lenta(Duration::from_millis(150), Duration::ZERO);
     assert_eq!(l.last(), Some(&Limitante::DiscoOrigen), "{l:?}");
     assert!(!l.contains(&Limitante::DiscoDestino), "{l:?}");
 }
