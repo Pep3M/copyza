@@ -51,7 +51,8 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Quitar las comprobaciones statx repetidas: de 17,9 a 13,9 llamadas por fichero y de 9 000 a 12 900 ficheros pequeños/s.
 - [ ] Renombrar por descriptor de carpeta (renameat2) para bajar de 12 llamadas por fichero y acercarse a 20 000 ficheros/s.
 - [x] Mostrar en la CLI «En cola» cuando otra copia usa el mismo disco.
-- [ ] Orden físico de lectura en HDD (FIEMAP y FSCTL_GET_RETRIEVAL_POINTERS).
+- [x] Orden físico de lectura en HDD (FIEMAP, F_LOG2PHYS_EXT y FSCTL_GET_RETRIEVAL_POINTERS), sin coste en NVMe.
+- [ ] Medir el orden físico en un HDD real del usuario (meta: 1,5 veces más rápido en ficheros pequeños).
 - [x] Reserva previa del tamaño y fsync agrupados con el diario como garantía.
 - [x] Tamaño de bloque y buffers adaptativos, con detección de la caída de velocidad de los USB (caché SLC).
 - [ ] Repartir el hash BLAKE3 de un fichero grande entre hilos para llegar al 90 % de dd hacia tmpfs.
