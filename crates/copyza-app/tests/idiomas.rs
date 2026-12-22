@@ -106,7 +106,9 @@ fn cadenas_de_la_interfaz() -> BTreeSet<String> {
         for e in l.flatten() {
             let p = e.path();
             if p.extension().is_some_and(|x| x == "slint") {
-                let s = fs::read_to_string(&p).unwrap_or_default();
+                let s = fs::read_to_string(&p)
+                    .unwrap_or_default()
+                    .replace("\r\n", "\n");
                 v.extend(cadenas_tr(&s));
             }
         }
@@ -126,7 +128,8 @@ fn cadena_po(linea: &str) -> String {
 /// msgid → (msgstr, difusa) de un `.po`.
 fn leer_po(ruta: &Path) -> BTreeMap<String, (String, bool)> {
     let texto = match fs::read_to_string(ruta) {
-        Ok(t) => t,
+        // En Windows, git lo saca con CRLF.
+        Ok(t) => t.replace("\r\n", "\n"),
         Err(e) => panic!("no se pudo leer {}: {e}", ruta.display()),
     };
     let mut v = BTreeMap::new();
@@ -238,8 +241,16 @@ fn correr(
             let _ = slint::quit_event_loop();
         }
     });
-    if let Err(e) = slint::run_event_loop() {
-        panic!("bucle de eventos: {e}");
+    // Una salida pendiente de una vuelta anterior (el reloj puede pedir
+    // salir dos veces antes de que el bucle pare) termina el bucle en el
+    // acto: se vuelve a entrar hasta que el paso diga que sí o pase el plazo.
+    loop {
+        if let Err(e) = slint::run_event_loop() {
+            panic!("bucle de eventos: {e}");
+        }
+        if hecho.get() || inicio.elapsed() > PLAZO {
+            break;
+        }
     }
     reloj.stop();
     hecho.get()
@@ -285,7 +296,13 @@ fn revisar(ui: &VentanaPrincipal, pantalla: &str, vistas: &mut usize) {
     let textos = textos_visibles(ui);
     assert!(!textos.is_empty(), "{pantalla}: no se ve nada");
     for t in &textos {
-        if let Some(p) = parece_espanol(t) {
+        // Las rutas son datos, no texto de la interfaz (y el temporal tiene
+        // letras al azar: «.tmpJQ2h1y» da una «y» suelta).
+        let sin_rutas: Vec<&str> = t
+            .split_whitespace()
+            .filter(|w| !w.contains(['/', '\\']))
+            .collect();
+        if let Some(p) = parece_espanol(&sin_rutas.join(" ")) {
             panic!("{pantalla}: «{t}» tiene «{p}» (lista de control del español)");
         }
     }
@@ -369,7 +386,12 @@ fn config(t: &Path, origen: PathBuf, destino: PathBuf, idioma: Idioma) -> Config
     let mut c = Config::con_ajustes(Ajustes {
         conflictos: Resolucion::Preguntar,
         // Un perfil, para que la nueva copia y los ajustes lo enseñen.
-        perfiles: vec![copyza_vista::Perfil::nuevo("Photos")],
+        // Lento (1 kB/s): con él, la segunda copia aún va por la mitad
+        // cuando se cancela, por rápida que sea la máquina.
+        perfiles: vec![copyza_vista::Perfil {
+            limite_bytes_s: Some(1000),
+            ..copyza_vista::Perfil::nuevo("Photos")
+        }],
         ..Ajustes::default()
     });
     c.motor = Arc::new(|| Motor::con(Arc::new(BackendStd::nuevo()), Arc::new(SistemaStd::nuevo())));
@@ -401,7 +423,7 @@ fn la_ventana_en_ingles_no_tiene_espanol() {
     ui.window().set_size(slint::LogicalSize::new(640.0, 2400.0));
     ui.show().expect("mostrar");
     // Lo mismo que hace `ejecutar`: Rust y Slint en el mismo idioma.
-    let cfg = config(t.path(), origen, destino, Idioma::En);
+    let cfg = config(t.path(), origen, destino.clone(), Idioma::En);
     idioma::aplicar(cfg.idioma).expect("traducción inglesa empaquetada");
     let app = App::conectar(&ui, cfg).expect("conectar");
     al_terminar::conectar(
@@ -477,10 +499,21 @@ fn la_ventana_en_ingles_no_tiene_espanol() {
 
     // Una copia sin terminar de otra sesión: se cancela una y se recarga.
     pulsar_empieza(&ui, "Close the card");
+    // A un destino vacío (sin conflictos que esperar) y con el perfil lento.
+    fs::remove_dir_all(&destino).expect("vaciar el destino");
     g.invoke_abrir(false, 0);
     pulsar(&ui, "Choose the destination folder");
+    pulsar(&ui, "Profile: Photos");
     pulsar(&ui, "Start copying");
-    let _ = correr(&ui, |ui| tarjeta(ui).is_some());
+    // La tarjeta nueva, no la anterior que aún se está quitando: espera a
+    // que haya un «Cancel».
+    let _ = correr(&ui, |ui| {
+        ElementQuery::from_root(ui)
+            .match_accessible_label("Cancel")
+            .match_accessible_role(AccessibleRole::Button)
+            .find_first()
+            .is_some()
+    });
     pulsar(&ui, "Cancel");
     assert!(
         correr(&ui, |ui| tarjeta(ui).is_some_and(|t| t.terminada)),

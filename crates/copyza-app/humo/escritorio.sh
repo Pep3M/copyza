@@ -16,6 +16,10 @@ aqui=$(cd "$(dirname "$0")" && pwd)
 app=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 dir=$(mktemp -d)
 cd "$dir" || exit 1
+# --- K: la app sale en el idioma del sistema y los runners están en
+# inglés; este script busca los textos en español (sys-locale mira LANGUAGE
+# antes que LC_ALL y LANG en Linux). ---
+export LANGUAGE=es_ES
 export XDG_RUNTIME_DIR="$dir/run" XDG_STATE_HOME="$dir/estado" XDG_CONFIG_HOME="$dir/config"
 mkdir -m 700 run
 fallos=0
