@@ -66,6 +66,14 @@ pub struct Config {
     /// Cómo se piden rutas al usuario (orígenes y destino de una copia
     /// nueva); `None`, los diálogos del sistema (`rfd`).
     pub elegir: Option<crate::entrada::ElegirRutas>,
+    // --- J: favoritos y perfiles ---
+    /// Cómo se mira si un favorito se puede usar (si existe la carpeta y su
+    /// disco); `None`, el sistema de verdad.
+    pub sondeo: Option<crate::ajustes::SondeoCompartido>,
+    /// Dónde se hacen los trabajos lentos de los ajustes (mirar discos, leer
+    /// el historial, guardar `ajustes.json`): en el hilo de servicios o, en
+    /// los tests sin bucle de eventos, en línea.
+    pub trabajos_ajustes: crate::historial::Trabajos,
 }
 
 impl std::fmt::Debug for Config {
@@ -101,6 +109,9 @@ impl Config {
                 .filter(|&n: &u64| n > 0),
             // --- F: nueva copia ---
             elegir: None,
+            // --- J: favoritos y perfiles ---
+            sondeo: None,
+            trabajos_ajustes: crate::historial::Trabajos::Hilos,
         }
     }
 
@@ -253,6 +264,8 @@ impl App {
                         crate::bandeja::aplicar(&ui, &inst);
                         // --- H: al terminar ---
                         crate::al_terminar::observar(&ui, &inst);
+                        // --- J: «al terminar» de los perfiles ---
+                        crate::ajustes::observar(&ui, &inst);
                         // --- K: región viva (fin, errores y conflictos) ---
                         crate::accesibilidad::anunciar(&ui, &inst);
                     }
@@ -299,8 +312,42 @@ impl App {
             idioma,
         );
         // --- J: favoritos y perfiles ---
+        crate::ajustes::conectar(ui, app.clone());
         Ok(app)
     }
+
+    // --- J: favoritos y perfiles ---
+    /// Encarga un trabajo lento al hilo de servicios.
+    pub(crate) fn encargar(&self, trabajo: impl FnOnce() + Send + 'static) {
+        self.interior.servicios.encargar(trabajo);
+    }
+
+    /// La configuración con la que arrancó.
+    pub(crate) fn config(&self) -> &Config {
+        &self.compartido().config
+    }
+
+    /// Como [`App::iniciar`], y llama a `tras` con el identificador de la
+    /// tarea (en el hilo de servicios) justo antes de que la siga el puente.
+    pub(crate) fn iniciar_y(
+        &self,
+        peticion: Peticion,
+        tras: impl FnOnce(IdTarea) + Send + 'static,
+    ) {
+        let c = Arc::clone(self.compartido());
+        let ui = self.interior.ui.clone();
+        self.interior.servicios.encargar(move || {
+            let motor = (c.config.motor)();
+            match motor.iniciar(peticion) {
+                Ok(t) => {
+                    tras(t.id());
+                    c.registrar(t);
+                }
+                Err(e) => avisar(&ui, &texto_error_inicio(&e, c.config.idioma)),
+            }
+        });
+    }
+    // --- fin J ---
 
     // --- E: conflictos ---
     /// Panel de conflictos y errores (src/conflictos.rs): las decisiones van
@@ -346,7 +393,11 @@ impl App {
     // --- F: nueva copia ---
     /// Opciones del motor para una copia nueva desde la interfaz.
     pub(crate) fn opciones_nueva(&self) -> Opciones {
-        self.compartido().config.opciones()
+        // --- J: con el perfil elegido en la nueva copia ---
+        crate::ajustes::opciones(
+            self.compartido().config.opciones(),
+            crate::ajustes::Cual::Elegido,
+        )
     }
 
     /// La fábrica de motores (la vista previa crea el suyo).
@@ -453,26 +504,22 @@ impl App {
     /// Lanza una tarea en el hilo de servicios (`Motor::iniciar` valida y
     /// crea el diario: puede tardar).
     pub fn iniciar(&self, peticion: Peticion) {
-        let c = Arc::clone(self.compartido());
-        let ui = self.interior.ui.clone();
-        self.interior.servicios.encargar(move || {
-            let motor = (c.config.motor)();
-            match motor.iniciar(peticion) {
-                Ok(t) => c.registrar(t),
-                Err(e) => avisar(&ui, &texto_error_inicio(&e, c.config.idioma)),
-            }
-        });
+        // --- J: `iniciar_y` sabe además el identificador de la tarea ---
+        self.iniciar_y(peticion, |_| {});
     }
 
     /// Copia (o mueve) `origenes` dentro de la carpeta `destino` con las
-    /// opciones de los ajustes.
+    /// opciones de los ajustes y el perfil por defecto (paquete J).
     pub fn copiar(&self, operacion: Operacion, origenes: Vec<PathBuf>, destino: PathBuf) {
-        self.iniciar(Peticion {
+        use crate::ajustes::{self, Cual};
+        // --- J: perfil por defecto ---
+        let p = Peticion {
             operacion,
             origenes,
             destino: Destino::Carpeta(destino),
-            opciones: self.compartido().config.opciones(),
-        });
+            opciones: ajustes::opciones(self.compartido().config.opciones(), Cual::PorDefecto),
+        };
+        ajustes::iniciar(self, p, Cual::PorDefecto);
     }
 
     /// Reanuda la tarea de un diario.

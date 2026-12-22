@@ -251,6 +251,80 @@ fn cifras_restante_y_vista_previa_en_ingles() {
     }
 }
 
+// --- K: perfiles y destinos favoritos (paquete J) ---
+#[test]
+fn perfiles_y_favoritos_tienen_su_ingles() {
+    use copyza_core::{Resolucion, RutaEvento, Verificacion};
+    use copyza_vista::AlTerminar;
+    use copyza_vista::destinos::Disponibilidad;
+    use copyza_vista::perfiles::{self, FalloPerfil, Perfil};
+
+    cubrir!(
+        Resolucion,
+        "copyza-core/src/conflicto.rs",
+        "Resolucion",
+        perfiles::resolucion
+    );
+    cubrir!(
+        AlTerminar,
+        "copyza-vista/src/ajustes.rs",
+        "AlTerminar",
+        perfiles::al_terminar
+    );
+    let fallos = [
+        FalloPerfil::SinNombre,
+        FalloPerfil::NombreRepetido,
+        FalloPerfil::LimiteInvalido,
+    ];
+    let mut en = Vec::new();
+    for f in fallos {
+        comprobar(
+            &format!("{f:?}"),
+            f.texto(Idioma::Es),
+            f.texto(Idioma::En),
+            false,
+        );
+        en.push((format!("{f:?}"), f.texto(Idioma::En).to_owned()));
+    }
+    distintos("FalloPerfil", &en);
+
+    let disponibilidades = [
+        Disponibilidad::SeCreara,
+        Disponibilidad::DiscoDesconectado {
+            disco: "Kingston".to_owned(),
+        },
+        Disponibilidad::NoEncontrada,
+    ];
+    let mut en = Vec::new();
+    for d in &disponibilidades {
+        let (es_t, en_t) = (d.explicacion(Idioma::Es), d.explicacion(Idioma::En));
+        comprobar(&format!("{d:?}"), &es_t, &en_t, false);
+        en.push((format!("{d:?}"), en_t));
+    }
+    distintos("Disponibilidad", &en);
+
+    // El resumen de un perfil con todo lo que puede decir.
+    for v in todos::<Verificacion>("copyza-core/src/opciones.rs", "Verificacion") {
+        let mut p = Perfil::nuevo("Fotos");
+        p.destino = Some(RutaEvento(PathBuf::from("/media/USB/Fotos")));
+        p.verificacion = v.1;
+        p.saltar_identicos = false;
+        p.si_difieren = Some(Resolucion::ConservarAmbos);
+        p.discreto = true;
+        p.limite_bytes_s = Some(2_500_000);
+        p.manifiesto = true;
+        p.al_terminar = Some(AlTerminar::Expulsar);
+        // «Fotos» es el nombre de la carpeta, no texto de la interfaz.
+        let en_t = p.resumen(Idioma::En).replace("Fotos", "Photos");
+        comprobar(
+            &format!("resumen {}", v.0),
+            &p.resumen(Idioma::Es),
+            &en_t,
+            false,
+        );
+    }
+}
+
 #[test]
 fn la_lista_de_control_encuentra_el_espanol() {
     assert_eq!(parece_espanol("Copy to “USB”"), None);

@@ -17,10 +17,18 @@ struct ObsHash<'a> {
     ctx: &'a Contexto,
     hash: Option<HashEnFlujo>,
     contar_verificados: bool,
+    leidos: u64,
     resultado: Option<Result<Hecho, ErrorIo>>,
 }
 
 impl ObsHash<'_> {
+    fn contar(&mut self, n: u64) {
+        if self.contar_verificados {
+            self.leidos += n;
+            sumar(&self.ctx.c.bytes_verificados, n);
+        }
+    }
+
     fn control(&self) -> Control {
         if self.ctx.mando.esperar_si_pausa_usuario() {
             Control::Seguir
@@ -35,9 +43,7 @@ impl Observador for ObsHash<'_> {
         if let Some(h) = &mut self.hash {
             h.actualizar(datos);
         }
-        if self.contar_verificados {
-            sumar(&self.ctx.c.bytes_verificados, datos.len() as u64);
-        }
+        self.contar(datos.len() as u64);
         self.control()
     }
 
@@ -45,9 +51,7 @@ impl Observador for ObsHash<'_> {
         if let Some(h) = &mut self.hash {
             h.actualizar_ceros(longitud);
         }
-        if self.contar_verificados {
-            sumar(&self.ctx.c.bytes_verificados, longitud);
-        }
+        self.contar(longitud);
         self.control()
     }
 
@@ -79,10 +83,18 @@ pub(crate) fn huella_de(
             ctx.peticion.opciones.discreto,
         )),
         contar_verificados,
+        leidos: 0,
         resultado: None,
     };
     ctx.backend
         .leer_lote(std::slice::from_ref(&lectura), buffers, &mut obs);
+    if contar_verificados {
+        // Lectura a medias (error o cancelación): deja de estar pendiente.
+        let quedan = tamano.saturating_sub(obs.leidos);
+        if quedan > 0 {
+            sumar(&ctx.c.verificacion_abandonada, quedan);
+        }
+    }
     let hecho = obs.resultado.unwrap_or(Err(ErrorIo::NoImplementado(
         "el backend no llamó a terminado",
     )))?;

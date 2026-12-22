@@ -80,6 +80,20 @@ pub(crate) struct Contadores {
     pub ficheros_hechos: AtomicU64,
     pub ficheros_total: AtomicU64,
     pub bytes_verificados: AtomicU64,
+    /// Bytes que pasaron por el flujo o el núcleo (sin clonados, renombrados
+    /// ni saltados): los que cuestan tiempo por byte.
+    pub bytes_copiados: AtomicU64,
+    /// Ficheros copiados (o clonados) por los ejecutores.
+    pub ficheros_copiados: AtomicU64,
+    /// De ellos, los ya confirmados en el diario (cuentan en
+    /// `ficheros_hechos`).
+    pub ficheros_copiados_confirmados: AtomicU64,
+    /// De `bytes_copiados`, los ya sincronizados (se suma por fichero).
+    pub bytes_sincronizados: AtomicU64,
+    /// Bytes clonados que también se releen (`Verificacion::Completa`).
+    pub clonados_por_verificar: AtomicU64,
+    /// Bytes cuya verificación se dejó a medias (error de lectura).
+    pub verificacion_abandonada: AtomicU64,
     pub errores: AtomicU64,
     pub conflictos_pendientes: AtomicU64,
     pub avisos: AtomicU64,
@@ -230,6 +244,8 @@ pub(crate) struct Cuenta {
     pub llevado: Option<u64>,
     /// Es un fichero terminado (cuenta en `ficheros_hechos`).
     pub fichero: bool,
+    /// Lo copió un ejecutor (cuenta ya en `ficheros_copiados`).
+    pub copiado: bool,
     /// Evento `fichero_terminado` que emitir tras confirmar.
     pub evento: Option<CuerpoEvento>,
 }
@@ -443,6 +459,9 @@ impl Contexto {
         }
         if cuenta.fichero {
             sumar(&self.c.ficheros_hechos, 1);
+            if cuenta.copiado {
+                sumar(&self.c.ficheros_copiados_confirmados, 1);
+            }
         }
         if let Some(ev) = cuenta.evento {
             self.emitir(ev);

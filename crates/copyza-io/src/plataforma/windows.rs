@@ -1219,3 +1219,8 @@ pub(crate) fn sincronizar_fichero(ruta: &Path) -> io::Result<()> {
 pub(crate) fn adelantar_escritura(_ruta: &Path) -> io::Result<()> {
     Ok(())
 }
+
+/// El sistema no da una cifra barata de lo pendiente de escribir.
+pub(crate) fn bytes_sucios() -> Option<u64> {
+    None
+}

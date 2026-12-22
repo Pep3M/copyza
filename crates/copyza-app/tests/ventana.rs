@@ -117,6 +117,7 @@ fn progreso(hechos: u64, total: u64) -> CuerpoEvento {
             verificadores_activos: 1,
             verificadores: 2,
             cola_sincronizacion: Some(7),
+            ..MetricasMotor::default()
         },
     })
 }

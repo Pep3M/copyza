@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "idioma": "es",
+  "tema": "oscuro",
+  "nivel_por_defecto": "detallado",
+  "conflictos": "preguntar",
+  "al_terminar": "notificar",
+  "reducir_movimiento": false
+}

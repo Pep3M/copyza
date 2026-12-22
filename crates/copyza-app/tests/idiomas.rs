@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use copyza_app::app::{App, Config};
 use copyza_app::escritorio::{Dialogo, EscritorioFalso};
-use copyza_app::{HistorialUi, NuevaUi, VentanaPrincipal, al_terminar, idioma, ventana};
+use copyza_app::{AjustesUi, HistorialUi, NuevaUi, VentanaPrincipal, al_terminar, idioma, ventana};
 use copyza_core::pruebas::{BackendStd, SistemaStd};
 use copyza_core::{Motor, Resolucion};
 use copyza_vista::decisiones::Recordadas;
@@ -368,6 +368,8 @@ fn escenario(t: &Path) -> (PathBuf, PathBuf) {
 fn config(t: &Path, origen: PathBuf, destino: PathBuf, idioma: Idioma) -> Config {
     let mut c = Config::con_ajustes(Ajustes {
         conflictos: Resolucion::Preguntar,
+        // Un perfil, para que la nueva copia y los ajustes lo enseñen.
+        perfiles: vec![copyza_vista::Perfil::nuevo("Photos")],
         ..Ajustes::default()
     });
     c.motor = Arc::new(|| Motor::con(Arc::new(BackendStd::nuevo()), Arc::new(SistemaStd::nuevo())));
@@ -488,6 +490,14 @@ fn la_ventana_en_ingles_no_tiene_espanol() {
     let _ = correr(&ui, |ui| ui.get_pendientes().row_count() > 0);
     revisar(&ui, "copias sin terminar", &mut vistas);
 
+    // Ajustes (paquete J), con el editor de perfiles abierto.
+    ui.invoke_abrir_ajustes();
+    comun::uno(&ui, "Settings", AccessibleRole::Groupbox);
+    comun::uno(&ui, "Language: English", AccessibleRole::Button);
+    pulsar(&ui, "New profile");
+    revisar(&ui, "ajustes", &mut vistas);
+    pulsar(&ui, "Close the settings");
+
     // Historial: lista y detalle.
     pulsar(&ui, "History");
     assert!(
@@ -522,4 +532,8 @@ fn en_espanol_todo_lo_interactivo_tambien_tiene_nombre() {
     NuevaUi::get(&ui).set_abierta(true);
     sin_nombre(&ui, "nueva copia");
     comun::uno(&ui, "Cerrar la nueva copia", AccessibleRole::Button);
+    NuevaUi::get(&ui).set_abierta(false);
+    AjustesUi::get(&ui).set_abierto(true);
+    sin_nombre(&ui, "ajustes");
+    comun::uno(&ui, "Idioma: inglés", AccessibleRole::Button);
 }

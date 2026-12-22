@@ -15,7 +15,9 @@
 //! un campo nuevo) se lee sin problemas. La versión solo sube cuando un campo
 //! cambia de significado.
 //!
-//! El paquete J añade aquí la sección de perfiles y favoritos.
+//! El paquete J añade aquí la sección de perfiles y favoritos: se leen con
+//! tolerancia (un perfil o un favorito que no se entiende se descarta sin
+//! perder los demás ni el resto de los ajustes).
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -25,6 +27,9 @@ use copyza_core::Resolucion;
 use serde::{Deserialize, Serialize};
 
 use crate::formato::Idioma;
+// --- J: perfiles y favoritos ---
+use crate::destinos::Favorito;
+use crate::perfiles::Perfil;
 
 /// Versión del formato de `ajustes.json`.
 pub const VERSION_AJUSTES: u32 = 1;
@@ -118,6 +123,17 @@ pub struct Ajustes {
     pub al_terminar: AlTerminar,
     /// Sin animaciones, aunque el sistema no lo pida.
     pub reducir_movimiento: bool,
+    // --- J: perfiles y favoritos ---
+    /// Perfiles de copia ([`crate::perfiles`]).
+    #[serde(deserialize_with = "lista_tolerante")]
+    pub perfiles: Vec<Perfil>,
+    /// Nombre del perfil con el que se abre la nueva copia y se lanzan las
+    /// copias por argumentos; `None`, sin perfil.
+    pub perfil_por_defecto: Option<String>,
+    /// Destinos favoritos ([`crate::destinos`]).
+    #[serde(deserialize_with = "lista_tolerante")]
+    pub favoritos: Vec<Favorito>,
+    // --- fin J ---
 }
 
 impl Default for Ajustes {
@@ -130,9 +146,52 @@ impl Default for Ajustes {
             conflictos: Resolucion::Preguntar,
             al_terminar: AlTerminar::default(),
             reducir_movimiento: false,
+            // --- J: perfiles y favoritos ---
+            perfiles: Vec::new(),
+            perfil_por_defecto: None,
+            favoritos: Vec::new(),
         }
     }
 }
+
+// --- J: perfiles y favoritos ---
+/// Lee una lista quedándose con los elementos que se entienden: un perfil
+/// escrito a mano con un valor raro no se lleva por delante los demás. Si no
+/// es una lista, queda vacía.
+fn lista_tolerante<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let valor = serde_json::Value::deserialize(d)?;
+    Ok(match valor {
+        serde_json::Value::Array(v) => v
+            .into_iter()
+            .filter_map(|x| serde_json::from_value(x).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
+impl Ajustes {
+    /// Deja perfiles y favoritos coherentes tras leerlos: sin perfiles con
+    /// nombre vacío o repetido y sin un perfil por defecto que no existe.
+    pub fn normalizar(&mut self) {
+        crate::perfiles::normalizar(&mut self.perfiles);
+        if let Some(n) = &self.perfil_por_defecto
+            && crate::perfiles::buscar(&self.perfiles, n).is_none()
+        {
+            self.perfil_por_defecto = None;
+        }
+    }
+
+    /// El perfil por defecto, si hay.
+    pub fn perfil_por_defecto(&self) -> Option<&Perfil> {
+        let n = self.perfil_por_defecto.as_deref()?;
+        self.perfiles.iter().find(|p| p.nombre == n)
+    }
+}
+// --- fin J ---
 
 /// Por qué no se usó el fichero de ajustes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,6 +320,8 @@ fn leer(texto: &[u8]) -> Result<Ajustes, Lectura> {
     let mut ajustes: Ajustes =
         serde_json::from_value(valor).map_err(|e| Lectura::Corrupta(e.to_string()))?;
     ajustes.version = VERSION_AJUSTES;
+    // --- J: perfiles y favoritos ---
+    ajustes.normalizar();
     Ok(ajustes)
 }
 

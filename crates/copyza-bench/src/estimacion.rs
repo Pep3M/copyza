@@ -10,6 +10,10 @@
 //! en cola o esperando decisiones. Da dos columnas: el estimador actual
 //! re-ejecutado sobre la traza (así una traza vieja sirve para probar un
 //! estimador nuevo) y el `restante_s` que trae la traza, si lo trae.
+//!
+//! La columna «ventana» mide lo que se lee: por debajo de 10 s la ventana y
+//! la CLI dicen «unos segundos», así que si el real y el estimado son los
+//! dos menores de 10 s la muestra cuenta como acierto.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -54,15 +58,24 @@ pub struct Informe {
     pub grabado: Errores,
     /// El modelo sin estabilizar (cuando hay estimación publicada).
     pub modelo: Errores,
+    /// Estimador actual, como se lee («unos segundos» por debajo de 10 s).
+    pub ventana: Errores,
 }
 
-fn errores(m: &[Muestra], f: impl Fn(&Muestra) -> Option<f64>) -> Errores {
+/// Por debajo de esto (s) se lee «unos segundos» (`copyza_vista::restante`).
+const UNOS_SEGUNDOS: f64 = 10.0;
+
+fn errores(m: &[Muestra], leido: bool, f: impl Fn(&Muestra) -> Option<f64>) -> Errores {
     let mut suma = 0.0;
     let mut n = 0usize;
     let mut dentro = 0usize;
     for x in m {
         if let Some(e) = f(x) {
-            let rel = (e - x.real).abs() / x.real.max(1.0);
+            let rel = if leido && e < UNOS_SEGUNDOS && x.real < UNOS_SEGUNDOS {
+                0.0
+            } else {
+                (e - x.real).abs() / x.real.max(1.0)
+            };
             suma += rel;
             n += 1;
             if rel <= 0.30 {
@@ -199,9 +212,10 @@ pub fn analizar_eventos(eventos: &[Evento], serie: bool) -> Result<Informe, Stri
     }
     Ok(Informe {
         duracion_s: fin.saturating_sub(inactivo_desde(0)) as f64 / 1000.0,
-        reproducido: errores(&muestras, |m| m.reproducido),
-        grabado: errores(&muestras, |m| m.grabado),
-        modelo: errores(&muestras, |m| m.modelo),
+        reproducido: errores(&muestras, false, |m| m.reproducido),
+        grabado: errores(&muestras, false, |m| m.grabado),
+        modelo: errores(&muestras, false, |m| m.modelo),
+        ventana: errores(&muestras, true, |m| m.reproducido),
     })
 }
 
@@ -214,7 +228,7 @@ pub fn ejecutar(
     let mut todos = Vec::new();
     let _ = writeln!(
         out,
-        "{:<26} {:>7} {:>8} {:>8} {:>9} {:>7} {:>8} {:>7} {:>8} {:>7}",
+        "{:<26} {:>7} {:>8} {:>8} {:>9} {:>7} {:>8} {:>7} {:>8} {:>7} {:>8} {:>7}",
         "traza",
         "dur (s)",
         "muestras",
@@ -224,6 +238,8 @@ pub fn ejecutar(
         "modelo",
         "±30 %",
         "grabado",
+        "±30 %",
+        "ventana",
         "±30 %"
     );
     for t in trazas {
@@ -234,7 +250,7 @@ pub fn ejecutar(
             .unwrap_or_default();
         let _ = writeln!(
             out,
-            "{:<26} {:>7.1} {:>8} {:>8} {:>8.1}% {:>6.1}% {:>7.1}% {:>6.1}% {:>7.1}% {:>6.1}%",
+            "{:<26} {:>7.1} {:>8} {:>8} {:>8.1}% {:>6.1}% {:>7.1}% {:>6.1}% {:>7.1}% {:>6.1}% {:>7.1}% {:>6.1}%",
             nombre,
             i.duracion_s,
             i.reproducido.muestras,
@@ -245,6 +261,8 @@ pub fn ejecutar(
             100.0 * i.modelo.dentro_30,
             100.0 * i.grabado.medio,
             100.0 * i.grabado.dentro_30,
+            100.0 * i.ventana.medio,
+            100.0 * i.ventana.dentro_30,
         );
         todos.push(i);
     }
@@ -257,6 +275,14 @@ pub fn ejecutar(
         out,
         "criterio (error medio ≤ 20 % y ≥ 90 % de las muestras dentro del ±30 %): {}",
         if cumple { "cumple" } else { "NO cumple" }
+    );
+    let leido = todos
+        .iter()
+        .all(|i| i.ventana.medio <= 0.20 && i.ventana.dentro_30 >= 0.90);
+    let _ = writeln!(
+        out,
+        "el mismo criterio con lo que se lee («unos segundos» < 10 s): {}",
+        if leido { "cumple" } else { "NO cumple" }
     );
     Ok(cumple)
 }

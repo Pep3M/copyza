@@ -13,6 +13,9 @@ import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/
 // `ListView` tal cual: Slint 1.19.1 solo virtualiza un `for` cuyo padre es
 // exactamente un `ListView` (ver componentes/mod.slint).
 import { ListView } from "std-widgets.slint";
+// --- J: destinos favoritos y recientes, y perfil ---
+import { DestinosNueva } from "destinos.slint";
+import { ElegirPerfil, PerfilesUi } from "perfiles.slint";
 
 export struct OrigenUi {
     nombre: string,
@@ -392,6 +395,10 @@ export component PanelNuevaCopia {
                     pulsado => { NuevaUi.elegir-destino(); }
                 }
             }
+            // --- J: destinos favoritos y recientes, y perfil ---
+            DestinosNueva { destino: NuevaUi.destino; }
+            if PerfilesUi.perfiles.length > 0: ElegirPerfil { }
+            // --- fin J ---
 
             Casilla {
                 texto: @tr("Comparar el contenido en la vista previa (lento: lee los dos lados)");

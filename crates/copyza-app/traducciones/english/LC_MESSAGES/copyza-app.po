@@ -588,3 +588,297 @@ msgstr "Speed chart"
 #: ui/componentes/tarjeta.slint:34
 msgid "Detalles"
 msgstr "Details"
+
+msgid "Nombre del favorito {}"
+msgstr "Favorite name {}"
+
+msgid "Quitar el favorito {}"
+msgstr "Remove the favorite {}"
+
+msgid "Ajustes"
+msgstr "Settings"
+
+msgid "Cerrar los ajustes"
+msgstr "Close the settings"
+
+msgid "General"
+msgstr "General"
+
+msgid "Tema"
+msgstr "Theme"
+
+msgid "El del sistema"
+msgstr "System default"
+
+msgid "Tema: el del sistema"
+msgstr "Theme: system default"
+
+msgid "Claro"
+msgstr "Light"
+
+msgid "Tema: claro"
+msgstr "Theme: light"
+
+msgid "Oscuro"
+msgstr "Dark"
+
+msgid "Tema: oscuro"
+msgstr "Theme: dark"
+
+msgid "Idioma"
+msgstr "Language"
+
+msgid "Idioma: el del sistema"
+msgstr "Language: system default"
+
+msgid "Español"
+msgstr "Spanish"
+
+msgid "Idioma: español"
+msgstr "Language: Spanish"
+
+msgid "Inglés"
+msgstr "English"
+
+msgid "Idioma: inglés"
+msgstr "Language: English"
+
+msgid "El idioma cambia desde el próximo arranque."
+msgstr "The language changes the next time Copyza starts."
+
+msgid "Reducir el movimiento"
+msgstr "Reduce motion"
+
+msgid "Nivel de detalle de cada copia nueva"
+msgstr "Detail level of each new copy"
+
+msgid "Mínimo"
+msgstr "Minimal"
+
+msgid "Nivel: mínimo"
+msgstr "Level: minimal"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "Nivel: normal"
+msgstr "Level: normal"
+
+msgid "Detallado"
+msgstr "Detailed"
+
+msgid "Nivel: detallado"
+msgstr "Level: detailed"
+
+msgid "Motor"
+msgstr "Engine"
+
+msgid "Nivel: motor"
+msgstr "Level: engine"
+
+msgid "Si el destino existe y es distinto"
+msgstr "If the destination exists and is different"
+
+msgid "Preguntar"
+msgstr "Ask"
+
+msgid "Conflictos: preguntar"
+msgstr "Conflicts: ask"
+
+msgid "Conflictos: saltar"
+msgstr "Conflicts: skip"
+
+msgid "Conflictos: reemplazar"
+msgstr "Conflicts: replace"
+
+msgid "Conflictos: reemplazar si es más nuevo"
+msgstr "Conflicts: replace if newer"
+
+msgid "Conflictos: conservar ambos"
+msgstr "Conflicts: keep both"
+
+msgid "Al terminar cada copia"
+msgstr "When each copy finishes"
+
+msgid "Al terminar cada copia: nada"
+msgstr "When each copy finishes: nothing"
+
+msgid "Al terminar cada copia: notificar"
+msgstr "When each copy finishes: notify"
+
+msgid "Expulsar el disco"
+msgstr "Eject the disk"
+
+msgid "Al terminar cada copia: expulsar el disco"
+msgstr "When each copy finishes: eject the disk"
+
+msgid "El nivel y «al terminar» valen para las copias desde el próximo arranque; lo demás, ya."
+msgstr "The level and “when it finishes” apply to copies from the next start; everything else, right away."
+
+msgid "Perfiles de copia"
+msgstr "Copy profiles"
+
+msgid "Destinos favoritos"
+msgstr "Favorite destinations"
+
+msgid "Sin favoritos. Se añaden desde la nueva copia, con «Guardar como favorito»."
+msgstr "No favorites. Add them from the new copy, with “Save as favorite”."
+
+msgid "Copiar a «{}»"
+msgstr "Copy to “{}”"
+
+msgid "Destinos favoritos y recientes"
+msgstr "Favorite and recent destinations"
+
+msgid "Favorito: {}"
+msgstr "Favorite: {}"
+
+msgid "Reciente: {}"
+msgstr "Recent: {}"
+
+msgid "☆ Guardar como favorito"
+msgstr "☆ Save as favorite"
+
+msgid "Guardar el destino como favorito"
+msgstr "Save the destination as a favorite"
+
+msgid "Perfil"
+msgstr "Profile"
+
+msgid "Sin perfil"
+msgstr "No profile"
+
+msgid "Perfil: sin perfil"
+msgstr "Profile: none"
+
+msgid "Perfil: {}"
+msgstr "Profile: {}"
+
+msgid "Perfil nuevo"
+msgstr "New profile"
+
+msgid "Editar el perfil"
+msgstr "Edit the profile"
+
+msgid "Nombre"
+msgstr "Name"
+
+msgid "Nombre del perfil"
+msgstr "Profile name"
+
+msgid "Backup de fotos"
+msgstr "Photo backup"
+
+msgid "Destino (opcional)"
+msgstr "Destination (optional)"
+
+msgid "Destino del perfil"
+msgstr "Profile destination"
+
+msgid "La carpeta que se propone al elegirlo"
+msgstr "The folder suggested when you choose it"
+
+msgid "Elegir el destino del perfil"
+msgstr "Choose the profile destination"
+
+msgid "Verificación"
+msgstr "Verification"
+
+msgid "Ninguna"
+msgstr "None"
+
+msgid "Verificación: ninguna"
+msgstr "Verification: none"
+
+msgid "Verificación: normal"
+msgstr "Verification: normal"
+
+msgid "Completa"
+msgstr "Full"
+
+msgid "Verificación: completa"
+msgstr "Verification: full"
+
+msgid "Saltar los ficheros idénticos"
+msgstr "Skip identical files"
+
+msgid "Lo general"
+msgstr "General setting"
+
+msgid "Si difieren: lo general"
+msgstr "If they differ: general setting"
+
+msgid "Si difieren: preguntar"
+msgstr "If they differ: ask"
+
+msgid "Si difieren: saltar"
+msgstr "If they differ: skip"
+
+msgid "Si difieren: reemplazar"
+msgstr "If they differ: replace"
+
+msgid "Si difieren: reemplazar si es más nuevo"
+msgstr "If they differ: replace if newer"
+
+msgid "Si difieren: conservar ambos"
+msgstr "If they differ: keep both"
+
+msgid "Discreto: sin molestar a otros programas"
+msgstr "Discreet: without disturbing other programs"
+
+msgid "Límite de velocidad, en MB/s (vacío: sin límite)"
+msgstr "Speed limit, in MB/s (empty: no limit)"
+
+msgid "Límite de velocidad en MB/s"
+msgstr "Speed limit in MB/s"
+
+msgid "Sin límite"
+msgstr "No limit"
+
+msgid "Generar manifiesto con las huellas"
+msgstr "Generate a manifest with the checksums"
+
+msgid "Al terminar"
+msgstr "When it finishes"
+
+msgid "Al terminar: lo general"
+msgstr "When it finishes: general setting"
+
+msgid "Al terminar: nada"
+msgstr "When it finishes: nothing"
+
+msgid "Al terminar: notificar"
+msgstr "When it finishes: notify"
+
+msgid "Al terminar: expulsar el disco"
+msgstr "When it finishes: eject the disk"
+
+msgid "Perfil por defecto de las copias nuevas"
+msgstr "Default profile for new copies"
+
+msgid "Cancelar la edición del perfil"
+msgstr "Cancel editing the profile"
+
+msgid "Guardar"
+msgstr "Save"
+
+msgid "Guardar el perfil"
+msgstr "Save the profile"
+
+msgid "Sin perfiles. Un perfil guarda cómo copiar («verificar completa, discreto, al terminar expulsar») para elegirlo en la nueva copia."
+msgstr "No profiles. A profile saves how to copy (“full verification, discreet, eject when it finishes”) so you can choose it in the new copy."
+
+msgid "{} (por defecto)"
+msgstr "{} (default)"
+
+msgid "Editar"
+msgstr "Edit"
+
+msgid "Editar el perfil {}"
+msgstr "Edit the profile {}"
+
+msgid "Borrar el perfil {}"
+msgstr "Delete the profile {}"
+
+msgid "Nuevo perfil"
+msgstr "New profile"
