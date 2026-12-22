@@ -20,6 +20,7 @@ use copyza_vista::decisiones::{
     self, Alcance, CambioLista, Decisor, ListaConflictos, Recordadas, Reintento,
 };
 use copyza_vista::estado::ConflictoVista;
+use copyza_vista::fecha::Zona;
 use copyza_vista::{EstadoTareas, Idioma};
 
 /// Mando falso: apunta lo que recibe.
@@ -339,8 +340,8 @@ fn textos_del_panel() {
         modificado_ms: Some(1_797_861_780_001),
     };
     assert_eq!(
-        decisiones::lado(&viejo, Idioma::Es),
-        "1,2\u{a0}MB · 21/12/2026 14:03 UTC"
+        decisiones::lado(&viejo, Idioma::Es, Zona::Reglas(|_| 3600)),
+        "1,2\u{a0}MB · 21/12/2026 15:03"
     );
     assert!(decisiones::origen_mas_nuevo(&nuevo, &viejo));
     assert_eq!(

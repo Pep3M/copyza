@@ -248,6 +248,8 @@ impl App {
                         ventana::aplicar(&ui, &inst, idioma, nivel);
                         // --- E: conflictos ---
                         crate::conflictos::aplicar(&inst);
+                        // --- G: bandeja ---
+                        crate::bandeja::aplicar(&ui, &inst);
                     }
                 });
             }
@@ -279,12 +281,8 @@ impl App {
             .clone()
             .unwrap_or_else(crate::entrada::con_rfd);
         crate::entrada::conectar(ui, app.clone(), elegir);
-        // Ctrl+Q, provisional hasta el «Salir» del paquete G: sale del bucle
-        // y `cerrar` deja las copias en curso canceladas y reanudables.
-        ui.on_salir(|| {
-            let _ = slint::quit_event_loop();
-        });
         // --- G: bandeja, notificaciones e instancia única ---
+        // (`conectar_escritorio`, aparte: los tests que no lo piden no lo tienen)
         // --- H: al terminar ---
         // --- I: historial ---
         crate::historial::conectar_app(
@@ -332,6 +330,7 @@ impl App {
                 recordar,
                 reintentar,
                 idioma: self.idioma(),
+                zona: copyza_vista::fecha::Zona::Sistema,
             },
         );
     }
@@ -347,6 +346,92 @@ impl App {
         Arc::clone(&self.compartido().config.motor)
     }
     // --- fin F ---
+
+    // --- G: bandeja, notificaciones e instancia única ---
+    /// Conecta el escritorio (bandeja, notificaciones y vigilia) y lo que pasa
+    /// al cerrar la ventana o salir (fase3 §2.5).
+    pub fn conectar_escritorio(
+        &self,
+        ui: &VentanaPrincipal,
+        escritorio: Arc<dyn crate::escritorio::Escritorio>,
+    ) {
+        use crate::bandeja::{self, AlCerrar, Observador};
+        let al_terminar = self.compartido().config.ajustes.al_terminar;
+        let observador = Observador::nuevo(escritorio, self.idioma(), al_terminar);
+        bandeja::conectar(observador, self.clone());
+
+        let c = Arc::clone(self.compartido());
+        let debil = ui.as_weak();
+        ui.window().on_close_requested(move || {
+            match bandeja::con_observador(Observador::al_cerrar) {
+                Some(AlCerrar::Ocultar) => {
+                    c.puente.visible(false);
+                    if let Some(ui) = debil.upgrade() {
+                        ui.set_confirmar_salida(false);
+                    }
+                    slint::CloseRequestResponse::HideWindow
+                }
+                Some(AlCerrar::Minimizar) => {
+                    if let Some(ui) = debil.upgrade() {
+                        ui.window().set_minimized(true);
+                    }
+                    slint::CloseRequestResponse::KeepWindowShown
+                }
+                Some(AlCerrar::Salir) | None => {
+                    let _ = slint::quit_event_loop();
+                    slint::CloseRequestResponse::HideWindow
+                }
+            }
+        });
+
+        let app = self.clone();
+        ui.on_salir(move || app.salir());
+        ui.on_salir_de_verdad(|| {
+            // Al salir del bucle se cancelan las copias (`cerrar`).
+            let _ = slint::quit_event_loop();
+        });
+    }
+
+    /// La ventana, si sigue viva.
+    pub(crate) fn ventana(&self) -> Option<VentanaPrincipal> {
+        self.interior.ui.upgrade()
+    }
+
+    /// Enseña la ventana (oculta en la bandeja, minimizada o detrás de otras).
+    pub fn mostrar(&self) {
+        use slint::winit_030::WinitWindowAccessor;
+        let Some(ui) = self.ventana() else { return };
+        self.compartido().puente.visible(true);
+        if let Err(e) = ui.show() {
+            eprintln!("copyza-app: no se pudo enseñar la ventana: {e}");
+            return;
+        }
+        ui.window().set_minimized(false);
+        // En Wayland el compositor decide si la trae delante.
+        ui.window().with_winit_window(|w| w.focus_window());
+    }
+
+    /// «Salir»: sin copias, sale; con copias, lo pregunta en la ventana.
+    pub fn salir(&self) {
+        let en_marcha = crate::bandeja::con_observador(|o| o.en_marcha()).unwrap_or(0);
+        if en_marcha == 0 {
+            let _ = slint::quit_event_loop();
+        } else if let Some(ui) = self.ventana() {
+            ui.set_confirmar_salida(true);
+            self.mostrar();
+        }
+    }
+
+    /// Lo que manda otra instancia: enseña la ventana y copia lo que traiga.
+    pub fn atender(&self, mut rutas: Vec<PathBuf>) {
+        self.mostrar();
+        if rutas.len() >= 2
+            && let Some(destino) = rutas.pop()
+        {
+            self.copiar(Operacion::Copiar, rutas, destino);
+        }
+    }
+    // --- fin G ---
 
     fn compartido(&self) -> &Arc<Compartido> {
         &self.interior.compartido
