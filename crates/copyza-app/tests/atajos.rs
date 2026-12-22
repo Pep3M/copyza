@@ -227,3 +227,38 @@ fn espacio_supr_y_ctrl_1_a_4_sobre_la_tarjeta_con_el_foco() {
         ]
     );
 }
+
+#[test]
+fn supr_en_un_movimiento_pide_confirmacion_en_la_tarjeta() {
+    let (v, a) = ventana();
+    // Alta: la búsqueda por nombre no ve lo que queda fuera de la vista.
+    v.window().set_size(slint::LogicalSize::new(640.0, 1600.0));
+    let t = TarjetaUi {
+        mover: true,
+        ..tarjeta()
+    };
+    v.set_tarjetas(ModelRc::new(VecModel::from(vec![t])));
+    v.set_fracciones(ModelRc::new(VecModel::from(vec![0.42_f32])));
+    tic();
+    let enfocar = |v: &VentanaPrincipal| {
+        comun::uno(v, "Estado: Copiando", AccessibleRole::Text)
+            .mock_single_click(slint::platform::PointerEventButton::Left);
+    };
+    enfocar(&v);
+    send_key_combo(&v, [SUPR]);
+    // Esc deja la confirmación y no cierra nada más.
+    assert!(comun::existe(&v, "Cancelar el movimiento"));
+    send_key_combo(&v, [ESCAPE]);
+    assert!(!comun::existe(&v, "Cancelar el movimiento"));
+    assert!(tomar(&a).is_empty());
+    // «Seguir moviendo» tampoco cancela.
+    send_key_combo(&v, [SUPR]);
+    comun::uno(&v, "Seguir moviendo", AccessibleRole::Button).invoke_accessible_default_action();
+    assert!(tomar(&a).is_empty());
+    // El foco vuelve a la tarjeta: Supr otra vez y, confirmado, sí cancela.
+    send_key_combo(&v, [SUPR]);
+    comun::uno(&v, "Cancelar el movimiento", AccessibleRole::Button)
+        .invoke_accessible_default_action();
+    assert_eq!(tomar(&a), ["cancelar 00000000000000ab"]);
+    assert!(!comun::existe(&v, "Cancelar el movimiento"));
+}

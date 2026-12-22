@@ -182,6 +182,8 @@ pub fn tarjeta(t: &InstantaneaTarea, nivel: Nivel, idioma: Idioma) -> TarjetaUi 
         grafico_descripcion: descripcion.into(),
         motor: ModelRc::new(VecModel::from(motor(t, idioma))),
         exportado: SharedString::new(),
+        // --- F: Supr con confirmación ---
+        mover: t.operacion == Some(Operacion::Mover),
     }
 }
 
