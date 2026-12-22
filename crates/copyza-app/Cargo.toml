@@ -11,6 +11,8 @@ publish.workspace = true
 
 [dependencies]
 copyza-core.workspace = true
+# Expulsar, suspender y apagar (paquete H).
+copyza-io = { workspace = true, features = ["escritorio"] }
 copyza-vista.workspace = true
 serde_json.workspace = true
 slint.workspace = true
@@ -20,6 +22,11 @@ keepawake.workspace = true
 notify-rust.workspace = true
 rfd.workspace = true
 sys-locale.workspace = true
+
+# Saber si hay bandeja (StatusNotifierWatcher por D-Bus). La misma versión que
+# ya traen Slint, notify-rust y keepawake.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

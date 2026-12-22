@@ -37,7 +37,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        # macOS en Intel: los runners ARM escasean y, si GitHub no encuentra
+        # uno a tiempo, cancela el job y manda un correo de fallo.
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -58,10 +60,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Sin macOS ARM: GitHub se queda a menudo sin esos runners, cancela
+        # el job tras 15-25 min en cola y cada vez manda un correo de fallo.
+        # macOS se prueba en Intel; ARM, a mano con prueba-rama (mac_arm).
         include:
           - { name: linux-x86_64, os: ubuntu-latest }
           - { name: linux-arm64, os: ubuntu-24.04-arm }
-          - { name: macos-arm64, os: macos-15 }
           - { name: macos-x86_64, os: macos-15-intel }
           - { name: windows-x86_64, os: windows-latest }
           - { name: windows-arm64, os: windows-11-arm }

@@ -83,11 +83,11 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Ventana de copia con los niveles de información 0 a 3 desplegables.
 - [x] Indicador de qué limita la copia y de la estrategia elegida, explicada en una frase (motor, CLI con `copyza cp --detalle` y nivel 2 de la ventana, [fase3](diseno/fase3.md) §7.B).
 - [ ] Tiempo restante estabilizado y honesto. Estimador del motor, CLI y ventana (con su redondeo) hechos y probados con trazas sintéticas; falta que cumpla con trazas reales (error medio del 23 al 365 % en este portátil frente al 20 % pedido, ver [fase3](diseno/fase3.md) §7.B).
-- [ ] Panel de conflictos y errores no modal, con decisiones recordadas.
+- [x] Panel de conflictos y errores no modal, con decisiones recordadas.
 - [ ] Vista previa antes de copiar (qué se copia, qué se salta y si cabe).
 - [ ] Bandeja del sistema, arrastrar y soltar, y atajos de teclado.
 - [ ] Al terminar: notificación, expulsar el USB, suspender o apagar, e impedir la suspensión durante la copia.
-- [ ] Historial con búsqueda e informe exportable.
+- [x] Historial con búsqueda e informe exportable.
 - [ ] Destinos favoritos y perfiles de copia.
 - [ ] Idiomas español e inglés y revisión de accesibilidad (teclado, lector de pantalla y contraste).
 

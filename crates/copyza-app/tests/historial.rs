@@ -17,8 +17,12 @@ use copyza_core::{
     Peticion, Resultado, ResumenAcciones,
 };
 use copyza_vista::Idioma;
+use copyza_vista::fecha::Zona;
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use slint::{ComponentHandle, Model};
+
+/// Una hora por delante de UTC, sea cual sea la zona de la máquina.
+const ZONA: Zona = Zona::Reglas(|_| 3600);
 
 fn entrada(n: u64, origen: &str, destino: &str, resultado: Resultado) -> EntradaHistorial {
     let p = Peticion {
@@ -115,6 +119,7 @@ fn sin_copias_lo_dice() {
         h,
         con_escritorio(Arc::new(EscritorioFalso::nuevo())),
         Idioma::Es,
+        ZONA,
         Trabajos::EnLinea,
     );
     abrir(&v);
@@ -151,6 +156,7 @@ fn lista_busca_abre_exporta_y_borra() {
         h.clone(),
         con_escritorio(escritorio.clone()),
         Idioma::Es,
+        ZONA,
         Trabajos::EnLinea,
     );
     abrir(&v);
@@ -168,8 +174,9 @@ fn lista_busca_abre_exporta_y_borra() {
             "Copiar Fotos → usb"
         ]
     );
-    let fila_fotos = copyza_vista::historial::fila(&entradas[0], Idioma::Es);
-    assert!(fila_fotos.accesible.contains("UTC"));
+    let fila_fotos = copyza_vista::historial::fila(&entradas[0], Idioma::Es, ZONA);
+    let fecha = g.get_filas().row_data(2).map(|f| f.fecha.to_string());
+    assert_eq!(fecha.as_deref(), Some("21/12/2025 14:06"));
 
     // Buscar escribiendo en el campo (acción de fijar valor accesible).
     let campo = uno(&v, "Buscar en el historial", AccessibleRole::TextInput);
@@ -260,6 +267,7 @@ fn recargar_ve_las_copias_nuevas() {
         h.clone(),
         con_escritorio(Arc::new(EscritorioFalso::nuevo())),
         Idioma::Es,
+        ZONA,
         Trabajos::EnLinea,
     );
     abrir(&v);
@@ -285,6 +293,7 @@ fn la_ventana_principal_abre_y_cierra_el_historial() {
         h,
         con_escritorio(Arc::new(EscritorioFalso::nuevo())),
         Idioma::Es,
+        ZONA,
         Trabajos::EnLinea,
     );
     comun::mostrar(&v);
@@ -293,7 +302,7 @@ fn la_ventana_principal_abre_y_cierra_el_historial() {
     comun::avanzar(50);
     assert!(v.get_historial_abierto());
     assert_eq!(v.global::<HistorialUi<'_>>().get_cuenta(), "1 copia");
-    let fila = copyza_vista::historial::fila(&e, Idioma::Es);
+    let fila = copyza_vista::historial::fila(&e, Idioma::Es, ZONA);
     comun::uno(&v, &fila.accesible, AccessibleRole::ListItem);
     comun::uno(&v, "Cerrar el historial", AccessibleRole::Button)
         .invoke_accessible_default_action();

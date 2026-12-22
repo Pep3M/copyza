@@ -15,12 +15,17 @@
 //! - [`ajustes`]: `ajustes.json`, que nunca impide arrancar.
 //! - [`historial`]: lista, búsqueda, detalle e informe en texto del
 //!   historial de copias.
+//! - [`decisiones`]: conflictos y errores sin ventanas modales: qué decisión
+//!   y con qué alcance, la política recordada, la lista virtual del panel y
+//!   «Reintentar los fallidos».
 //!
 //! Todo se prueba sin pantalla y sin Slint; copyza-app solo traslada las
 //! instantáneas a sus modelos.
 
 pub mod ajustes;
+pub mod decisiones;
 pub mod estado;
+pub mod fecha;
 pub mod formato;
 pub mod grafico;
 pub mod historial;

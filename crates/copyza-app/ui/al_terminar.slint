@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// «Al terminar» (fase3 §7.H): qué hacer con cada copia y con el equipo, y la
+// cuenta atrás para suspender o apagar. La lógica está en src/al_terminar.rs.
+
+import { Tema, Boton, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+
+// Una copia sin terminar.
+export struct FilaAlTerminarUi {
+    id: string,
+    // Nombre del destino.
+    nombre: string,
+    // 0 = nada, 1 = notificar, 2 = expulsar.
+    opcion: int,
+    expulsable: bool,
+}
+
+// Una opción de un grupo en el que solo hay una elegida.
+component Opcion inherits Boton {
+    in property <bool> elegida;
+    principal: elegida;
+    accessible-checkable: true;
+    accessible-checked: elegida;
+}
+
+component Etiqueta inherits Text {
+    color: Tema.texto-secundario;
+    font-family: Tema.familia;
+    font-size: Tema.texto-normal;
+    vertical-alignment: center;
+    overflow: elide;
+    // Un nombre largo se corta en vez de ensanchar la ventana.
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+}
+
+export component PanelAlTerminar inherits VerticalLayout {
+    in property <[FilaAlTerminarUi]> filas;
+    // 0 = nada, 1 = suspender, 2 = apagar.
+    in property <int> equipo;
+    // Segundos que quedan; -1 sin cuenta atrás.
+    in property <int> cuenta: -1;
+    in property <string> aviso;
+    callback tarea(string, int);
+    callback todas(int);
+    callback cancelar();
+
+    property <bool> abierto: false;
+
+    spacing: Tema.e2;
+
+    if root.aviso != "": AvisoEnLinea {
+        tipo: TipoAvisoUi.informacion;
+        texto: root.aviso;
+    }
+
+    if root.cuenta >= 0: Rectangle {
+        border-radius: Tema.radio;
+        border-width: 1px;
+        border-color: Tema.aviso;
+        background: Tema.superficie;
+        accessible-role: groupbox;
+        accessible-label: mensaje.text;
+        HorizontalLayout {
+            padding: Tema.e3;
+            spacing: Tema.e2;
+            mensaje := Etiqueta {
+                text: root.equipo == 2
+                    ? @tr("El equipo se apagará en {} s", root.cuenta)
+                    : @tr("El equipo se suspenderá en {} s", root.cuenta);
+                color: Tema.texto;
+                font-weight: Tema.peso-semi;
+            }
+            Boton {
+                texto: @tr("Cancelar");
+                nombre: root.equipo == 2 ? @tr("Cancelar el apagado") : @tr("Cancelar la suspensión");
+                principal: true;
+                pulsado => { root.cancelar(); }
+            }
+        }
+    }
+
+    if root.filas.length > 0: HorizontalLayout {
+        alignment: start;
+        Boton {
+            texto: root.equipo == 2 ? @tr("Al terminar: apagar")
+                : root.equipo == 1 ? @tr("Al terminar: suspender")
+                : @tr("Al terminar…");
+            accessible-expandable: true;
+            accessible-expanded: root.abierto;
+            pulsado => { root.abierto = !root.abierto; }
+        }
+    }
+
+    if root.abierto && root.filas.length > 0: VerticalLayout {
+        spacing: Tema.e2;
+        for f in root.filas: HorizontalLayout {
+            spacing: Tema.e2;
+            Etiqueta { text: f.nombre; }
+            Opcion {
+                texto: @tr("Nada");
+                nombre: @tr("Al terminar {}: nada", f.nombre);
+                elegida: f.opcion == 0;
+                pulsado => { root.tarea(f.id, 0); }
+            }
+            Opcion {
+                texto: @tr("Notificar");
+                nombre: @tr("Al terminar {}: notificar", f.nombre);
+                elegida: f.opcion == 1;
+                pulsado => { root.tarea(f.id, 1); }
+            }
+            if f.expulsable: Opcion {
+                texto: @tr("Expulsar");
+                nombre: @tr("Al terminar {}: expulsar el disco", f.nombre);
+                elegida: f.opcion == 2;
+                pulsado => { root.tarea(f.id, 2); }
+            }
+        }
+        HorizontalLayout {
+            spacing: Tema.e2;
+            Etiqueta { text: @tr("Cuando terminen todas"); }
+            Opcion {
+                texto: @tr("Nada");
+                nombre: @tr("Cuando terminen todas: nada");
+                elegida: root.equipo == 0;
+                pulsado => { root.todas(0); }
+            }
+            Opcion {
+                texto: @tr("Suspender");
+                nombre: @tr("Cuando terminen todas: suspender el equipo");
+                elegida: root.equipo == 1;
+                pulsado => { root.todas(1); }
+            }
+            Opcion {
+                texto: @tr("Apagar");
+                nombre: @tr("Cuando terminen todas: apagar el equipo");
+                elegida: root.equipo == 2;
+                pulsado => { root.todas(2); }
+            }
+        }
+    }
+}

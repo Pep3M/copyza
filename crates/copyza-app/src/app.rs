@@ -54,6 +54,10 @@ pub struct Config {
     pub ajustes: Ajustes,
     /// Idioma de los textos que salen de Rust.
     pub idioma: Idioma,
+    // --- E: conflictos (política recordada) ---
+    /// Política de conflictos elegida con «recordar siempre» (manda sobre la
+    /// de `ajustes` en las copias siguientes) y dónde se guarda.
+    pub recordadas: copyza_vista::decisiones::Recordadas,
     /// Límite de velocidad de las copias (`COPYZA_LIMITE`, para medir la
     /// interfaz durante una copia larga; los perfiles del paquete J lo
     /// ofrecerán en la interfaz).
@@ -84,6 +88,8 @@ impl Config {
             carpeta_eventos: None,
             ajustes,
             idioma,
+            // --- E: conflictos (política recordada) ---
+            recordadas: copyza_vista::decisiones::Recordadas::por_defecto(),
             limite_bytes_s: std::env::var("COPYZA_LIMITE")
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
@@ -106,7 +112,8 @@ impl Config {
             limite_bytes_s: self.limite_bytes_s,
             conflictos: PoliticaConflictos {
                 saltar_identicos: true,
-                si_difieren: self.ajustes.conflictos,
+                // --- E: conflictos (política recordada) ---
+                si_difieren: self.recordadas.politica(self.ajustes.conflictos),
             },
             carpeta_diarios: self.carpeta_diarios.clone(),
             ..Opciones::default()
@@ -233,6 +240,12 @@ impl App {
                         && let Some(inst) = b.tomar()
                     {
                         ventana::aplicar(&ui, &inst, idioma, nivel);
+                        // --- E: conflictos ---
+                        crate::conflictos::aplicar(&inst);
+                        // --- G: bandeja ---
+                        crate::bandeja::aplicar(&ui, &inst);
+                        // --- H: al terminar ---
+                        crate::al_terminar::observar(&ui, &inst);
                     }
                 });
             }
@@ -255,9 +268,12 @@ impl App {
         app.conectar_tarjetas(ui);
         app.conectar_pendientes(ui);
         // --- E: conflictos ---
+        app.conectar_conflictos(ui);
         // --- F: nueva copia, soltar, vista previa y atajos ---
         // --- G: bandeja, notificaciones e instancia única ---
+        // (`conectar_escritorio`, aparte: los tests que no lo piden no lo tienen)
         // --- H: al terminar ---
+        // Se conecta en `lib.rs` (`ventana`), que tiene el escritorio.
         // --- I: historial ---
         crate::historial::conectar_app(
             ui,
@@ -267,6 +283,133 @@ impl App {
         // --- J: favoritos y perfiles ---
         Ok(app)
     }
+
+    // --- E: conflictos ---
+    /// Panel de conflictos y errores (src/conflictos.rs): las decisiones van
+    /// al `Mando` de cada tarea; «recordar siempre» cambia la política de
+    /// las copias siguientes y la guarda en `ajustes.json` desde el hilo de
+    /// servicios; «Reintentar los fallidos» lanza tareas nuevas.
+    fn conectar_conflictos(&self, ui: &VentanaPrincipal) {
+        use copyza_vista::decisiones::{Decisor, Reintento};
+        let c = Arc::clone(self.compartido());
+        let decisor: crate::conflictos::FabricaDecisor =
+            Rc::new(move |id| c.mando(id).map(|m| Box::new(m) as Box<dyn Decisor>));
+        let app = self.clone();
+        let recordar = Rc::new(move |r| {
+            let recordadas = app.compartido().config.recordadas.clone();
+            recordadas.recordar(r);
+            app.interior.servicios.encargar(move || {
+                if let Err(e) = recordadas.guardar() {
+                    eprintln!("copyza-app: no se pudo guardar la política de conflictos: {e}");
+                }
+            });
+        });
+        let app = self.clone();
+        let reintentar = Rc::new(move |r: Reintento| {
+            app.iniciar(Peticion {
+                operacion: r.operacion,
+                origenes: r.origenes,
+                destino: r.destino,
+                opciones: app.compartido().config.opciones(),
+            });
+        });
+        crate::conflictos::conectar(
+            ui,
+            crate::conflictos::Enlaces {
+                decisor,
+                recordar,
+                reintentar,
+                idioma: self.idioma(),
+                zona: copyza_vista::fecha::Zona::Sistema,
+            },
+        );
+    }
+
+    // --- G: bandeja, notificaciones e instancia única ---
+    /// Conecta el escritorio (bandeja, notificaciones y vigilia) y lo que pasa
+    /// al cerrar la ventana o salir (fase3 §2.5).
+    pub fn conectar_escritorio(
+        &self,
+        ui: &VentanaPrincipal,
+        escritorio: Arc<dyn crate::escritorio::Escritorio>,
+    ) {
+        use crate::bandeja::{self, AlCerrar, Observador};
+        let al_terminar = self.compartido().config.ajustes.al_terminar;
+        let observador = Observador::nuevo(escritorio, self.idioma(), al_terminar);
+        bandeja::conectar(observador, self.clone());
+
+        let c = Arc::clone(self.compartido());
+        let debil = ui.as_weak();
+        ui.window().on_close_requested(move || {
+            match bandeja::con_observador(Observador::al_cerrar) {
+                Some(AlCerrar::Ocultar) => {
+                    c.puente.visible(false);
+                    if let Some(ui) = debil.upgrade() {
+                        ui.set_confirmar_salida(false);
+                    }
+                    slint::CloseRequestResponse::HideWindow
+                }
+                Some(AlCerrar::Minimizar) => {
+                    if let Some(ui) = debil.upgrade() {
+                        ui.window().set_minimized(true);
+                    }
+                    slint::CloseRequestResponse::KeepWindowShown
+                }
+                Some(AlCerrar::Salir) | None => {
+                    let _ = slint::quit_event_loop();
+                    slint::CloseRequestResponse::HideWindow
+                }
+            }
+        });
+
+        let app = self.clone();
+        ui.on_salir(move || app.salir());
+        ui.on_salir_de_verdad(|| {
+            // Al salir del bucle se cancelan las copias (`cerrar`).
+            let _ = slint::quit_event_loop();
+        });
+    }
+
+    /// La ventana, si sigue viva.
+    pub(crate) fn ventana(&self) -> Option<VentanaPrincipal> {
+        self.interior.ui.upgrade()
+    }
+
+    /// Enseña la ventana (oculta en la bandeja, minimizada o detrás de otras).
+    pub fn mostrar(&self) {
+        use slint::winit_030::WinitWindowAccessor;
+        let Some(ui) = self.ventana() else { return };
+        self.compartido().puente.visible(true);
+        if let Err(e) = ui.show() {
+            eprintln!("copyza-app: no se pudo enseñar la ventana: {e}");
+            return;
+        }
+        ui.window().set_minimized(false);
+        // En Wayland el compositor decide si la trae delante.
+        ui.window().with_winit_window(|w| w.focus_window());
+    }
+
+    /// «Salir»: sin copias, sale; con copias, lo pregunta en la ventana.
+    pub fn salir(&self) {
+        let en_marcha = crate::bandeja::con_observador(|o| o.en_marcha()).unwrap_or(0);
+        if en_marcha == 0 {
+            let _ = slint::quit_event_loop();
+        } else if let Some(ui) = self.ventana() {
+            ui.set_confirmar_salida(true);
+            self.mostrar();
+        }
+    }
+
+    /// Lo que manda otra instancia: enseña la ventana y copia lo que traiga.
+    pub fn atender(&self, mut rutas: Vec<PathBuf>) {
+        self.mostrar();
+        if rutas.len() >= 2
+            && let Some(destino) = rutas.pop()
+        {
+            self.copiar(Operacion::Copiar, rutas, destino);
+        }
+    }
+    // --- fin G ---
 
     fn compartido(&self) -> &Arc<Compartido> {
         &self.interior.compartido

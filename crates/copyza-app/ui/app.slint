@@ -12,9 +12,14 @@ import { Tema, Esquema, Boton, AvisoEnLinea, TipoAvisoUi } from "componentes/mod
 import { ScrollView } from "std-widgets.slint";
 import { TarjetaCopia, TarjetaUi, DatoUi } from "copia.slint";
 // --- E: conflictos (import) ---
+import { PanelConflictos, PanelConflictosUi, ConflictoUi, ErrorUi } from "conflictos.slint";
 // --- F: nueva copia, soltar, vista previa y atajos (import) ---
 // --- G: bandeja (import) ---
+import { ConfirmarSalida } from "bandeja.slint";
+export { Bandeja } from "bandeja.slint";
 // --- H: al terminar (import) ---
+import { PanelAlTerminar, FilaAlTerminarUi } from "al_terminar.slint";
+export { FilaAlTerminarUi } from "al_terminar.slint";
 // --- I: historial (import) ---
 import { PanelHistorial } from "historial.slint";
 export { HistorialUi, FilaHistorialUi, DatoHistorialUi, VentanaHistorial } from "historial.slint";
@@ -67,9 +72,32 @@ export component VentanaPrincipal inherits Window {
     callback reanudar-pendiente(string);
     callback descartar-pendiente(string);
     // --- E: conflictos (propiedades y callbacks) ---
+    // Panel de conflictos y errores de una tarea (src/conflictos.rs); con
+    // `panel-conflictos.tarea` vacío, cerrado.
+    in property <PanelConflictosUi> panel-conflictos;
+    in property <[ConflictoUi]> conflictos;
+    in property <[ErrorUi]> errores-panel;
+    in-out property <bool> panel-ver-errores: false;
+    callback abrir-conflictos(string);
+    callback cerrar-conflictos();
+    // decidir(id del conflicto, decisión, alcance)
+    callback decidir(string, int, int);
+    callback reintentar-fallidos();
     // --- F: nueva copia, soltar, vista previa y atajos (propiedades y callbacks) ---
     // --- G: bandeja (propiedades y callbacks) ---
+    // «Salir» (menú de la bandeja, Ctrl+Q): con copias, antes lo pregunta.
+    callback salir();
+    // Ya confirmado: cancela las copias y termina.
+    callback salir-de-verdad();
+    in-out property <bool> confirmar-salida: false;
     // --- H: al terminar (propiedades y callbacks) ---
+    in property <[FilaAlTerminarUi]> al-terminar-filas;
+    in property <int> al-terminar-equipo: 0;
+    in property <int> al-terminar-cuenta: -1;
+    in property <string> al-terminar-aviso;
+    callback al-terminar-tarea(string, int);
+    callback al-terminar-todas(int);
+    callback cancelar-cuenta();
     // --- I: historial (propiedades y callbacks) ---
     in-out property <bool> historial-abierto: false;
     callback abrir-historial();
@@ -218,12 +246,37 @@ export component VentanaPrincipal inherits Window {
                     nivel(id, n) => { root.nivel(id, n); }
                     exportar(id) => { root.exportar(id); }
                     // --- E: conflictos (callbacks de la tarjeta) ---
+                    abrir-conflictos(id) => { root.abrir-conflictos(id); }
                 }
             }
         }
         // --- E: conflictos (panel) ---
+        if root.panel-conflictos.tarea != "": PanelConflictos {
+            vertical-stretch: 1;
+            min-height: 280px;
+            p: root.panel-conflictos;
+            conflictos: root.conflictos;
+            errores: root.errores-panel;
+            ver-errores <=> root.panel-ver-errores;
+            decidir(id, d, a) => { root.decidir(id, d, a); }
+            reintentar => { root.reintentar-fallidos(); }
+            cerrar => { root.cerrar-conflictos(); }
+        }
         // --- G: bandeja ---
+        if root.confirmar-salida && root.hay-activas: ConfirmarSalida {
+            salir => { root.salir-de-verdad(); }
+            seguir => { root.confirmar-salida = false; }
+        }
         // --- H: al terminar (cuenta atrás) ---
+        if root.al-terminar-filas.length > 0 || root.al-terminar-cuenta >= 0 || root.al-terminar-aviso != "": PanelAlTerminar {
+            filas: root.al-terminar-filas;
+            equipo: root.al-terminar-equipo;
+            cuenta: root.al-terminar-cuenta;
+            aviso: root.al-terminar-aviso;
+            tarea(id, opcion) => { root.al-terminar-tarea(id, opcion); }
+            todas(opcion) => { root.al-terminar-todas(opcion); }
+            cancelar => { root.cancelar-cuenta(); }
+        }
         // --- I: historial (vista) ---
         if !root.historial-abierto: HorizontalLayout {
             alignment: end;
