@@ -13,29 +13,40 @@ pub mod app;
 pub mod argumentos;
 // --- E: conflictos ---
 pub mod conflictos;
+// --- G: bandeja, notificaciones, vigilia e instancia única ---
+pub mod bandeja;
+pub mod instancia;
+pub mod notificar;
+pub mod vigilia;
+// --- fin G ---
 pub mod escritorio;
 // --- I: historial ---
 pub mod historial;
 // --- fin I ---
 pub mod ventana;
 
+use std::cell::RefCell;
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use slint::ComponentHandle;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 
-// Dependencias de los paquetes F, G, H y K (fase3 §6.1): se declaran desde el
+// Dependencias de los paquetes F, H y K (fase3 §6.1): se declaran desde el
 // principio para que Cargo.lock no cambie en cada paquete. Mientras nadie las
 // use, esto evita el aviso de Cargo; no enlazan nada que no se llame.
-use keepawake as _;
-use notify_rust as _;
 use rfd as _;
 use sys_locale as _;
 
 use crate::app::{App, Config};
 use crate::argumentos::{Argumentos, Orden};
-use crate::escritorio::Permiso;
+use crate::escritorio::{Escritorio as _, Permiso};
+// --- G ---
+use crate::bandeja::EscritorioReal;
+use crate::instancia::{Arranque, Instancia};
 
 /// Código generado por Slint desde `ui/app.slint`.
 #[allow(clippy::unwrap_used, clippy::todo, clippy::all, missing_docs)]
@@ -72,20 +83,20 @@ pub fn ejecutar() -> ExitCode {
             ExitCode::SUCCESS
         }
         Orden::Ventana => {
-            // El escritorio real (paquetes G y H) se construirá con este permiso.
+            // El escritorio real (paquetes G y H) se construye con este permiso.
             let permiso = Permiso::conceder();
             abrir_ventana(&args, permiso)
         }
     }
 }
 
-fn abrir_ventana(args: &Argumentos, _permiso: Permiso) -> ExitCode {
+fn abrir_ventana(args: &Argumentos, permiso: Permiso) -> ExitCode {
     // Una biblioteca del sistema que falta (libxkbcommon-x11, por ejemplo)
     // hace que winit entre en pánico al abrir la ventana: se recoge aquí y se
     // sale con un mensaje y un código, como sin pantalla (fase3 §5.2). El
     // pánico se desenrolla (nunca `abort`), así que no deja volcado.
     let resultado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        elegir_renderizador().and_then(|()| ventana(args))
+        elegir_renderizador().and_then(|()| ventana(args, &permiso))
     }))
     .unwrap_or_else(|panico| {
         let motivo = panico
@@ -95,6 +106,8 @@ fn abrir_ventana(args: &Argumentos, _permiso: Permiso) -> ExitCode {
             .unwrap_or_else(|| "pánico sin mensaje".to_owned());
         Err(slint::PlatformError::Other(motivo))
     });
+    // --- G: tras un pánico quedaría el icono puesto ---
+    bandeja::desconectar();
     match resultado {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -150,21 +163,44 @@ pub fn aplicar_ajustes(ui: &VentanaPrincipal, ajustes: &copyza_vista::Ajustes) {
 }
 
 /// Crea la ventana, la enseña y corre el bucle de eventos hasta cerrarla.
-fn ventana(args: &Argumentos) -> Result<(), slint::PlatformError> {
+fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformError> {
+    // --- G: instancia única ---
+    // Antes de la ventana, para que la de un segundo proceso no parpadee (son
+    // dos ficheros pequeños). Al medir el arranque no hay otras instancias.
+    let instancia = if args.salir_tras_primer_fotograma {
+        None
+    } else {
+        match primera_instancia(&args.rutas) {
+            Ok(i) => i,
+            Err(Entregada) => return Ok(()),
+        }
+    };
+    // --- fin G ---
     let ajustes = leer_ajustes();
     let ui = VentanaPrincipal::new()?;
     aplicar_ajustes(&ui, &ajustes);
     let app = App::conectar(&ui, Config::con_ajustes(ajustes))
         .map_err(|e| slint::PlatformError::Other(format!("no se pudo arrancar el puente: {e}")))?;
 
+    // --- G: bandeja, notificaciones e instancia única ---
+    let escritorio = EscritorioReal::nuevo(permiso);
+    // --- H: aquí se envuelve `escritorio` con lo que expulsa, suspende y apaga ---
+    app.conectar_escritorio(&ui, escritorio.clone());
+    let instancia = Rc::new(RefCell::new(instancia));
+    let conectar_g: Rc<dyn Fn()> = {
+        let (escritorio, instancia) = (escritorio.clone(), instancia.clone());
+        Rc::new(move || tras_primer_fotograma_g(&escritorio, &instancia))
+    };
+    // --- fin G ---
+
     // Todo lo que no hace falta para pintar espera al primer fotograma (§2.5).
     let salir = args.salir_tras_primer_fotograma;
-    let mut pendiente = Some((app.clone(), args.rutas.clone()));
+    let mut pendiente = Some((app.clone(), args.rutas.clone(), conectar_g.clone()));
     let notificador = ui.window().set_rendering_notifier(move |estado, _| {
         if matches!(estado, slint::RenderingState::AfterRendering)
-            && let Some((app, rutas)) = pendiente.take()
+            && let Some((app, rutas, conectar_g)) = pendiente.take()
         {
-            primer_fotograma(salir, app, rutas);
+            primer_fotograma(salir, app, rutas, conectar_g);
         }
     });
     match notificador {
@@ -175,13 +211,13 @@ fn ventana(args: &Argumentos) -> Result<(), slint::PlatformError> {
         // El filtro de winit es uno por ventana: el que ponga después el
         // paquete F (soltar ficheros) sustituye a este, que ya no hace falta.
         Err(slint::SetRenderingNotifierError::Unsupported) => {
-            let mut pendiente = Some((app.clone(), args.rutas.clone()));
+            let mut pendiente = Some((app.clone(), args.rutas.clone(), conectar_g.clone()));
             ui.window().on_winit_window_event(move |_, evento| {
                 if matches!(evento, winit::event::WindowEvent::RedrawRequested)
-                    && let Some((app, rutas)) = pendiente.take()
+                    && let Some((app, rutas, conectar_g)) = pendiente.take()
                 {
                     slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-                        primer_fotograma(salir, app, rutas);
+                        primer_fotograma(salir, app, rutas, conectar_g);
                     });
                 }
                 EventResult::Propagate
@@ -189,15 +225,73 @@ fn ventana(args: &Argumentos) -> Result<(), slint::PlatformError> {
         }
         Err(e) => return Err(slint::PlatformError::Other(e.to_string())),
     }
-    let resultado = ui.run();
-    // Las copias que sigan se cancelan y quedan reanudables por su diario
-    // (con la bandeja del paquete G, cerrar la ventana ya no saldrá de aquí).
+    // --- G: con la ventana oculta en la bandeja, el bucle sigue: solo termina
+    // con `quit_event_loop` (al cerrarla sin copias o con «Salir»).
+    let resultado = ui.show().and_then(|()| {
+        let r = slint::run_event_loop_until_quit();
+        let _ = ui.hide();
+        r
+    });
+    // Desde aquí, un proceso nuevo ya no debe mandar sus copias a este.
+    drop(instancia.borrow_mut().take());
+    bandeja::desconectar();
+    // --- fin G ---
+    // Las copias que sigan se cancelan y quedan reanudables por su diario.
     app.cerrar();
+    // --- G ---
+    escritorio.terminar();
     resultado
 }
 
+// --- G: bandeja, notificaciones e instancia única ---
+/// Otra instancia se encarga de las rutas.
+struct Entregada;
+
+/// Ocupa el sitio de la primera instancia. `None` si no se pudo saber: se
+/// sigue como una instancia aparte.
+fn primera_instancia(rutas: &[PathBuf]) -> Result<Option<Instancia>, Entregada> {
+    let Some(carpeta) = instancia::carpeta_por_defecto() else {
+        return Ok(None);
+    };
+    match instancia::arrancar(&carpeta, rutas, instancia::PLAZO) {
+        Arranque::Primera(i) => Ok(Some(i)),
+        Arranque::Entregada => Err(Entregada),
+        Arranque::Aparte(motivo) => {
+            eprintln!("copyza-app: se abre como instancia aparte: {motivo}");
+            Ok(None)
+        }
+    }
+}
+
+/// Segundos tras los que la aplicación sale sola: solo para la prueba de humo
+/// de `prueba-rama.yml`, que así no puede dejar procesos colgados.
+const VAR_PRUEBA: &str = "COPYZA_PRUEBA_ESCRITORIO";
+
+/// El icono de la bandeja y las rutas de otras instancias (§2.5: después del
+/// primer fotograma).
+fn tras_primer_fotograma_g(
+    escritorio: &Arc<EscritorioReal>,
+    instancia: &RefCell<Option<Instancia>>,
+) {
+    escritorio.crear_bandeja();
+    if let Some(i) = instancia.borrow_mut().as_mut()
+        && let Err(e) = i.escuchar(bandeja::recibir)
+    {
+        eprintln!("copyza-app: no se atenderá a otras instancias: {e}");
+    }
+    if let Some(s) = std::env::var(VAR_PRUEBA).ok().and_then(|v| v.parse().ok()) {
+        println!("LISTA");
+        let escritorio = Arc::clone(escritorio);
+        slint::Timer::single_shot(std::time::Duration::from_secs(s), move || {
+            println!("BANDEJA {}", escritorio.hay_bandeja());
+            let _ = slint::quit_event_loop();
+        });
+    }
+}
+// --- fin G ---
+
 /// Lo que se hace tras el primer fotograma: medir y salir, o seguir arrancando.
-fn primer_fotograma(salir: bool, app: App, rutas: Vec<std::path::PathBuf>) {
+fn primer_fotograma(salir: bool, app: App, rutas: Vec<PathBuf>, conectar_g: Rc<dyn Fn()>) {
     if salir {
         let ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -208,20 +302,20 @@ fn primer_fotograma(salir: bool, app: App, rutas: Vec<std::path::PathBuf>) {
     }
     slint::Timer::single_shot(std::time::Duration::ZERO, move || {
         tras_primer_fotograma(&app, rutas);
+        // --- G: bandeja, notificaciones e instancia única ---
+        conectar_g();
     });
 }
 
 /// Arranque diferido (fase3 §2.5): las copias pendientes de reanudar y la
-/// copia pedida por argumentos. La bandeja, las notificaciones y la
-/// instancia única (paquete G) se conectan aquí también.
-fn tras_primer_fotograma(app: &App, mut rutas: Vec<std::path::PathBuf>) {
+/// copia pedida por argumentos.
+fn tras_primer_fotograma(app: &App, mut rutas: Vec<PathBuf>) {
     app.cargar_pendientes();
     if rutas.len() >= 2
         && let Some(destino) = rutas.pop()
     {
         app.copiar(copyza_core::Operacion::Copiar, rutas, destino);
     }
-    // --- G: bandeja, notificaciones e instancia única ---
 }
 
 /// Si se pidió FemtoVG y la ventana no se pudo crear (sin OpenGL) pero hay

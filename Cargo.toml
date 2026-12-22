@@ -67,9 +67,9 @@ windows-sys = { version = "0.101.0", features = [
     "Win32_System_Threading",
 ] }
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
-# zbus 5 (UDisks2 y logind, paquete H) ya está en Cargo.lock por Slint y AccessKit;
-# se declara aquí cuando copyza-io lo use, para que Cargo no avise de una
-# dependencia del workspace sin usar.
+# La que ya está en Cargo.lock por Slint, AccessKit, notify-rust y keepawake:
+# bandeja (paquete G) y UDisks2 y logind (paquete H).
+zbus = "5.19.0"
 
 # Interfaz (Fase 3). Slint se fija a la versión exacta porque se usan APIs
 # inestables (`unstable-winit-030`) y un crate interno (`i-slint-backend-testing`)

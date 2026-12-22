@@ -21,6 +21,11 @@ notify-rust.workspace = true
 rfd.workspace = true
 sys-locale.workspace = true
 
+# Saber si hay bandeja (StatusNotifierWatcher por D-Bus). La misma versión que
+# ya traen Slint, notify-rust y keepawake.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
 [build-dependencies]
 slint-build.workspace = true
 

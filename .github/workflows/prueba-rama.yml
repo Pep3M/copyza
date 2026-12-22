@@ -53,7 +53,7 @@ jobs:
         # fontconfig se enlaza al compilar (yeslogic-fontconfig-sys, por
         # fontique); xvfb y libxkbcommon-x11 (winit la carga al abrir una
         # ventana en X11), para la prueba de humo.
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 xvfb
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 xvfb dbus python3-dbus python3-gi
       - id: clippy
         continue-on-error: true
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -70,11 +70,24 @@ jobs:
           cargo build -p copyza-app --locked
           timeout 30 xvfb-run -a target/debug/copyza-app --salir-tras-primer-fotograma | tee humo.txt
           grep -q '^PRIMER_FOTOGRAMA ' humo.txt
+      # Bandeja, notificaciones, vigilia e instancia única de verdad (fase3
+      # §7.G). La aplicación sale sola y el script mata lo que quede.
+      - id: escritorio
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          cargo build -p copyza-app --locked
+          if [ "$RUNNER_OS" = Linux ]; then
+            PATH="/usr/bin:$PATH" xvfb-run -a dbus-run-session -- bash crates/copyza-app/humo/escritorio.sh target/debug/copyza-app
+          else
+            bash crates/copyza-app/humo/escritorio.sh target/debug/copyza-app
+          fi
       - name: Resultado
         if: always()
         shell: bash
         run: |
-          linea="RESULTADO ${{ matrix.name }}: clippy=${{ steps.clippy.outcome }} test=${{ steps.test.outcome }} humo=${{ steps.humo.outcome || 'n/a' }}"
+          linea="RESULTADO ${{ matrix.name }}: clippy=${{ steps.clippy.outcome }} test=${{ steps.test.outcome }} humo=${{ steps.humo.outcome || 'n/a' }} escritorio=${{ steps.escritorio.outcome }}"
           echo "$linea"
           echo "$linea" >> "$GITHUB_STEP_SUMMARY"
 
