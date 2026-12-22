@@ -267,11 +267,39 @@ fn dos_tareas_en_el_mismo_hdd_se_encadenan() {
     esperar_evento(&mut ev3, &t3, en_cola);
     let cancelada = Instant::now();
     t3.mando().cancelar().expect("cancelar");
+    // Lo que se mide es lo que tarda la cola en atender la cancelación:
+    // hasta el estado `cancelada`. Si la espera del disco no la atendiera,
+    // la tercera seguiría en cola mientras la primera tenga el disco (hasta
+    // que se abra la compuerta) y no llegaría nunca.
+    // En la CI de Windows llega en 20-130 ms (40 vueltas medidas en la rama
+    // de diagnóstico de cola-win).
+    esperar_evento(&mut ev3, &t3, |c| {
+        matches!(
+            c,
+            CuerpoEvento::Estado {
+                estado: EstadoTarea::Cancelada,
+                ..
+            }
+        )
+    });
+    assert!(
+        cancelada.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        cancelada.elapsed()
+    );
+    // Del estado al `fin` solo queda cerrar ficheros: anotar en el
+    // historial (abrir, confirmar y cerrar su base) y cerrar el diario.
+    // Cerrar una base redb son dos `FlushFileBuffers` más el `CloseHandle`,
+    // y en la CI de Windows casi todo el tiempo se va ahí: de 60 a 650 ms en
+    // un runner normal (confirmar, de 3 a 5 ms), y 7,3 s en uno cargado
+    // (run 51098273074, con todo el fichero de tests cuatro veces más lento
+    // de lo normal). No es tiempo de la cola, así que no lleva un plazo
+    // corto; sí uno que detecte un cuelgue.
     let (resto3, inf3) = ejecutar(t3);
     ev3.extend(resto3);
     let inf3 = inf3.expect("informe 3");
     assert!(
-        cancelada.elapsed() < Duration::from_secs(5),
+        cancelada.elapsed() < Duration::from_secs(60),
         "{:?}",
         cancelada.elapsed()
     );
