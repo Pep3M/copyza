@@ -62,6 +62,10 @@ pub struct Config {
     /// interfaz durante una copia larga; los perfiles del paquete J lo
     /// ofrecerán en la interfaz).
     pub limite_bytes_s: Option<u64>,
+    // --- F: nueva copia ---
+    /// Cómo se piden rutas al usuario (orígenes y destino de una copia
+    /// nueva); `None`, los diálogos del sistema (`rfd`).
+    pub elegir: Option<crate::entrada::ElegirRutas>,
 }
 
 impl std::fmt::Debug for Config {
@@ -94,6 +98,8 @@ impl Config {
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
                 .filter(|&n: &u64| n > 0),
+            // --- F: nueva copia ---
+            elegir: None,
         }
     }
 
@@ -270,6 +276,13 @@ impl App {
         // --- E: conflictos ---
         app.conectar_conflictos(ui);
         // --- F: nueva copia, soltar, vista previa y atajos ---
+        let elegir = app
+            .compartido()
+            .config
+            .elegir
+            .clone()
+            .unwrap_or_else(crate::entrada::con_rfd);
+        crate::entrada::conectar(ui, app.clone(), elegir);
         // --- G: bandeja, notificaciones e instancia única ---
         // (`conectar_escritorio`, aparte: los tests que no lo piden no lo tienen)
         // --- H: al terminar ---
@@ -324,6 +337,18 @@ impl App {
             },
         );
     }
+
+    // --- F: nueva copia ---
+    /// Opciones del motor para una copia nueva desde la interfaz.
+    pub(crate) fn opciones_nueva(&self) -> Opciones {
+        self.compartido().config.opciones()
+    }
+
+    /// La fábrica de motores (la vista previa crea el suyo).
+    pub(crate) fn fabrica_motor(&self) -> FabricaMotor {
+        Arc::clone(&self.compartido().config.motor)
+    }
+    // --- fin F ---
 
     // --- G: bandeja, notificaciones e instancia única ---
     /// Conecta el escritorio (bandeja, notificaciones y vigilia) y lo que pasa
@@ -491,6 +516,8 @@ impl App {
     /// Cancela las tareas que siguen y espera a que todas terminen (al
     /// cerrar la ventana): quedan reanudables por su diario.
     pub fn cerrar(&self) {
+        // --- F: la vista previa en marcha se para ---
+        crate::entrada::cerrar();
         let c = self.compartido();
         for m in bloquear(&c.mandos).values() {
             // Falla si la tarea ya terminó: no hay nada que cancelar.

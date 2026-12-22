@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Nueva copia (fase3 §7.F): orígenes (soltados, pegados o elegidos con el
+// diálogo del sistema), destino, copiar o mover y «Vista previa». Los datos
+// y las órdenes van por el global `NuevaUi`, que conecta src/entrada.rs.
+//
+// Sin diálogos modales: el panel es parte de la ventana, los diálogos de
+// elegir rutas son los del sistema (asíncronos) y los avisos van en línea.
+// Ningún texto largo (una ruta) ensancha el panel: se corta con «…» y el
+// lector de pantalla recibe el texto entero.
+
+import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+// `ListView` tal cual: Slint 1.19.1 solo virtualiza un `for` cuyo padre es
+// exactamente un `ListView` (ver componentes/mod.slint).
+import { ListView } from "std-widgets.slint";
+
+export struct OrigenUi {
+    nombre: string,
+    ruta: string,
+}
+
+export struct FilaPreviaUi {
+    nombre: string,
+    detalle: string,
+    ruta: string,
+}
+
+export global NuevaUi {
+    // --- Nueva copia ---
+    in-out property <bool> abierta: false;
+    in-out property <bool> mover: false;
+    in property <[OrigenUi]> origenes;
+    in-out property <string> destino;
+    in-out property <bool> comparar: false;
+    in property <string> aviso;
+    // `false` en Wayland: winit 0.30 no entrega los ficheros soltados.
+    in property <bool> soltar-disponible: true;
+    // Se están arrastrando ficheros sobre la ventana.
+    in property <bool> arrastrando: false;
+
+    // --- Vista previa: 0 sin ella, 1 calculando, 2 lista, 3 fallida ---
+    in property <int> estado-previa: 0;
+    in property <string> progreso-previa;
+    in property <[string]> resumen-previa;
+    in property <bool> no-cabe: false;
+    in property <[FilaPreviaUi]> filas-copia;
+    in property <[FilaPreviaUi]> filas-salta;
+    in property <[FilaPreviaUi]> filas-falla;
+    in property <string> pestana-copia;
+    in property <string> pestana-salta;
+    in property <string> pestana-falla;
+    in property <string> mas-copia;
+    in property <string> mas-salta;
+    in property <string> mas-falla;
+    // Lista a la vista: 0 se copia, 1 se salta, 2 falla.
+    in-out property <int> lista-previa: 0;
+
+    // abrir(mover, diálogo): diálogo 0 ficheros, 1 carpetas, -1 ninguno.
+    callback abrir(bool, int);
+    callback cerrar();
+    callback anadir(int);
+    callback elegir-destino();
+    callback quitar(int);
+    // Texto del portapapeles (rutas o `text/uri-list`).
+    callback pegar(string);
+    callback destino-editado(string);
+    callback vista-previa();
+    callback cancelar-previa();
+    callback volver();
+    callback copiar();
+}
+
+// Casilla de verificación con su rol y su nombre.
+export component Casilla {
+    in property <string> texto;
+    in-out property <bool> marcada: false;
+
+    height: 32px;
+    accessible-role: checkbox;
+    accessible-label: texto;
+    accessible-checkable: true;
+    accessible-checked: marcada;
+    accessible-action-default => { marcada = !marcada; }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " ") {
+                root.marcada = !root.marcada;
+                return accept;
+            }
+            reject
+        }
+        HorizontalLayout {
+            spacing: Tema.e2;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                border-radius: Tema.radio-pequeno;
+                border-width: foco.has-focus ? 2px : 1px;
+                border-color: foco.has-focus ? Tema.foco : Tema.borde;
+                background: root.marcada ? Tema.acento : Tema.fondo;
+                Text {
+                    text: root.marcada ? "✓" : "";
+                    color: Tema.sobre-acento;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.texto;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                preferred-width: 0px;
+                horizontal-stretch: 1;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.marcada = !root.marcada; }
+        }
+    }
+}
+
+// Botón de una opción entre varias (Copiar / Mover, pestañas).
+export component Opcion {
+    in property <string> texto;
+    in property <bool> elegida;
+    callback pulsado();
+
+    height: 30px;
+    min-width: 72px;
+    accessible-role: button;
+    accessible-label: texto;
+    accessible-checkable: true;
+    accessible-checked: elegida;
+    accessible-item-selectable: true;
+    accessible-item-selected: elegida;
+    accessible-action-default => { pulsado(); }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.pulsado();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tema.radio;
+            background: root.elegida ? Tema.acento-suave : area.has-hover ? Tema.superficie-encima : transparent;
+            border-width: foco.has-focus ? 2px : 1px;
+            border-color: foco.has-focus ? Tema.foco : root.elegida ? Tema.acento : Tema.borde;
+            HorizontalLayout {
+                padding-left: Tema.e3;
+                padding-right: Tema.e3;
+                Text {
+                    text: root.texto;
+                    color: root.elegida ? Tema.acento : Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    font-weight: Tema.peso-semi;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.pulsado(); }
+        }
+    }
+}
+
+// Campo para escribir o pegar la ruta del destino. Se puede rellenar desde
+// el lector de pantalla (acción «fijar valor»).
+component CampoDestino {
+    in property <string> nombre;
+    in property <string> indicacion;
+    in-out property <string> texto <=> entrada.text;
+    callback editado(string);
+
+    height: 32px;
+    // Una ruta larga no ensancha el panel: se desplaza dentro del campo.
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    accessible-role: text-input;
+    accessible-label: nombre;
+    accessible-value: texto;
+    accessible-placeholder-text: indicacion;
+    accessible-action-set-value(v) => {
+        entrada.text = v;
+        root.editado(v);
+    }
+    forward-focus: entrada;
+
+    Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.fondo;
+        border-width: entrada.has-focus ? 2px : 1px;
+        border-color: entrada.has-focus ? Tema.foco : Tema.borde;
+        clip: true;
+        entrada := TextInput {
+            x: Tema.e3;
+            width: parent.width - 2 * Tema.e3;
+            accessible-role: none;
+            color: Tema.texto;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            vertical-alignment: center;
+            single-line: true;
+            edited => { root.editado(self.text); }
+        }
+        if root.texto == "": Text {
+            x: Tema.e3;
+            width: parent.width - 2 * Tema.e3;
+            text: root.indicacion;
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+component FilaOrigen {
+    in property <OrigenUi> o;
+    callback quitar();
+
+    height: 36px;
+    accessible-role: list-item;
+    accessible-label: o.ruta;
+
+    HorizontalLayout {
+        spacing: Tema.e2;
+        padding-left: Tema.e2;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            Text {
+                text: root.o.nombre;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                overflow: elide;
+                min-width: 0px;
+                preferred-width: 0px;
+                accessible-role: none;
+            }
+            Text {
+                text: root.o.ruta;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                overflow: elide;
+                min-width: 0px;
+                preferred-width: 0px;
+                accessible-role: none;
+            }
+        }
+        BotonIcono {
+            icono: "✕";
+            nombre: @tr("Quitar: {}", root.o.nombre);
+            pulsado => { root.quitar(); }
+        }
+    }
+}
+
+// Panel «Nueva copia». Lo pone la ventana principal (sección «F» de
+// app.slint).
+export component PanelNuevaCopia {
+    accessible-role: groupbox;
+    accessible-label: NuevaUi.mover ? @tr("Nuevo movimiento") : @tr("Nueva copia");
+
+    Rectangle {
+        background: Tema.superficie;
+        border-radius: Tema.radio-grande;
+        border-width: 1px;
+        border-color: NuevaUi.arrastrando ? Tema.acento : Tema.borde;
+
+        VerticalLayout {
+            padding: Tema.e3;
+            spacing: Tema.e3;
+
+            // --- Cabecera: título, copiar o mover, cerrar ---
+            HorizontalLayout {
+                spacing: Tema.e2;
+                Text {
+                    text: NuevaUi.mover ? @tr("Nuevo movimiento") : @tr("Nueva copia");
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-grande;
+                    font-weight: Tema.peso-semi;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    accessible-role: none;
+                }
+                Opcion {
+                    texto: @tr("Copiar");
+                    elegida: !NuevaUi.mover;
+                    pulsado => { NuevaUi.mover = false; }
+                }
+                Opcion {
+                    texto: @tr("Mover");
+                    elegida: NuevaUi.mover;
+                    pulsado => { NuevaUi.mover = true; }
+                }
+                BotonIcono {
+                    icono: "✕";
+                    nombre: @tr("Cerrar la nueva copia");
+                    pulsado => { NuevaUi.cerrar(); }
+                }
+            }
+
+            // --- Orígenes ---
+            Text {
+                text: @tr("Qué copiar");
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                accessible-role: none;
+            }
+            if NuevaUi.origenes.length == 0: Text {
+                text: NuevaUi.soltar-disponible
+                    ? @tr("Suelta aquí ficheros o carpetas, pega sus rutas (Ctrl+V) o añádelos.")
+                    : @tr("Pega rutas (Ctrl+V) o añade ficheros y carpetas.");
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            if NuevaUi.origenes.length > 0: ListView {
+                accessible-role: list;
+                accessible-label: @tr("Orígenes");
+                height: min(NuevaUi.origenes.length * 36px, 144px);
+                for o[i] in NuevaUi.origenes: FilaOrigen {
+                    o: o;
+                    quitar => { NuevaUi.quitar(i); }
+                }
+            }
+            FlexboxLayout {
+                spacing: Tema.e2;
+                Boton {
+                    texto: @tr("Añadir ficheros…");
+                    pulsado => { NuevaUi.anadir(0); }
+                }
+                Boton {
+                    texto: @tr("Añadir carpetas…");
+                    pulsado => { NuevaUi.anadir(1); }
+                }
+            }
+
+            // --- Destino ---
+            Text {
+                text: @tr("Dentro de qué carpeta");
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                accessible-role: none;
+            }
+            HorizontalLayout {
+                spacing: Tema.e2;
+                CampoDestino {
+                    nombre: @tr("Destino");
+                    indicacion: @tr("Carpeta de destino");
+                    texto <=> NuevaUi.destino;
+                    editado(t) => { NuevaUi.destino-editado(t); }
+                }
+                Boton {
+                    texto: @tr("Elegir…");
+                    nombre: @tr("Elegir la carpeta de destino");
+                    pulsado => { NuevaUi.elegir-destino(); }
+                }
+            }
+
+            Casilla {
+                texto: @tr("Comparar el contenido en la vista previa (lento: lee los dos lados)");
+                marcada <=> NuevaUi.comparar;
+            }
+
+            if NuevaUi.aviso != "": AvisoEnLinea {
+                tipo: TipoAvisoUi.aviso;
+                texto: NuevaUi.aviso;
+            }
+
+            // --- Órdenes ---
+            FlexboxLayout {
+                spacing: Tema.e2;
+                alignment: end;
+                Boton {
+                    texto: @tr("Vista previa");
+                    pulsado => { NuevaUi.vista-previa(); }
+                }
+                Boton {
+                    texto: NuevaUi.mover ? @tr("Mover") : @tr("Copiar");
+                    nombre: NuevaUi.mover ? @tr("Empezar a mover") : @tr("Empezar a copiar");
+                    principal: true;
+                    pulsado => { NuevaUi.copiar(); }
+                }
+            }
+        }
+    }
+}
+
+// Lo que se enseña bajo la zona para soltar (y, con copias, encima de la
+// lista): empezar una copia sin soltar nada.
+export component AccionesNueva {
+    // Pega del portapapeles (lo lee la ventana con ui/atajos.slint).
+    callback pegar();
+
+    FlexboxLayout {
+        spacing: Tema.e2;
+        Boton {
+            texto: @tr("Abrir…");
+            nombre: @tr("Abrir ficheros para copiar");
+            pulsado => { NuevaUi.abrir(false, 0); }
+        }
+        Boton {
+            texto: @tr("Nueva copia");
+            pulsado => { NuevaUi.abrir(false, -1); }
+        }
+        Boton {
+            texto: @tr("Pegar rutas");
+            nombre: @tr("Pegar rutas del portapapeles");
+            pulsado => { root.pegar(); }
+        }
+    }
+}

@@ -14,6 +14,10 @@ import { TarjetaCopia, TarjetaUi, DatoUi } from "copia.slint";
 // --- E: conflictos (import) ---
 import { PanelConflictos, PanelConflictosUi, ConflictoUi, ErrorUi } from "conflictos.slint";
 // --- F: nueva copia, soltar, vista previa y atajos (import) ---
+import { Atajos } from "atajos.slint";
+import { NuevaUi, PanelNuevaCopia, AccionesNueva } from "nueva.slint";
+import { PanelVistaPrevia } from "vista_previa.slint";
+export { NuevaUi, OrigenUi, FilaPreviaUi } from "nueva.slint";
 // --- G: bandeja (import) ---
 import { ConfirmarSalida } from "bandeja.slint";
 export { Bandeja } from "bandeja.slint";
@@ -21,7 +25,7 @@ export { Bandeja } from "bandeja.slint";
 import { PanelAlTerminar, FilaAlTerminarUi } from "al_terminar.slint";
 export { FilaAlTerminarUi } from "al_terminar.slint";
 // --- I: historial (import) ---
-import { PanelHistorial } from "historial.slint";
+import { PanelHistorial, HistorialUi } from "historial.slint";
 export { HistorialUi, FilaHistorialUi, DatoHistorialUi, VentanaHistorial } from "historial.slint";
 // --- J: ajustes y perfiles (import) ---
 
@@ -84,6 +88,18 @@ export component VentanaPrincipal inherits Window {
     callback decidir(string, int, int);
     callback reintentar-fallidos();
     // --- F: nueva copia, soltar, vista previa y atajos (propiedades y callbacks) ---
+    // Ctrl+, : lo conecta el panel de ajustes (paquete J).
+    callback abrir-ajustes();
+    // Ctrl+Q llama a `salir()`, del paquete G.
+    // Las teclas que nadie atiende van a los atajos: al abrir la ventana y al
+    // cerrarse un panel (el elemento con el foco desaparece con él).
+    forward-focus: atajos;
+    property <bool> f-hay-panel: NuevaUi.abierta || root.historial-abierto || root.panel-conflictos.tarea != "";
+    changed f-hay-panel => {
+        if (!self.f-hay-panel) {
+            atajos.focus();
+        }
+    }
     // --- G: bandeja (propiedades y callbacks) ---
     // «Salir» (menú de la bandeja, Ctrl+Q): con copias, antes lo pregunta.
     callback salir();
@@ -103,6 +119,50 @@ export component VentanaPrincipal inherits Window {
     callback abrir-historial();
     // --- J: ajustes y perfiles (propiedades y callbacks) ---
 
+    // --- F: atajos (envuelven todo el contenido) ---
+    atajos := Atajos {
+        nueva(mover) => { NuevaUi.abrir(mover, 0); }
+        pegar(texto) => { NuevaUi.pegar(texto); }
+        pausar-todas => {
+            if (root.hay-activas) {
+                root.pausar-todas();
+            }
+        }
+        historial => {
+            if (!root.historial-abierto) {
+                root.historial-abierto = true;
+                root.abrir-historial();
+            }
+        }
+        buscar => {
+            if (!root.historial-abierto) {
+                root.historial-abierto = true;
+                root.abrir-historial();
+            }
+            if (HistorialUi.elegida != "") {
+                HistorialUi.volver();
+            }
+            HistorialUi.pedir-busqueda += 1;
+        }
+        ajustes => { root.abrir-ajustes(); }
+        // Cierra el panel de encima: vista previa, nueva copia, conflictos o
+        // historial.
+        escape => {
+            if (root.confirmar-salida) {
+                root.confirmar-salida = false;
+            } else if (NuevaUi.abierta && NuevaUi.estado-previa > 0) {
+                NuevaUi.volver();
+            } else if (NuevaUi.abierta) {
+                NuevaUi.cerrar();
+            } else if (root.panel-conflictos.tarea != "") {
+                root.cerrar-conflictos();
+            } else if (root.historial-abierto) {
+                root.historial-abierto = false;
+            }
+            atajos.focus();
+        }
+        salir => { root.salir(); }
+    // --- fin F ---
     VerticalLayout {
         padding: Tema.e5;
         spacing: Tema.e4;
@@ -149,7 +209,11 @@ export component VentanaPrincipal inherits Window {
             accessible-role: text;
             accessible-label: zona.text;
             zona := Text {
-                text: @tr("Suelta aquí ficheros o carpetas para copiarlos");
+                // --- F: en Wayland no se pueden soltar ficheros (fase3 §9) ---
+                text: NuevaUi.soltar-disponible
+                    ? @tr("Suelta aquí ficheros o carpetas para copiarlos")
+                    : @tr("Aquí no se pueden soltar ficheros (Wayland): usa «Abrir…» o pega sus rutas (Ctrl+V)");
+                wrap: word-wrap;
                 color: Tema.texto-secundario;
                 font-size: Tema.texto-normal;
                 horizontal-alignment: center;
@@ -157,6 +221,14 @@ export component VentanaPrincipal inherits Window {
             }
         }
         // --- F: nueva copia (zona para soltar y panel) ---
+        if !NuevaUi.abierta: AccionesNueva {
+            pegar => { atajos.pegar-portapapeles(); }
+        }
+        if NuevaUi.abierta && NuevaUi.estado-previa == 0: PanelNuevaCopia { }
+        if NuevaUi.abierta && NuevaUi.estado-previa > 0: PanelVistaPrevia {
+            vertical-stretch: 1;
+            min-height: 280px;
+        }
         // --- J: destinos favoritos en la zona vacía ---
 
         // --- Copias pendientes de reanudar (diarios de sesiones anteriores) ---
@@ -295,4 +367,5 @@ export component VentanaPrincipal inherits Window {
         }
         // --- J: ajustes y perfiles (vista) ---
     }
+    } // --- F: fin de los atajos ---
 }

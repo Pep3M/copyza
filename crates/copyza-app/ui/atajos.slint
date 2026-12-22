@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Atajos de teclado de la ventana (fase3 §4.4). Envuelve el contenido de la
+// ventana: las teclas que no atiende el elemento con el foco (una tarjeta, un
+// campo de texto, el panel del historial) suben hasta aquí.
+//
+// Ctrl en Windows y Linux, Cmd en macOS: el backend winit de Slint 1.19.1
+// cambia Cmd por Control (y Control por Meta) en macOS antes de entregar la
+// tecla, así que `@keys(Control + N)` es Cmd+N allí sin traducir nada.
+//
+// Los atajos de cada tarjeta (Espacio, Supr y Ctrl+1 … Ctrl+4) los atiende la
+// tarjeta con el foco (ui/copia.slint).
+
+export component Atajos inherits FocusScope {
+    callback nueva(bool);
+    callback pegar(string);
+    callback pausar-todas();
+    callback historial();
+    callback buscar();
+    callback ajustes();
+    callback escape();
+    callback salir();
+
+    // Lee el portapapeles (Slint no da una API para leerlo desde Rust): pega
+    // en un campo oculto y entrega el texto.
+    public function pegar-portapapeles() {
+        portapapeles.text = "";
+        portapapeles.paste();
+        root.pegar(portapapeles.text);
+        portapapeles.text = "";
+    }
+
+    KeyBinding {
+        keys: @keys(Control + N);
+        activated => { root.nueva(false); }
+    }
+    KeyBinding {
+        keys: @keys(Control + Shift + N);
+        activated => { root.nueva(true); }
+    }
+    KeyBinding {
+        keys: @keys(Control + V);
+        activated => { root.pegar-portapapeles(); }
+    }
+    KeyBinding {
+        keys: @keys(Control + Shift + P);
+        activated => { root.pausar-todas(); }
+    }
+    KeyBinding {
+        keys: @keys(Control + H);
+        activated => { root.historial(); }
+    }
+    KeyBinding {
+        keys: @keys(Control + F);
+        activated => { root.buscar(); }
+    }
+    KeyBinding {
+        keys: @keys(Control + ",");
+        activated => { root.ajustes(); }
+    }
+    KeyBinding {
+        keys: @keys(Escape);
+        activated => { root.escape(); }
+    }
+    KeyBinding {
+        keys: @keys(Control + Q);
+        activated => { root.salir(); }
+    }
+
+    portapapeles := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        single-line: false;
+        accessible-role: none;
+    }
+
+    @children
+}

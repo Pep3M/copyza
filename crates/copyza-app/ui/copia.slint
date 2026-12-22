@@ -79,6 +79,9 @@ export struct TarjetaUi {
     motor: [DatoUi],
     // Resultado de «Exportar eventos»: la ruta del fichero o el error.
     exportado: string,
+
+    // --- F: Supr con confirmación si es un movimiento (fase3 §4.4) ---
+    mover: bool,
 }
 
 // Selector del nivel: cuatro botones, el elegido marcado.
@@ -197,6 +200,8 @@ export component TarjetaCopia {
     callback exportar(string);
     // --- E: conflictos (abrir el panel de la tarjeta) ---
     callback abrir-conflictos(string);
+    // --- F: confirmación de Supr en un movimiento ---
+    in-out property <bool> confirmar-cancelar: false;
 
     accessible-role: groupbox;
     accessible-label: t.nombre-accesible;
@@ -217,7 +222,17 @@ export component TarjetaCopia {
                 return accept;
             }
             if (e.text == Key.Delete && root.t.cancelable) {
-                root.cancelar(root.t.id);
+                // --- F: un movimiento se confirma antes (en la tarjeta) ---
+                if (root.t.mover) {
+                    root.confirmar-cancelar = true;
+                } else {
+                    root.cancelar(root.t.id);
+                }
+                return accept;
+            }
+            // --- F: Esc deja la confirmación sin cancelar ---
+            if (e.text == Key.Escape && root.confirmar-cancelar) {
+                root.confirmar-cancelar = false;
                 return accept;
             }
             reject
@@ -431,6 +446,36 @@ export component TarjetaCopia {
                     accessible-label: root.t.exportado;
                 }
             }
+
+            // --- F: confirmar la cancelación de un movimiento (Supr) ---
+            if root.confirmar-cancelar && root.t.cancelable: VerticalLayout {
+                spacing: Tema.e2;
+                AvisoEnLinea {
+                    tipo: TipoAvisoUi.aviso;
+                    texto: @tr("¿Cancelar el movimiento? Lo que ya se movió se queda en el destino y lo demás, en el origen.");
+                }
+                FlexboxLayout {
+                    spacing: Tema.e2;
+                    alignment: end;
+                    Boton {
+                        texto: @tr("Seguir moviendo");
+                        pulsado => {
+                            root.confirmar-cancelar = false;
+                            foco.focus();
+                        }
+                    }
+                    Boton {
+                        texto: @tr("Cancelar el movimiento");
+                        principal: true;
+                        pulsado => {
+                            root.confirmar-cancelar = false;
+                            root.cancelar(root.t.id);
+                            foco.focus();
+                        }
+                    }
+                }
+            }
+            // --- fin F ---
 
             // --- Pie: nivel y órdenes ---
             HorizontalLayout {
