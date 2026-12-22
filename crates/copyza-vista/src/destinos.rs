@@ -339,6 +339,28 @@ mod tests {
     }
 
     #[test]
+    fn el_disco_se_reconoce_por_su_modelo_aunque_cambie_su_identificador() {
+        let f = Favorito::nuevo(p("/media/yo/USB/Fotos"), &conectado());
+        // Vuelto a conectar con otro identificador y sin la carpeta.
+        let mut s = conectado();
+        s.existen.retain(|r| r != &p("/media/yo/USB/Fotos"));
+        let mut otro = usb();
+        otro.id = copyza_core::IdDisco("8:32".to_owned());
+        s.discos.insert(p("/media/yo/USB"), otro);
+        assert_eq!(disponibilidad(&f, &s), Disponibilidad::SeCreara);
+        // Un punto de montaje fijo (`/mnt/usb`) sin el disco: la carpeta vacía
+        // que queda es del disco del sistema, así que no se usa.
+        let mut f = f;
+        f.ruta = RutaEvento(p("/mnt/usb/Fotos"));
+        let mut s = desconectado();
+        s.existen.extend([p("/mnt"), p("/mnt/usb")]);
+        assert!(matches!(
+            disponibilidad(&f, &s),
+            Disponibilidad::DiscoDesconectado { .. }
+        ));
+    }
+
+    #[test]
     fn sin_disco_guardado_no_se_encuentra() {
         let f = Favorito {
             nombre: "Viejo".to_owned(),
