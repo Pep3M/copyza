@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Perfiles de copia (fase3 §7.J): la elección en la nueva copia
+// (`ElegirPerfil`) y el editor del panel de ajustes (`EditorPerfiles`). Los
+// datos y las órdenes van por el global `PerfilesUi`, que conecta
+// src/ajustes.rs. Cada perfil guarda las opciones que la interfaz enseña de
+// `Opciones` (copyza-vista `perfiles.rs`).
+
+import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+import { Ficha } from "destinos.slint";
+
+export struct PerfilUi {
+    nombre: string,
+    resumen: string,
+    por-defecto: bool,
+}
+
+export global PerfilesUi {
+    in property <[PerfilUi]> perfiles;
+    // Perfil elegido en la nueva copia: -1, sin perfil.
+    in-out property <int> elegido: -1;
+    callback elegir(int);
+
+    // --- Editor: -2 cerrado, -1 perfil nuevo, n el perfil n ---
+    in-out property <int> editando: -2;
+    in-out property <string> nombre;
+    in-out property <string> destino;
+    // 0 ninguna, 1 normal, 2 completa.
+    in-out property <int> verificacion: 1;
+    in-out property <bool> saltar-identicos: true;
+    // -1 la general; 0 preguntar, 1 saltar, 2 reemplazar, 3 reemplazar si es
+    // más nuevo, 4 conservar ambos.
+    in-out property <int> si-difieren: -1;
+    in-out property <bool> discreto: false;
+    // MB/s; vacío, sin límite.
+    in-out property <string> limite;
+    in-out property <bool> manifiesto: false;
+    // -1 lo de los ajustes; 0 nada, 1 notificar, 2 expulsar.
+    in-out property <int> al-terminar: -1;
+    in-out property <bool> es-por-defecto: false;
+    in property <string> aviso;
+    callback editar(int);
+    callback guardar();
+    callback cancelar();
+    callback borrar(int);
+    callback elegir-destino();
+}
+
+// Casilla de verificación con su rol y su nombre.
+export component CasillaAjuste {
+    in property <string> texto;
+    in-out property <bool> marcada: false;
+    callback cambiada(bool);
+
+    height: 28px;
+    accessible-role: checkbox;
+    accessible-label: texto;
+    accessible-checkable: true;
+    accessible-checked: marcada;
+    accessible-action-default => {
+        marcada = !marcada;
+        cambiada(marcada);
+    }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " ") {
+                root.marcada = !root.marcada;
+                root.cambiada(root.marcada);
+                return accept;
+            }
+            reject
+        }
+        HorizontalLayout {
+            spacing: Tema.e2;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                border-radius: Tema.radio-pequeno;
+                border-width: foco.has-focus ? 2px : 1px;
+                border-color: foco.has-focus ? Tema.foco : Tema.borde;
+                background: root.marcada ? Tema.acento : Tema.fondo;
+                Text {
+                    text: root.marcada ? "✓" : "";
+                    color: Tema.sobre-acento;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.texto;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                preferred-width: 0px;
+                horizontal-stretch: 1;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                foco.focus();
+                root.marcada = !root.marcada;
+                root.cambiada(root.marcada);
+            }
+        }
+    }
+}
+
+// Campo de texto de una línea. Se puede rellenar desde el lector de
+// pantalla (acción «fijar valor»).
+export component CampoAjuste {
+    in property <string> nombre;
+    in property <string> indicacion;
+    in-out property <string> texto <=> entrada.text;
+    callback editado(string);
+
+    height: 32px;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    accessible-role: text-input;
+    accessible-label: nombre;
+    accessible-value: texto;
+    accessible-placeholder-text: indicacion;
+    accessible-action-set-value(v) => {
+        entrada.text = v;
+        root.editado(v);
+    }
+    forward-focus: entrada;
+
+    Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.fondo;
+        border-width: entrada.has-focus ? 2px : 1px;
+        border-color: entrada.has-focus ? Tema.foco : Tema.borde;
+        clip: true;
+        entrada := TextInput {
+            x: Tema.e3;
+            width: parent.width - 2 * Tema.e3;
+            accessible-role: none;
+            color: Tema.texto;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            vertical-alignment: center;
+            single-line: true;
+            edited => { root.editado(self.text); }
+        }
+        if root.texto == "": Text {
+            x: Tema.e3;
+            width: parent.width - 2 * Tema.e3;
+            text: root.indicacion;
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// Etiqueta pequeña de un grupo de opciones.
+export component Etiqueta inherits Text {
+    color: Tema.texto-secundario;
+    font-family: Tema.familia;
+    font-size: Tema.texto-pequeno;
+    accessible-role: none;
+}
+
+// Elegir el perfil de la nueva copia. Solo sale si hay perfiles.
+export component ElegirPerfil {
+    accessible-role: groupbox;
+    accessible-label: @tr("Perfil");
+
+    VerticalLayout {
+        spacing: Tema.e1;
+        Etiqueta { text: @tr("Perfil"); }
+        FlexboxLayout {
+            spacing: Tema.e1;
+            Ficha {
+                texto: @tr("Sin perfil");
+                nombre: @tr("Perfil: sin perfil");
+                elegida: PerfilesUi.elegido < 0;
+                pulsado => { PerfilesUi.elegir(-1); }
+            }
+            for p[i] in PerfilesUi.perfiles: Ficha {
+                texto: p.nombre;
+                nombre: @tr("Perfil: {}", p.nombre);
+                descripcion: p.resumen;
+                elegida: PerfilesUi.elegido == i;
+                pulsado => { PerfilesUi.elegir(i); }
+            }
+        }
+        if PerfilesUi.elegido >= 0 && PerfilesUi.elegido < PerfilesUi.perfiles.length: Text {
+            text: PerfilesUi.perfiles[PerfilesUi.elegido].resumen;
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-pequeno;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+    }
+}
+
+// Formulario de un perfil (nuevo o existente).
+component FormularioPerfil {
+    accessible-role: groupbox;
+    accessible-label: PerfilesUi.editando < 0 ? @tr("Perfil nuevo") : @tr("Editar el perfil");
+
+    Rectangle {
+        background: Tema.fondo;
+        border-radius: Tema.radio;
+        border-width: 1px;
+        border-color: Tema.borde;
+        VerticalLayout {
+            padding: Tema.e3;
+            spacing: Tema.e2;
+
+            Etiqueta { text: @tr("Nombre"); }
+            CampoAjuste {
+                nombre: @tr("Nombre del perfil");
+                indicacion: @tr("Backup de fotos");
+                texto <=> PerfilesUi.nombre;
+            }
+
+            Etiqueta { text: @tr("Destino (opcional)"); }
+            HorizontalLayout {
+                spacing: Tema.e2;
+                CampoAjuste {
+                    nombre: @tr("Destino del perfil");
+                    indicacion: @tr("La carpeta que se propone al elegirlo");
+                    texto <=> PerfilesUi.destino;
+                }
+                Boton {
+                    texto: @tr("Elegir…");
+                    nombre: @tr("Elegir el destino del perfil");
+                    pulsado => { PerfilesUi.elegir-destino(); }
+                }
+            }
+
+            Etiqueta { text: @tr("Verificación"); }
+            FlexboxLayout {
+                spacing: Tema.e1;
+                Ficha {
+                    texto: @tr("Ninguna");
+                    nombre: @tr("Verificación: ninguna");
+                    elegida: PerfilesUi.verificacion == 0;
+                    pulsado => { PerfilesUi.verificacion = 0; }
+                }
+                Ficha {
+                    texto: @tr("Normal");
+                    nombre: @tr("Verificación: normal");
+                    elegida: PerfilesUi.verificacion == 1;
+                    pulsado => { PerfilesUi.verificacion = 1; }
+                }
+                Ficha {
+                    texto: @tr("Completa");
+                    nombre: @tr("Verificación: completa");
+                    elegida: PerfilesUi.verificacion == 2;
+                    pulsado => { PerfilesUi.verificacion = 2; }
+                }
+            }
+
+            CasillaAjuste {
+                texto: @tr("Saltar los ficheros idénticos");
+                marcada <=> PerfilesUi.saltar-identicos;
+            }
+
+            Etiqueta { text: @tr("Si el destino existe y es distinto"); }
+            FlexboxLayout {
+                spacing: Tema.e1;
+                Ficha {
+                    texto: @tr("Lo general");
+                    nombre: @tr("Si difieren: lo general");
+                    elegida: PerfilesUi.si-difieren < 0;
+                    pulsado => { PerfilesUi.si-difieren = -1; }
+                }
+                Ficha {
+                    texto: @tr("Preguntar");
+                    nombre: @tr("Si difieren: preguntar");
+                    elegida: PerfilesUi.si-difieren == 0;
+                    pulsado => { PerfilesUi.si-difieren = 0; }
+                }
+                Ficha {
+                    texto: @tr("Saltar");
+                    nombre: @tr("Si difieren: saltar");
+                    elegida: PerfilesUi.si-difieren == 1;
+                    pulsado => { PerfilesUi.si-difieren = 1; }
+                }
+                Ficha {
+                    texto: @tr("Reemplazar");
+                    nombre: @tr("Si difieren: reemplazar");
+                    elegida: PerfilesUi.si-difieren == 2;
+                    pulsado => { PerfilesUi.si-difieren = 2; }
+                }
+                Ficha {
+                    texto: @tr("Si es más nuevo");
+                    nombre: @tr("Si difieren: reemplazar si es más nuevo");
+                    elegida: PerfilesUi.si-difieren == 3;
+                    pulsado => { PerfilesUi.si-difieren = 3; }
+                }
+                Ficha {
+                    texto: @tr("Conservar ambos");
+                    nombre: @tr("Si difieren: conservar ambos");
+                    elegida: PerfilesUi.si-difieren == 4;
+                    pulsado => { PerfilesUi.si-difieren = 4; }
+                }
+            }
+
+            CasillaAjuste {
+                texto: @tr("Discreto: sin molestar a otros programas");
+                marcada <=> PerfilesUi.discreto;
+            }
+
+            Etiqueta { text: @tr("Límite de velocidad, en MB/s (vacío: sin límite)"); }
+            CampoAjuste {
+                nombre: @tr("Límite de velocidad en MB/s");
+                indicacion: @tr("Sin límite");
+                texto <=> PerfilesUi.limite;
+            }
+
+            CasillaAjuste {
+                texto: @tr("Generar manifiesto con las huellas");
+                marcada <=> PerfilesUi.manifiesto;
+            }
+
+            Etiqueta { text: @tr("Al terminar"); }
+            FlexboxLayout {
+                spacing: Tema.e1;
+                Ficha {
+                    texto: @tr("Lo general");
+                    nombre: @tr("Al terminar: lo general");
+                    elegida: PerfilesUi.al-terminar < 0;
+                    pulsado => { PerfilesUi.al-terminar = -1; }
+                }
+                Ficha {
+                    texto: @tr("Nada");
+                    nombre: @tr("Al terminar: nada");
+                    elegida: PerfilesUi.al-terminar == 0;
+                    pulsado => { PerfilesUi.al-terminar = 0; }
+                }
+                Ficha {
+                    texto: @tr("Notificar");
+                    nombre: @tr("Al terminar: notificar");
+                    elegida: PerfilesUi.al-terminar == 1;
+                    pulsado => { PerfilesUi.al-terminar = 1; }
+                }
+                Ficha {
+                    texto: @tr("Expulsar el disco");
+                    nombre: @tr("Al terminar: expulsar el disco");
+                    elegida: PerfilesUi.al-terminar == 2;
+                    pulsado => { PerfilesUi.al-terminar = 2; }
+                }
+            }
+
+            CasillaAjuste {
+                texto: @tr("Perfil por defecto de las copias nuevas");
+                marcada <=> PerfilesUi.es-por-defecto;
+            }
+
+            if PerfilesUi.aviso != "": AvisoEnLinea {
+                tipo: TipoAvisoUi.aviso;
+                texto: PerfilesUi.aviso;
+            }
+
+            FlexboxLayout {
+                spacing: Tema.e2;
+                alignment: end;
+                Boton {
+                    texto: @tr("Cancelar");
+                    nombre: @tr("Cancelar la edición del perfil");
+                    pulsado => { PerfilesUi.cancelar(); }
+                }
+                Boton {
+                    texto: @tr("Guardar");
+                    nombre: @tr("Guardar el perfil");
+                    principal: true;
+                    pulsado => { PerfilesUi.guardar(); }
+                }
+            }
+        }
+    }
+}
+
+// Lista de perfiles con «Editar» y «Borrar», «Nuevo perfil» y el formulario.
+export component EditorPerfiles {
+    accessible-role: groupbox;
+    accessible-label: @tr("Perfiles de copia");
+
+    VerticalLayout {
+        spacing: Tema.e2;
+        if PerfilesUi.perfiles.length == 0: Text {
+            text: @tr("Sin perfiles. Un perfil guarda cómo copiar («verificar completa, discreto, al terminar expulsar») para elegirlo en la nueva copia.");
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        for p[i] in PerfilesUi.perfiles: Rectangle {
+            accessible-role: list-item;
+            accessible-label: p.nombre;
+            accessible-description: p.resumen;
+            border-radius: Tema.radio;
+            background: Tema.fondo;
+            border-width: 1px;
+            border-color: Tema.borde;
+            HorizontalLayout {
+                padding: Tema.e2;
+                spacing: Tema.e2;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    Text {
+                        text: p.por-defecto ? @tr("{} (por defecto)", p.nombre) : p.nombre;
+                        color: Tema.texto;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-normal;
+                        font-weight: Tema.peso-semi;
+                        overflow: elide;
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        accessible-role: none;
+                    }
+                    Text {
+                        text: p.resumen;
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        overflow: elide;
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        accessible-role: none;
+                    }
+                }
+                Boton {
+                    texto: @tr("Editar");
+                    nombre: @tr("Editar el perfil {}", p.nombre);
+                    pulsado => { PerfilesUi.editar(i); }
+                }
+                BotonIcono {
+                    icono: "✕";
+                    nombre: @tr("Borrar el perfil {}", p.nombre);
+                    pulsado => { PerfilesUi.borrar(i); }
+                }
+            }
+        }
+        if PerfilesUi.editando == -2: HorizontalLayout {
+            alignment: start;
+            Boton {
+                texto: @tr("Nuevo perfil");
+                pulsado => { PerfilesUi.editar(-1); }
+            }
+        }
+        if PerfilesUi.editando != -2: FormularioPerfil { }
+    }
+}

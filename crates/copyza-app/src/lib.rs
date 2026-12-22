@@ -13,6 +13,9 @@
 pub mod al_terminar;
 // --- fin H ---
 pub mod app;
+// --- J: ajustes, perfiles y destinos favoritos ---
+pub mod ajustes;
+// --- fin J ---
 pub mod argumentos;
 // --- E: conflictos ---
 pub mod conflictos;

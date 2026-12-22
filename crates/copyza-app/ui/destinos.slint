@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Destinos favoritos y recientes (fase3 §7.J). Salen en la zona vacía de la
+// ventana (`FavoritosZona`) y en la nueva copia (`DestinosNueva`). Los datos
+// y las órdenes van por el global `DestinosUi`, que conecta src/ajustes.rs.
+//
+// Un favorito cuyo disco no está conectado sale atenuado, no se puede usar y
+// dice por qué (también al lector de pantalla).
+
+import { Tema, Boton, BotonIcono } from "componentes/mod.slint";
+
+export struct DestinoUi {
+    nombre: string,
+    ruta: string,
+    // Se puede copiar ahí ya; si no, sale atenuado.
+    disponible: bool,
+    // Por qué no se puede (o «se creará al copiar»); vacío si está lista.
+    explicacion: string,
+}
+
+export global DestinosUi {
+    in property <[DestinoUi]> favoritos;
+    // Los últimos destinos del historial que no son favoritos.
+    in property <[DestinoUi]> recientes;
+    // Sube cada vez que cambia la lista de favoritos (para que se vuelva a
+    // evaluar `es-favorito`: cambiar filas de un modelo no lo hace).
+    in property <int> version: 0;
+    // `true` si `ruta` es la de un favorito (`version`, la de la lista).
+    pure callback es-favorito(string, int) -> bool;
+    // Usar esta carpeta como destino de la nueva copia.
+    callback usar(string);
+    // Guardar el destino de la nueva copia como favorito.
+    callback guardar-favorito();
+    callback quitar-favorito(int);
+    callback renombrar-favorito(int, string);
+}
+
+// Una opción que se elige pulsándola (favorito, reciente, perfil, valor de
+// un ajuste). Con `elegida`, marcada; sin `habilitada`, atenuada.
+export component Ficha {
+    in property <string> texto;
+    // Nombre para el lector de pantalla; por defecto, el texto.
+    in property <string> nombre: texto;
+    // Descripción para el lector de pantalla (una explicación, una ruta).
+    in property <string> descripcion;
+    in property <bool> elegida: false;
+    in property <bool> habilitada: true;
+    callback pulsado();
+
+    height: 28px;
+    min-width: 48px;
+    max-width: 260px;
+    accessible-role: button;
+    accessible-label: nombre;
+    accessible-description: descripcion;
+    accessible-enabled: habilitada;
+    accessible-checkable: true;
+    accessible-checked: elegida;
+    accessible-action-default => { if (habilitada) { pulsado(); } }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        enabled: root.habilitada;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.pulsado();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tema.radio;
+            opacity: root.habilitada ? 1 : 0.55;
+            background: root.elegida ? Tema.acento-suave : area.has-hover ? Tema.superficie-encima : Tema.superficie;
+            border-width: foco.has-focus ? 2px : 1px;
+            border-color: foco.has-focus ? Tema.foco : root.elegida ? Tema.acento : Tema.borde;
+            HorizontalLayout {
+                padding-left: Tema.e2;
+                padding-right: Tema.e2;
+                Text {
+                    text: root.texto;
+                    color: !root.habilitada ? Tema.texto-secundario
+                        : root.elegida ? Tema.acento : Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    font-weight: root.elegida ? Tema.peso-semi : Tema.peso-normal;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    min-width: 0px;
+                }
+            }
+        }
+        area := TouchArea {
+            enabled: root.habilitada;
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.pulsado(); }
+        }
+    }
+}
+
+// Un favorito en la zona vacía: nombre, ruta y, si no se puede usar, por qué.
+component FilaFavorito {
+    in property <DestinoUi> d;
+    callback usar();
+
+    height: 44px;
+    accessible-role: button;
+    accessible-label: @tr("Copiar a «{}»", d.nombre);
+    accessible-description: d.explicacion != "" ? d.explicacion : d.ruta;
+    accessible-enabled: d.disponible;
+    accessible-action-default => { if (d.disponible) { root.usar(); } }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        enabled: root.d.disponible;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.usar();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tema.radio;
+            background: area.has-hover && root.d.disponible ? Tema.superficie-encima : Tema.superficie;
+            border-width: foco.has-focus ? 2px : 1px;
+            border-color: foco.has-focus ? Tema.foco : Tema.borde;
+            opacity: root.d.disponible ? 1 : 0.55;
+            HorizontalLayout {
+                padding-left: Tema.e3;
+                padding-right: Tema.e3;
+                spacing: Tema.e2;
+                Text {
+                    text: "★";
+                    color: root.d.disponible ? Tema.acento : Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    Text {
+                        text: root.d.nombre;
+                        color: root.d.disponible ? Tema.texto : Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-normal;
+                        font-weight: Tema.peso-semi;
+                        overflow: elide;
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        accessible-role: none;
+                    }
+                    Text {
+                        text: root.d.explicacion != "" ? root.d.explicacion : root.d.ruta;
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        overflow: elide;
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+        area := TouchArea {
+            enabled: root.d.disponible;
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.usar(); }
+        }
+    }
+}
+
+// Los favoritos en la zona vacía de la ventana. Pulsar uno abre la nueva
+// copia con él como destino (lo hace la ventana con `usar`).
+export component FavoritosZona {
+    callback usar(string);
+
+    accessible-role: list;
+    accessible-label: @tr("Destinos favoritos");
+
+    VerticalLayout {
+        spacing: Tema.e2;
+        Text {
+            text: @tr("Destinos favoritos");
+            color: Tema.texto;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            font-weight: Tema.peso-semi;
+            accessible-role: none;
+        }
+        for f in DestinosUi.favoritos: FilaFavorito {
+            d: f;
+            usar => { root.usar(f.ruta); }
+        }
+    }
+}
+
+// Favoritos y recientes bajo el destino de la nueva copia, y «guardar como
+// favorito».
+export component DestinosNueva {
+    // El destino escrito ahora en la nueva copia.
+    in property <string> destino;
+
+    VerticalLayout {
+        spacing: Tema.e2;
+        if DestinosUi.favoritos.length > 0 || DestinosUi.recientes.length > 0: FlexboxLayout {
+            spacing: Tema.e1;
+            accessible-role: list;
+            accessible-label: @tr("Destinos favoritos y recientes");
+            for f in DestinosUi.favoritos: Ficha {
+                texto: "★ " + f.nombre;
+                nombre: @tr("Favorito: {}", f.nombre);
+                descripcion: f.explicacion != "" ? f.explicacion : f.ruta;
+                elegida: f.ruta == root.destino;
+                habilitada: f.disponible;
+                pulsado => { DestinosUi.usar(f.ruta); }
+            }
+            for r in DestinosUi.recientes: Ficha {
+                texto: r.nombre;
+                nombre: @tr("Reciente: {}", r.ruta);
+                descripcion: r.ruta;
+                elegida: r.ruta == root.destino;
+                pulsado => { DestinosUi.usar(r.ruta); }
+            }
+        }
+        if root.destino != "" && !DestinosUi.es-favorito(root.destino, DestinosUi.version): HorizontalLayout {
+            alignment: start;
+            Boton {
+                texto: @tr("☆ Guardar como favorito");
+                nombre: @tr("Guardar el destino como favorito");
+                pulsado => { DestinosUi.guardar-favorito(); }
+            }
+        }
+    }
+}

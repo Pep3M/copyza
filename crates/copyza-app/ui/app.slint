@@ -28,6 +28,12 @@ export { FilaAlTerminarUi } from "al_terminar.slint";
 import { PanelHistorial, HistorialUi } from "historial.slint";
 export { HistorialUi, FilaHistorialUi, DatoHistorialUi, VentanaHistorial } from "historial.slint";
 // --- J: ajustes y perfiles (import) ---
+import { PanelAjustes, AjustesUi } from "ajustes.slint";
+import { FavoritosZona, DestinosUi } from "destinos.slint";
+import { PerfilesUi } from "perfiles.slint";
+export { AjustesUi } from "ajustes.slint";
+export { DestinosUi, DestinoUi } from "destinos.slint";
+export { PerfilesUi, PerfilUi } from "perfiles.slint";
 
 export { Tema, Esquema, TarjetaUi, DatoUi }
 
@@ -94,7 +100,9 @@ export component VentanaPrincipal inherits Window {
     // Las teclas que nadie atiende van a los atajos: al abrir la ventana y al
     // cerrarse un panel (el elemento con el foco desaparece con él).
     forward-focus: atajos;
-    property <bool> f-hay-panel: NuevaUi.abierta || root.historial-abierto || root.panel-conflictos.tarea != "";
+    property <bool> f-hay-panel: NuevaUi.abierta || root.historial-abierto || root.panel-conflictos.tarea != ""
+        // --- J: el panel de ajustes ---
+        || AjustesUi.abierto;
     changed f-hay-panel => {
         if (!self.f-hay-panel) {
             atajos.focus();
@@ -158,6 +166,9 @@ export component VentanaPrincipal inherits Window {
                 root.cerrar-conflictos();
             } else if (root.historial-abierto) {
                 root.historial-abierto = false;
+            // --- J: el panel de ajustes ---
+            } else if (AjustesUi.abierto) {
+                AjustesUi.abierto = false;
             }
             atajos.focus();
         }
@@ -230,6 +241,12 @@ export component VentanaPrincipal inherits Window {
             min-height: 280px;
         }
         // --- J: destinos favoritos en la zona vacía ---
+        if root.tarjetas.length == 0 && !NuevaUi.abierta && !AjustesUi.abierto && DestinosUi.favoritos.length > 0: FavoritosZona {
+            usar(ruta) => {
+                NuevaUi.abrir(false, -1);
+                DestinosUi.usar(ruta);
+            }
+        }
 
         // --- Copias pendientes de reanudar (diarios de sesiones anteriores) ---
         if root.pendientes.length > 0: VerticalLayout {
@@ -359,6 +376,11 @@ export component VentanaPrincipal inherits Window {
                     root.abrir-historial();
                 }
             }
+            // --- J: ajustes ---
+            if !AjustesUi.abierto: Boton {
+                texto: @tr("Ajustes");
+                pulsado => { root.abrir-ajustes(); }
+            }
         }
         if root.historial-abierto: PanelHistorial {
             vertical-stretch: 1;
@@ -366,6 +388,11 @@ export component VentanaPrincipal inherits Window {
             cerrar => { root.historial-abierto = false; }
         }
         // --- J: ajustes y perfiles (vista) ---
+        if AjustesUi.abierto: PanelAjustes {
+            vertical-stretch: 1;
+            min-height: 360px;
+            cerrar => { AjustesUi.abierto = false; }
+        }
     }
     } // --- F: fin de los atajos ---
 }

@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Panel de ajustes (fase3 §7.J; se abre con Ctrl+, o con «Ajustes»): lo
+// general (tema, movimiento, nivel por defecto, conflictos y «al terminar»),
+// los perfiles de copia (ui/perfiles.slint) y los destinos favoritos. Los
+// datos y las órdenes van por `AjustesUi`, `PerfilesUi` y `DestinosUi`, que
+// conecta src/ajustes.rs. Cada cambio se guarda en el acto en ajustes.json.
+//
+// Sin diálogos modales: el panel es parte de la ventana, como el historial.
+
+import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Ficha, DestinosUi } from "destinos.slint";
+import { EditorPerfiles, CasillaAjuste, CampoAjuste, Etiqueta } from "perfiles.slint";
+
+export global AjustesUi {
+    in-out property <bool> abierto: false;
+    // 0 el del sistema, 1 claro, 2 oscuro.
+    in-out property <int> tema: 0;
+    in-out property <bool> reducir-movimiento: false;
+    // Nivel con el que se abre cada tarjeta (0 a 3).
+    in-out property <int> nivel: 1;
+    // Si el destino existe y es distinto: 0 preguntar, 1 saltar,
+    // 2 reemplazar, 3 reemplazar si es más nuevo, 4 conservar ambos.
+    in-out property <int> conflictos: 0;
+    // 0 nada, 1 notificar, 2 expulsar.
+    in-out property <int> al-terminar: 1;
+    in property <string> aviso;
+    // Algo de lo general cambió: guardarlo y aplicarlo.
+    callback cambiado();
+}
+
+// Título de una sección del panel.
+component Seccion inherits Text {
+    color: Tema.texto;
+    font-family: Tema.familia;
+    font-size: Tema.texto-grande;
+    font-weight: Tema.peso-semi;
+    accessible-role: none;
+}
+
+// Un favorito en el panel: su nombre se puede cambiar y se puede quitar.
+component FilaFavoritoAjustes {
+    in property <string> nombre;
+    in property <string> ruta;
+    in property <string> explicacion;
+    callback renombrar(string);
+    callback quitar();
+
+    accessible-role: list-item;
+    accessible-label: nombre;
+    accessible-description: explicacion != "" ? explicacion : ruta;
+
+    Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.fondo;
+        border-width: 1px;
+        border-color: Tema.borde;
+        HorizontalLayout {
+            padding: Tema.e2;
+            spacing: Tema.e2;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                spacing: Tema.e1;
+                CampoAjuste {
+                    nombre: @tr("Nombre del favorito {}", root.ruta);
+                    indicacion: root.ruta;
+                    texto: root.nombre;
+                    editado(t) => { root.renombrar(t); }
+                }
+                Text {
+                    text: root.explicacion != "" ? root.ruta + " · " + root.explicacion : root.ruta;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    overflow: elide;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    accessible-role: none;
+                }
+            }
+            BotonIcono {
+                icono: "✕";
+                nombre: @tr("Quitar el favorito {}", root.nombre);
+                pulsado => { root.quitar(); }
+            }
+        }
+    }
+}
+
+export component PanelAjustes {
+    callback cerrar();
+
+    accessible-role: groupbox;
+    accessible-label: @tr("Ajustes");
+
+    Rectangle {
+        background: Tema.superficie;
+        border-radius: Tema.radio-grande;
+        border-width: 1px;
+        border-color: Tema.borde;
+
+        VerticalLayout {
+            padding: Tema.e3;
+            spacing: Tema.e2;
+
+            HorizontalLayout {
+                spacing: Tema.e2;
+                Text {
+                    text: @tr("Ajustes");
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-grande;
+                    font-weight: Tema.peso-semi;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    accessible-role: none;
+                }
+                BotonIcono {
+                    icono: "✕";
+                    nombre: @tr("Cerrar los ajustes");
+                    pulsado => { root.cerrar(); }
+                }
+            }
+
+            if AjustesUi.aviso != "": AvisoEnLinea {
+                tipo: TipoAvisoUi.error;
+                texto: AjustesUi.aviso;
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                VerticalLayout {
+                    width: parent.width;
+                    spacing: Tema.e2;
+                    alignment: start;
+
+                    // --- General ---
+                    Seccion { text: @tr("General"); }
+                    Etiqueta { text: @tr("Tema"); }
+                    FlexboxLayout {
+                        spacing: Tema.e1;
+                        Ficha {
+                            texto: @tr("El del sistema");
+                            nombre: @tr("Tema: el del sistema");
+                            elegida: AjustesUi.tema == 0;
+                            pulsado => { AjustesUi.tema = 0; AjustesUi.cambiado(); }
+                        }
+                        Ficha {
+                            texto: @tr("Claro");
+                            nombre: @tr("Tema: claro");
+                            elegida: AjustesUi.tema == 1;
+                            pulsado => { AjustesUi.tema = 1; AjustesUi.cambiado(); }
+                        }
+                        Ficha {
+                            texto: @tr("Oscuro");
+                            nombre: @tr("Tema: oscuro");
+                            elegida: AjustesUi.tema == 2;
+                            pulsado => { AjustesUi.tema = 2; AjustesUi.cambiado(); }
+                        }
+                    }
+                    CasillaAjuste {
+                        texto: @tr("Reducir el movimiento");
+                        marcada <=> AjustesUi.reducir-movimiento;
+                        cambiada => { AjustesUi.cambiado(); }
+                    }
+
+                    Etiqueta { text: @tr("Nivel de detalle de cada copia nueva"); }
+                    FlexboxLayout {
+                        spacing: Tema.e1;
+                        Ficha {
+                            texto: @tr("Mínimo");
+                            nombre: @tr("Nivel: mínimo");
+                            elegida: AjustesUi.nivel == 0;
+                            pulsado => { AjustesUi.nivel = 0; AjustesUi.cambiado(); }
+                        }
+                        Ficha {
+                            texto: @tr("Normal");
+                            nombre: @tr("Nivel: normal");
+                            elegida: AjustesUi.nivel == 1;
+                            pulsado => { AjustesUi.nivel = 1; AjustesUi.cambiado(); }
+                        }
+                        Ficha {
+                            texto: @tr("Detallado");
+                            nombre: @tr("Nivel: detallado");
+                            elegida: AjustesUi.nivel == 2;
+                            pulsado => { AjustesUi.nivel = 2; AjustesUi.cambiado(); }
+                        }
+                        Ficha {
+                            texto: @tr("Motor");
+                            nombre: @tr("Nivel: motor");
+                            elegida: AjustesUi.nivel == 3;
+                            pulsado => { AjustesUi.nivel = 3; AjustesUi.cambiado(); }
+                        }
+                    }
+
+                    Etiqueta { text: @tr("Si el destino existe y es distinto"); }
+                    FlexboxLayout {
+                        spacing: Tema.e1;
+                        Ficha {
+                            texto: @tr("Preguntar");
+                            nombre: @tr("Conflictos: preguntar");
+                            elegida: AjustesUi.conflictos == 0;
+                            pulsado => { AjustesUi.conflictos = 0; AjustesUi.cambiado(); }
+                        }
+                        Ficha {
+                            texto: @tr("Saltar");
+                            nombre: @tr("Conflictos: saltar");
+                            elegida: AjustesUi.conflictos == 1;
+                            pulsado => { AjustesUi.conflictos = 1; AjustesUi.cambiado(); }
+                        }
+                        Ficha {
+                            texto: @tr("Reemplazar");
+                            nombre: @tr("Conflictos: reemplazar");
+                            elegida: AjustesUi.conflictos == 2;
+                            pulsado => { AjustesUi.conflictos = 2; AjustesUi.cambiado(); }
+                        }
+                        Ficha {
+                            texto: @tr("Si es más nuevo");
+                            nombre: @tr("Conflictos: reemplazar si es más nuevo");
+                            elegida: AjustesUi.conflictos == 3;
+                            pulsado => { AjustesUi.conflictos = 3; AjustesUi.cambiado(); }
+                        }
+                        Ficha {
+                            texto: @tr("Conservar ambos");
+                            nombre: @tr("Conflictos: conservar ambos");
+                            elegida: AjustesUi.conflictos == 4;
+                            pulsado => { AjustesUi.conflictos = 4; AjustesUi.cambiado(); }
+                        }
+                    }
+
+                    Etiqueta { text: @tr("Al terminar cada copia"); }
+                    FlexboxLayout {
+                        spacing: Tema.e1;
+                        Ficha {
+                            texto: @tr("Nada");
+                            nombre: @tr("Al terminar cada copia: nada");
+                            elegida: AjustesUi.al-terminar == 0;
+                            pulsado => { AjustesUi.al-terminar = 0; AjustesUi.cambiado(); }
+                        }
+                        Ficha {
+                            texto: @tr("Notificar");
+                            nombre: @tr("Al terminar cada copia: notificar");
+                            elegida: AjustesUi.al-terminar == 1;
+                            pulsado => { AjustesUi.al-terminar = 1; AjustesUi.cambiado(); }
+                        }
+                        Ficha {
+                            texto: @tr("Expulsar el disco");
+                            nombre: @tr("Al terminar cada copia: expulsar el disco");
+                            elegida: AjustesUi.al-terminar == 2;
+                            pulsado => { AjustesUi.al-terminar = 2; AjustesUi.cambiado(); }
+                        }
+                    }
+                    Text {
+                        text: @tr("El nivel y «al terminar» valen para las copias desde el próximo arranque; lo demás, ya.");
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        wrap: word-wrap;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+
+                    // --- Perfiles ---
+                    Seccion { text: @tr("Perfiles de copia"); }
+                    EditorPerfiles { }
+
+                    // --- Favoritos ---
+                    Seccion { text: @tr("Destinos favoritos"); }
+                    if DestinosUi.favoritos.length == 0: Text {
+                        text: @tr("Sin favoritos. Se añaden desde la nueva copia, con «Guardar como favorito».");
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-normal;
+                        wrap: word-wrap;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                    for f[i] in DestinosUi.favoritos: FilaFavoritoAjustes {
+                        nombre: f.nombre;
+                        ruta: f.ruta;
+                        explicacion: f.explicacion;
+                        renombrar(t) => { DestinosUi.renombrar-favorito(i, t); }
+                        quitar => { DestinosUi.quitar-favorito(i); }
+                    }
+                }
+            }
+        }
+    }
+}
