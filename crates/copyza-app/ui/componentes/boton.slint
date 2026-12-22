@@ -37,7 +37,10 @@ export component Boton {
                 : root.principal ? Tema.acento
                 : area.has-hover ? Tema.superficie-encima : Tema.superficie;
             border-width: foco.has-focus ? 2px : 1px;
-            border-color: foco.has-focus ? Tema.foco : Tema.borde;
+            // --- K: en el principal (fondo de acento) el foco va en el color
+            // del texto, que se distingue del acento.
+            border-color: !foco.has-focus ? Tema.borde
+                : root.principal && root.habilitado ? Tema.sobre-acento : Tema.foco;
             animate background { duration: Tema.rapido; }
             HorizontalLayout {
                 padding-left: Tema.e3;

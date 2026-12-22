@@ -15,6 +15,8 @@
 //! - [`ajustes`]: `ajustes.json`, que nunca impide arrancar.
 //! - [`historial`]: lista, búsqueda, detalle e informe en texto del
 //!   historial de copias.
+//! - [`anuncios`]: lo que se anuncia al lector de pantalla (fin, errores
+//!   nuevos agrupados y conflictos pendientes; nunca el progreso).
 //! - [`decisiones`]: conflictos y errores sin ventanas modales: qué decisión
 //!   y con qué alcance, la política recordada, la lista virtual del panel y
 //!   «Reintentar los fallidos».
@@ -23,6 +25,8 @@
 //! instantáneas a sus modelos.
 
 pub mod ajustes;
+// --- K: región viva para el lector de pantalla ---
+pub mod anuncios;
 pub mod decisiones;
 pub mod estado;
 pub mod fecha;

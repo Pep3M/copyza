@@ -9,7 +9,8 @@
 //! para un código que esta versión no conoce (los enums del motor son
 //! `#[non_exhaustive]`).
 //!
-//! El paquete K revisa el inglés y añade el test de cobertura.
+//! La cobertura del inglés la comprueba `tests/idiomas.rs`, con la lista de
+//! control [`CONTROL_ESPANOL`].
 
 use copyza_core::{
     Accion, ClaseDisco, CodigoSugerencia, Decision, DiscoFisico, EstadoTarea, Etapa, Fase,
@@ -639,6 +640,41 @@ pub fn verificacion(verificados: u64, hechos: u64, idioma: Idioma) -> String {
         Idioma::Es => format!("Verificado {v} de {h}"),
         Idioma::En => format!("Verified {v} of {h}"),
     }
+}
+
+// --- K: idiomas ---
+
+/// Lista de control del español (fase3 §7.K): palabras y signos que no
+/// pueden aparecer en la interfaz en inglés. La usan los tests de cobertura
+/// del catálogo y el recorrido de la ventana en inglés.
+pub const CONTROL_ESPANOL: &[&str] = &[
+    "copia", "copias", "copiar", "copiando", "copiado", "fichero", "ficheros", "carpeta",
+    "carpetas", "destino", "origen", "orígenes", "cancelar", "cancelada", "cancelado", "pausar",
+    "pausa", "reanudar", "nivel", "errores", "conflicto", "conflictos", "decidir", "historial",
+    "quedan", "terminada", "terminado", "completada", "verificación", "verificando", "velocidad",
+    "estrategia", "cerrar", "abrir", "pegar", "mover", "moviendo", "movimiento", "saltar",
+    "saltado", "reemplazar", "conservar", "ambos", "todas", "todos", "esperando", "disco",
+    "discos", "cola", "lleno", "libres", "minutos", "segundos", "horas", "días", "unos", "el",
+    "la", "los", "las", "del", "de", "para", "una", "que", "qué", "está", "más", "sin", "con",
+    "por", "en", "y", "al", "se", "aún", "nada", "equipo", "salir", "volver", "buscar", "borrar",
+    "elegir", "añadir", "quitar", "vista", "previa", "estado", "progreso", "detalles",
+];
+
+/// Letras y signos que solo usa el español.
+pub const SIGNOS_ESPANOL: &[char] = &['á', 'é', 'í', 'ó', 'ú', 'ñ', '¿', '¡', '«', '»'];
+
+/// La primera palabra o signo de [`CONTROL_ESPANOL`] o [`SIGNOS_ESPANOL`]
+/// que aparece en `texto` (palabras enteras, sin distinguir mayúsculas), si
+/// hay alguna.
+pub fn parece_espanol(texto: &str) -> Option<String> {
+    let minusculas = texto.to_lowercase();
+    if let Some(c) = minusculas.chars().find(|c| SIGNOS_ESPANOL.contains(c)) {
+        return Some(c.to_string());
+    }
+    minusculas
+        .split(|c: char| !c.is_alphabetic())
+        .find(|p| CONTROL_ESPANOL.contains(p))
+        .map(str::to_owned)
 }
 
 #[cfg(test)]

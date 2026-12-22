@@ -28,6 +28,10 @@ pub mod escritorio;
 // --- I: historial ---
 pub mod historial;
 // --- fin I ---
+// --- K: idiomas y accesibilidad ---
+pub mod accesibilidad;
+pub mod idioma;
+// --- fin K ---
 pub mod ventana;
 
 use std::cell::RefCell;
@@ -40,11 +44,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use slint::ComponentHandle;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 
-// Dependencias de los paquetes F, H y K (fase3 §6.1): se declaran desde el
+// Dependencias de los paquetes F y H (fase3 §6.1): se declaran desde el
 // principio para que Cargo.lock no cambie en cada paquete. Mientras nadie las
 // use, esto evita el aviso de Cargo; no enlazan nada que no se llame.
 use rfd as _;
-use sys_locale as _;
 
 use crate::app::{App, Config};
 use crate::argumentos::{Argumentos, Orden};
@@ -184,8 +187,13 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
     let ajustes = leer_ajustes();
     let ui = VentanaPrincipal::new()?;
     aplicar_ajustes(&ui, &ajustes);
-    let accion_por_defecto = ajustes.al_terminar;
-    let app = App::conectar(&ui, Config::con_ajustes(ajustes))
+    // --- K: idioma de los textos de Slint, el mismo que el de Rust ---
+    let config = Config::con_ajustes(ajustes);
+    if let Err(e) = idioma::aplicar(config.idioma) {
+        eprintln!("copyza-app: no se pudo elegir el idioma de la interfaz: {e:?}");
+    }
+    let accion_por_defecto = config.ajustes.al_terminar;
+    let app = App::conectar(&ui, config)
         .map_err(|e| slint::PlatformError::Other(format!("no se pudo arrancar el puente: {e}")))?;
 
     // --- G: bandeja, notificaciones e instancia única ---
@@ -339,6 +347,10 @@ fn primer_fotograma(salir: bool, app: App, rutas: Vec<PathBuf>, conectar_g: Rc<d
 /// copia pedida por argumentos.
 fn tras_primer_fotograma(app: &App, mut rutas: Vec<PathBuf>) {
     app.cargar_pendientes();
+    // --- K: «reducir movimiento» del sistema ---
+    if let Some(ui) = app.ventana() {
+        accesibilidad::leer_movimiento_del_sistema(&ui);
+    }
     if rutas.len() >= 2
         && let Some(destino) = rutas.pop()
     {

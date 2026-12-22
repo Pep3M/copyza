@@ -127,6 +127,54 @@ pub fn interactivos(ventana: &VentanaPrincipal) -> Vec<ElementHandle> {
     )
 }
 
+/// Todos los elementos con algún rol accesible (lo que ve el lector de
+/// pantalla), rol a rol. Ojo: `ElementQuery::from_root` ya busca entre los
+/// descendientes, y un `match_descendants()` más deja fuera a los hijos
+/// directos de la ventana (como la región viva).
+pub fn con_rol(ventana: &VentanaPrincipal) -> Vec<ElementHandle> {
+    let roles = [
+        AccessibleRole::Button,
+        AccessibleRole::Checkbox,
+        AccessibleRole::Combobox,
+        AccessibleRole::Groupbox,
+        AccessibleRole::Image,
+        AccessibleRole::List,
+        AccessibleRole::Slider,
+        AccessibleRole::Spinbox,
+        AccessibleRole::Tab,
+        AccessibleRole::TabList,
+        AccessibleRole::TabPanel,
+        AccessibleRole::Text,
+        AccessibleRole::Table,
+        AccessibleRole::Tree,
+        AccessibleRole::ProgressIndicator,
+        AccessibleRole::TextInput,
+        AccessibleRole::Switch,
+        AccessibleRole::ListItem,
+        AccessibleRole::RadioButton,
+        AccessibleRole::RadioGroup,
+        AccessibleRole::WindowTitleBar,
+        AccessibleRole::Banner,
+        AccessibleRole::Complementary,
+        AccessibleRole::ContentInfo,
+        AccessibleRole::Form,
+        AccessibleRole::Main,
+        AccessibleRole::Navigation,
+        AccessibleRole::Region,
+        AccessibleRole::Search,
+    ];
+    sin_repetidos(
+        roles
+            .into_iter()
+            .flat_map(|rol| {
+                ElementQuery::from_root(ventana)
+                    .match_accessible_role(rol)
+                    .find_all()
+            })
+            .collect(),
+    )
+}
+
 /// Muestra la ventana en el backend de pruebas (sin pantalla).
 pub fn mostrar(ventana: &VentanaPrincipal) {
     if let Err(e) = ventana.show() {

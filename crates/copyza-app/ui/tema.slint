@@ -3,9 +3,12 @@
 // Sistema de diseño de Copyza (fase3 §4.1): tokens de color, espaciado, texto,
 // radios y movimiento. Todo componente lee de aquí; ningún color va suelto.
 //
-// Contraste (WCAG 2.1, comprobado en tests/tema.rs): texto y texto secundario
-// ≥ 4,5:1 sobre el fondo y la superficie; acento, éxito, aviso y error ≥ 4,5:1
-// como texto y ≥ 3:1 frente a la pista de la barra, en claro y en oscuro.
+// Contraste (WCAG 2.1 AA, comprobado en tests/tema.rs con cada pareja que se
+// usa): todo color de texto ≥ 4,5:1 sobre el fondo, la superficie, la
+// superficie de encima (al pasar el ratón) y el acento suave (lo elegido);
+// el texto sobre el acento ≥ 4,5:1; la barra, el foco y el borde de los
+// controles (campos y casillas) ≥ 3:1 frente a lo que tienen detrás, en claro
+// y en oscuro.
 
 import { Palette } from "std-widgets.slint";
 import "../fuente/CopyzaSans-Regular.ttf";
@@ -17,9 +20,14 @@ export enum Esquema { sistema, claro, oscuro }
 export global Tema {
     // --- Ajustes (los escribe Rust al leer ajustes.json) ---
     in-out property <Esquema> esquema: Esquema.sistema;
-    // «Reducir movimiento» propio de Copyza. La preferencia del sistema ya la
-    // aplica Slint (las animaciones van directas a su valor).
+    // «Reducir movimiento» propio de Copyza (ajustes).
     in-out property <bool> reducir-movimiento: false;
+    // --- K: «reducir movimiento» del sistema (src/accesibilidad.rs lo lee
+    // tras el primer fotograma: portal de XDG, preferencias de macOS o
+    // SPI_GETCLIENTAREAANIMATION). Slint 1.19 no lo expone en `.slint` y solo
+    // lo usa para el desplazamiento inercial.
+    in-out property <bool> movimiento-reducido-sistema: false;
+    out property <bool> sin-movimiento: reducir-movimiento || movimiento-reducido-sistema;
 
     out property <bool> oscuro: esquema == Esquema.sistema
         ? Palette.color-scheme == ColorScheme.dark
@@ -33,14 +41,18 @@ export global Tema {
     out property <color> superficie: oscuro ? #212126 : #f5f5f7;
     out property <color> superficie-encima: oscuro ? #2b2b31 : #ebebef;
     out property <color> borde: oscuro ? #3a3a42 : #d9d9df;
+    // --- K: borde de los controles que solo se reconocen por él (campos de
+    // texto y casillas): ≥ 3:1 frente al fondo y la superficie (WCAG 1.4.11).
+    // `borde` queda para separar tarjetas, que es decoración.
+    out property <color> borde-control: oscuro ? #7a7a86 : #85858f;
     out property <color> texto: oscuro ? #ececf1 : #18181b;
-    out property <color> texto-secundario: oscuro ? #a4a4ae : #5c5c66;
+    out property <color> texto-secundario: oscuro ? #aeaeb8 : #5c5c66;
     out property <color> acento: oscuro ? #7ea6ff : #1d4ed8;
     out property <color> acento-suave: oscuro ? #7ea6ff33 : #1d4ed822;
     // Texto sobre un botón principal (fondo de acento).
     out property <color> sobre-acento: oscuro ? #0b1020 : #ffffff;
-    out property <color> exito: oscuro ? #4ade80 : #15803d;
-    out property <color> aviso: oscuro ? #facc15 : #a15c07;
+    out property <color> exito: oscuro ? #4ade80 : #147a3a;
+    out property <color> aviso: oscuro ? #facc15 : #955405;
     out property <color> error: oscuro ? #f87171 : #b91c1c;
     out property <color> pista: oscuro ? #303037 : #e4e4ea;
     out property <color> foco: acento;
@@ -67,7 +79,7 @@ export global Tema {
     out property <length> radio-grande: 12px;
 
     // --- Movimiento que informa (PRODUCTO, principio 3) ---
-    out property <duration> rapido: reducir-movimiento ? 0ms : 100ms;
-    out property <duration> medio: reducir-movimiento ? 0ms : 150ms;
-    out property <duration> lento: reducir-movimiento ? 0ms : 250ms;
+    out property <duration> rapido: sin-movimiento ? 0ms : 100ms;
+    out property <duration> medio: sin-movimiento ? 0ms : 150ms;
+    out property <duration> lento: sin-movimiento ? 0ms : 250ms;
 }

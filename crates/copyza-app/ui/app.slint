@@ -118,6 +118,11 @@ export component VentanaPrincipal inherits Window {
     in-out property <bool> historial-abierto: false;
     callback abrir-historial();
     // --- J: ajustes y perfiles (propiedades y callbacks) ---
+    // --- K: región viva (src/accesibilidad.rs) ---
+    // Lo que el lector de pantalla anuncia sin mover el foco: el fin de cada
+    // copia, los errores nuevos (agrupados) y los conflictos pendientes.
+    // Nunca el progreso.
+    in property <string> anuncio;
 
     // --- F: atajos (envuelven todo el contenido) ---
     atajos := Atajos {
@@ -368,4 +373,19 @@ export component VentanaPrincipal inherits Window {
         // --- J: ajustes y perfiles (vista) ---
     }
     } // --- F: fin de los atajos ---
+
+    // --- K: región viva ---
+    // Un píxel transparente fuera de los layouts: no ocupa sitio, pero tiene
+    // tamaño (un elemento de tamaño cero sale oculto para AccessKit).
+    Text {
+        x: 0px;
+        y: 0px;
+        width: 1px;
+        height: 1px;
+        text: root.anuncio;
+        color: transparent;
+        accessible-role: text;
+        accessible-label: root.anuncio;
+        accessible-live-region: polite;
+    }
 }

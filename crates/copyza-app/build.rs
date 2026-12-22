@@ -11,7 +11,14 @@ fn main() {
     let depuracion = std::env::var("PROFILE").is_ok_and(|p| p == "debug");
     let config = slint_build::CompilerConfiguration::new()
         .embed_resources(slint_build::EmbedResourcesKind::EmbedFiles)
-        .with_debug_info(depuracion);
+        .with_debug_info(depuracion)
+        // --- K: traducciones empaquetadas en el binario (fase3 §7.K) ---
+        // `traducciones/<idioma>/LC_MESSAGES/copyza-app.po`; el español es el
+        // original. Sin contexto por componente: la misma frase se traduce
+        // igual en todas partes y el `.po` no depende de cómo se llamen los
+        // componentes.
+        .with_bundled_translations("traducciones")
+        .with_default_translation_context(slint_build::DefaultTranslationContext::None);
     if let Err(e) = slint_build::compile_with_config("ui/app.slint", config) {
         // Un error de compilación de los .slint es un error del build script:
         // se informa y se sale con código distinto de cero (sin pánico).
@@ -19,4 +26,5 @@ fn main() {
         std::process::exit(1);
     }
     println!("cargo::rerun-if-changed=fuente");
+    println!("cargo::rerun-if-changed=traducciones");
 }

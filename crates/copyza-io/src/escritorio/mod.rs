@@ -21,9 +21,12 @@
 
 mod energia;
 mod expulsar;
+// --- K: «reducir movimiento» del sistema ---
+mod movimiento;
 
 pub use energia::{apagar, suspender};
 pub use expulsar::expulsar;
+pub use movimiento::movimiento_reducido;
 
 /// Por qué no se pudo hacer una acción del sistema.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

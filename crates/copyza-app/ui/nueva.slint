@@ -99,7 +99,9 @@ export component Casilla {
                 y: (parent.height - self.height) / 2;
                 border-radius: Tema.radio-pequeno;
                 border-width: foco.has-focus ? 2px : 1px;
-                border-color: foco.has-focus ? Tema.foco : Tema.borde;
+                // --- K: borde visible (≥ 3:1) y foco que se ve también marcada.
+                border-color: !foco.has-focus ? (root.marcada ? Tema.acento : Tema.borde-control)
+                    : root.marcada ? Tema.sobre-acento : Tema.foco;
                 background: root.marcada ? Tema.acento : Tema.fondo;
                 Text {
                     text: root.marcada ? "✓" : "";
@@ -158,7 +160,8 @@ export component Opcion {
             border-radius: Tema.radio;
             background: root.elegida ? Tema.acento-suave : area.has-hover ? Tema.superficie-encima : transparent;
             border-width: foco.has-focus ? 2px : 1px;
-            border-color: foco.has-focus ? Tema.foco : root.elegida ? Tema.acento : Tema.borde;
+            // --- K: elegida ya lleva el borde de acento: el foco, en el color del texto.
+            border-color: foco.has-focus ? (root.elegida ? Tema.texto : Tema.foco) : root.elegida ? Tema.acento : Tema.borde;
             HorizontalLayout {
                 padding-left: Tema.e3;
                 padding-right: Tema.e3;
@@ -207,7 +210,7 @@ component CampoDestino {
         border-radius: Tema.radio;
         background: Tema.fondo;
         border-width: entrada.has-focus ? 2px : 1px;
-        border-color: entrada.has-focus ? Tema.foco : Tema.borde;
+        border-color: entrada.has-focus ? Tema.foco : Tema.borde-control;
         clip: true;
         entrada := TextInput {
             x: Tema.e3;

@@ -100,7 +100,9 @@ component Casilla {
                 y: (parent.height - self.height) / 2;
                 border-radius: Tema.radio-pequeno;
                 border-width: foco.has-focus ? 2px : 1px;
-                border-color: foco.has-focus ? Tema.foco : Tema.borde;
+                // --- K: borde visible (≥ 3:1) y foco que se ve también marcada.
+                border-color: !foco.has-focus ? (root.marcada ? Tema.acento : Tema.borde-control)
+                    : root.marcada ? Tema.sobre-acento : Tema.foco;
                 background: root.marcada ? Tema.acento : Tema.superficie;
                 Text {
                     text: root.marcada ? "✓" : "";

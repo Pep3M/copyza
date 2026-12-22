@@ -1,0 +1,590 @@
+# Traducción al inglés de la interfaz de Copyza (textos de los .slint).
+#
+# Se genera con slint-tr-extractor (1.19.1) y msgmerge; ver
+# crates/copyza-app/src/idioma.rs. tests/idiomas.rs comprueba que no falte
+# ninguna cadena.
+msgid ""
+msgstr ""
+"Project-Id-Version: copyza-app\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: ui/al_terminar.slint:70
+msgid "El equipo se apagará en {} s"
+msgstr "The computer will shut down in {} s"
+
+#: ui/al_terminar.slint:71
+msgid "El equipo se suspenderá en {} s"
+msgstr "The computer will go to sleep in {} s"
+
+#: ui/al_terminar.slint:76 ui/copia.slint:493 ui/vista_previa.slint:171
+msgid "Cancelar"
+msgstr "Cancel"
+
+#: ui/al_terminar.slint:77
+msgid "Cancelar el apagado"
+msgstr "Cancel the shutdown"
+
+#: ui/al_terminar.slint:77
+msgid "Cancelar la suspensión"
+msgstr "Cancel going to sleep"
+
+#: ui/al_terminar.slint:87
+msgid "Al terminar: apagar"
+msgstr "When finished: shut down"
+
+#: ui/al_terminar.slint:88
+msgid "Al terminar: suspender"
+msgstr "When finished: sleep"
+
+#: ui/al_terminar.slint:89
+msgid "Al terminar…"
+msgstr "When finished…"
+
+#: ui/al_terminar.slint:102 ui/al_terminar.slint:124
+msgid "Nada"
+msgstr "Nothing"
+
+#: ui/al_terminar.slint:103
+msgid "Al terminar {}: nada"
+msgstr "When {} finishes: nothing"
+
+#: ui/al_terminar.slint:108
+msgid "Notificar"
+msgstr "Notify"
+
+#: ui/al_terminar.slint:109
+msgid "Al terminar {}: notificar"
+msgstr "When {} finishes: notify"
+
+#: ui/al_terminar.slint:114
+msgid "Expulsar"
+msgstr "Eject"
+
+#: ui/al_terminar.slint:115
+msgid "Al terminar {}: expulsar el disco"
+msgstr "When {} finishes: eject the disk"
+
+#: ui/al_terminar.slint:122
+msgid "Cuando terminen todas"
+msgstr "When all finish"
+
+#: ui/al_terminar.slint:125
+msgid "Cuando terminen todas: nada"
+msgstr "When all finish: nothing"
+
+#: ui/al_terminar.slint:130
+msgid "Suspender"
+msgstr "Sleep"
+
+#: ui/al_terminar.slint:131
+msgid "Cuando terminen todas: suspender el equipo"
+msgstr "When all finish: put the computer to sleep"
+
+#: ui/al_terminar.slint:136
+msgid "Apagar"
+msgstr "Shut down"
+
+#: ui/al_terminar.slint:137
+msgid "Cuando terminen todas: apagar el equipo"
+msgstr "When all finish: shut down the computer"
+
+#: ui/app.slint:43
+msgid "Copyza · {}"
+msgstr "Copyza · {}"
+
+#: ui/app.slint:189 ui/bandeja.slint:32
+msgid "Reanudar todas"
+msgstr "Resume all"
+
+#: ui/app.slint:189 ui/bandeja.slint:32
+msgid "Pausar todas"
+msgstr "Pause all"
+
+#: ui/app.slint:193
+msgid "Cancelar todas"
+msgstr "Cancel all"
+
+#: ui/app.slint:214
+msgid "Suelta aquí ficheros o carpetas para copiarlos"
+msgstr "Drop files or folders here to copy them"
+
+#: ui/app.slint:215
+msgid "Aquí no se pueden soltar ficheros (Wayland): usa «Abrir…» o pega sus rutas (Ctrl+V)"
+msgstr "Files cannot be dropped here (Wayland): use “Open…” or paste their paths (Ctrl+V)"
+
+#: ui/app.slint:238 ui/app.slint:240
+msgid "Copias sin terminar"
+msgstr "Unfinished copies"
+
+#: ui/app.slint:287 ui/copia.slint:489
+msgid "Reanudar"
+msgstr "Resume"
+
+#: ui/app.slint:288
+msgid "Reanudar: {}"
+msgstr "Resume: {}"
+
+#: ui/app.slint:293
+msgid "Descartar"
+msgstr "Discard"
+
+#: ui/app.slint:294
+msgid "Descartar: {}"
+msgstr "Discard: {}"
+
+#: ui/app.slint:356 ui/historial.slint:207 ui/historial.slint:229
+msgid "Historial"
+msgstr "History"
+
+#: ui/bandeja.slint:28
+msgid "Mostrar Copyza"
+msgstr "Show Copyza"
+
+#: ui/bandeja.slint:38
+msgid "Salir"
+msgstr "Quit"
+
+#: ui/bandeja.slint:61
+msgid "Hay copias en marcha. Si sales, se cancelan y podrás reanudarlas al volver a abrir Copyza."
+msgstr "Copies are in progress. If you quit, they are cancelled and you can resume them when you open Copyza again."
+
+#: ui/bandeja.slint:73
+msgid "Salir y cancelar"
+msgstr "Quit and cancel"
+
+#: ui/bandeja.slint:77
+msgid "Seguir copiando"
+msgstr "Keep copying"
+
+#: ui/conflictos.slint:183
+msgid "Conflicto: {}"
+msgstr "Conflict: {}"
+
+#: ui/conflictos.slint:209
+msgid "Destino: {}"
+msgstr "Destination: {}"
+
+#: ui/conflictos.slint:212
+msgid "Se copia: {}"
+msgstr "Being copied: {}"
+
+#: ui/conflictos.slint:221
+msgid "Ya está: {}"
+msgstr "Already there: {}"
+
+#: ui/conflictos.slint:243 ui/conflictos.slint:425
+msgid "Saltar"
+msgstr "Skip"
+
+#: ui/conflictos.slint:244
+msgid "Saltar «{}»"
+msgstr "Skip “{}”"
+
+#: ui/conflictos.slint:248 ui/conflictos.slint:430
+msgid "Reemplazar"
+msgstr "Replace"
+
+#: ui/conflictos.slint:249
+msgid "Reemplazar «{}»"
+msgstr "Replace “{}”"
+
+#: ui/conflictos.slint:253 ui/conflictos.slint:435
+msgid "Si es más nuevo"
+msgstr "If newer"
+
+#: ui/conflictos.slint:254
+msgid "Reemplazar «{}» si es más nuevo"
+msgstr "Replace “{}” if newer"
+
+#: ui/conflictos.slint:258 ui/conflictos.slint:440
+msgid "Conservar ambos"
+msgstr "Keep both"
+
+#: ui/conflictos.slint:259
+msgid "Conservar ambos: «{}»"
+msgstr "Keep both: “{}”"
+
+#: ui/conflictos.slint:272
+msgid "Error: {}"
+msgstr "Error: {}"
+
+#: ui/conflictos.slint:298
+msgid "Origen: {}"
+msgstr "Source: {}"
+
+#: ui/conflictos.slint:316
+msgid "Sugerencia: {}"
+msgstr "Suggestion: {}"
+
+#: ui/conflictos.slint:335
+msgid "Conflictos y errores: {}"
+msgstr "Conflicts and errors: {}"
+
+#: ui/conflictos.slint:383
+msgid "Cerrar el panel de conflictos"
+msgstr "Close the conflicts panel"
+
+#: ui/conflictos.slint:398
+msgid "Conflictos o errores"
+msgstr "Conflicts or errors"
+
+#: ui/conflictos.slint:400
+msgid "Conflictos ({})"
+msgstr "Conflicts ({})"
+
+#: ui/conflictos.slint:405
+msgid "Errores ({})"
+msgstr "Errors ({})"
+
+#: ui/conflictos.slint:415
+msgid "Para todos los de esta copia:"
+msgstr "For all in this copy:"
+
+#: ui/conflictos.slint:426
+msgid "Saltar todos"
+msgstr "Skip all"
+
+#: ui/conflictos.slint:431
+msgid "Reemplazar todos"
+msgstr "Replace all"
+
+#: ui/conflictos.slint:436
+msgid "Reemplazar todos si son más nuevos"
+msgstr "Replace all if newer"
+
+#: ui/conflictos.slint:441
+msgid "Conservar ambos en todos"
+msgstr "Keep both for all"
+
+#: ui/conflictos.slint:446
+msgid "Recordar siempre (también en las próximas copias)"
+msgstr "Always remember (also in future copies)"
+
+#: ui/conflictos.slint:450
+msgid "No hay conflictos sin decidir."
+msgstr "There are no undecided conflicts."
+
+#: ui/conflictos.slint:460
+msgid "Conflictos sin decidir"
+msgstr "Undecided conflicts"
+
+#: ui/conflictos.slint:483
+msgid "Reintentar los fallidos"
+msgstr "Retry the failed ones"
+
+#: ui/conflictos.slint:503
+msgid "Errores"
+msgstr "Errors"
+
+#: ui/copia.slint:138
+msgid "Nivel de detalle"
+msgstr "Detail level"
+
+#: ui/copia.slint:143
+msgid "Nivel mínimo"
+msgstr "Minimal level"
+
+#: ui/copia.slint:144
+msgid "Nivel normal"
+msgstr "Normal level"
+
+#: ui/copia.slint:145
+msgid "Nivel detallado"
+msgstr "Detailed level"
+
+#: ui/copia.slint:146
+msgid "Nivel del motor"
+msgstr "Engine level"
+
+#: ui/copia.slint:183
+msgid "Decidir conflictos"
+msgstr "Decide conflicts"
+
+#: ui/copia.slint:183
+msgid "Ver errores"
+msgstr "See errors"
+
+#: ui/copia.slint:185
+msgid "Decidir conflictos: {}"
+msgstr "Decide conflicts: {}"
+
+#: ui/copia.slint:186
+msgid "Ver errores: {}"
+msgstr "See errors: {}"
+
+#: ui/copia.slint:274
+msgid "Progreso de la copia"
+msgstr "Copy progress"
+
+#: ui/copia.slint:300
+msgid "Estado: {}"
+msgstr "Status: {}"
+
+#: ui/copia.slint:311
+msgid "Tiempo restante: {}"
+msgstr "Time left: {}"
+
+#: ui/copia.slint:345
+msgid "Velocidad"
+msgstr "Speed"
+
+#: ui/copia.slint:350
+msgid "Ficheros"
+msgstr "Files"
+
+#: ui/copia.slint:367
+msgid "Fichero actual: {}"
+msgstr "Current file: {}"
+
+#: ui/copia.slint:412
+msgid "Qué limita"
+msgstr "Limited by"
+
+#: ui/copia.slint:413
+msgid "Estrategia"
+msgstr "Strategy"
+
+#: ui/copia.slint:414
+msgid "Origen"
+msgstr "Source"
+
+#: ui/copia.slint:415 ui/nueva.slint:381
+msgid "Destino"
+msgstr "Destination"
+
+#: ui/copia.slint:416
+msgid "Cola por disco"
+msgstr "Disk queue"
+
+#: ui/copia.slint:427
+msgid "Exportar eventos (JSON)"
+msgstr "Export events (JSON)"
+
+#: ui/copia.slint:455
+msgid "¿Cancelar el movimiento? Lo que ya se movió se queda en el destino y lo demás, en el origen."
+msgstr "Cancel the move? What has already been moved stays in the destination and the rest stays in the source."
+
+#: ui/copia.slint:461
+msgid "Seguir moviendo"
+msgstr "Keep moving"
+
+#: ui/copia.slint:468
+msgid "Cancelar el movimiento"
+msgstr "Cancel the move"
+
+#: ui/copia.slint:489
+msgid "Pausar"
+msgstr "Pause"
+
+#: ui/copia.slint:497
+msgid "Cerrar"
+msgstr "Close"
+
+#: ui/copia.slint:498
+msgid "Cerrar la tarjeta"
+msgstr "Close the card"
+
+#: ui/historial.slint:237
+msgid "Cargando…"
+msgstr "Loading…"
+
+#: ui/historial.slint:248
+msgid "Cerrar el historial"
+msgstr "Close the history"
+
+#. --- fin F ---
+#: ui/historial.slint:273
+msgid "Buscar en el historial"
+msgstr "Search the history"
+
+#: ui/historial.slint:274
+msgid "Buscar por carpeta o disco…"
+msgstr "Search by folder or disk…"
+
+#: ui/historial.slint:280
+msgid "Aún no hay copias en el historial."
+msgstr "There are no copies in the history yet."
+
+#: ui/historial.slint:281
+msgid "Ninguna copia encaja con la búsqueda."
+msgstr "No copy matches the search."
+
+#: ui/historial.slint:291
+msgid "Copias del historial"
+msgstr "Copies in the history"
+
+#: ui/historial.slint:308
+msgid "Volver a la lista"
+msgstr "Back to the list"
+
+#: ui/historial.slint:355
+msgid "Errores de la copia"
+msgstr "Errors of the copy"
+
+#: ui/historial.slint:372
+msgid "Borrar del historial"
+msgstr "Remove from the history"
+
+#: ui/historial.slint:377
+msgid "Exportar informe y manifiesto"
+msgstr "Export report and manifest"
+
+#: ui/historial.slint:378
+msgid "Exportar informe"
+msgstr "Export report"
+
+#: ui/historial.slint:391
+msgid "Historial · Copyza"
+msgstr "History · Copyza"
+
+#: ui/nueva.slint:275
+msgid "Quitar: {}"
+msgstr "Remove: {}"
+
+#: ui/nueva.slint:285 ui/nueva.slint:301
+msgid "Nuevo movimiento"
+msgstr "New move"
+
+#: ui/nueva.slint:285 ui/nueva.slint:301 ui/nueva.slint:436
+msgid "Nueva copia"
+msgstr "New copy"
+
+#: ui/nueva.slint:314 ui/nueva.slint:412 ui/vista_previa.slint:181
+msgid "Copiar"
+msgstr "Copy"
+
+#: ui/nueva.slint:319 ui/nueva.slint:412 ui/vista_previa.slint:181
+msgid "Mover"
+msgstr "Move"
+
+#: ui/nueva.slint:325
+msgid "Cerrar la nueva copia"
+msgstr "Close the new copy"
+
+#: ui/nueva.slint:332
+msgid "Qué copiar"
+msgstr "What to copy"
+
+#: ui/nueva.slint:340
+msgid "Suelta aquí ficheros o carpetas, pega sus rutas (Ctrl+V) o añádelos."
+msgstr "Drop files or folders here, paste their paths (Ctrl+V) or add them."
+
+#: ui/nueva.slint:341
+msgid "Pega rutas (Ctrl+V) o añade ficheros y carpetas."
+msgstr "Paste paths (Ctrl+V) or add files and folders."
+
+#: ui/nueva.slint:351
+msgid "Orígenes"
+msgstr "Sources"
+
+#: ui/nueva.slint:361
+msgid "Añadir ficheros…"
+msgstr "Add files…"
+
+#: ui/nueva.slint:365
+msgid "Añadir carpetas…"
+msgstr "Add folders…"
+
+#: ui/nueva.slint:372
+msgid "Dentro de qué carpeta"
+msgstr "Into which folder"
+
+#: ui/nueva.slint:382
+msgid "Carpeta de destino"
+msgstr "Destination folder"
+
+#: ui/nueva.slint:387
+msgid "Elegir…"
+msgstr "Choose…"
+
+#: ui/nueva.slint:388
+msgid "Elegir la carpeta de destino"
+msgstr "Choose the destination folder"
+
+#: ui/nueva.slint:394
+msgid "Comparar el contenido en la vista previa (lento: lee los dos lados)"
+msgstr "Compare the contents in the preview (slow: reads both sides)"
+
+#: ui/nueva.slint:408 ui/vista_previa.slint:52
+msgid "Vista previa"
+msgstr "Preview"
+
+#: ui/nueva.slint:413 ui/vista_previa.slint:182
+msgid "Empezar a mover"
+msgstr "Start moving"
+
+#: ui/nueva.slint:413 ui/vista_previa.slint:182
+msgid "Empezar a copiar"
+msgstr "Start copying"
+
+#: ui/nueva.slint:431
+msgid "Abrir…"
+msgstr "Open…"
+
+#: ui/nueva.slint:432
+msgid "Abrir ficheros para copiar"
+msgstr "Open files to copy"
+
+#: ui/nueva.slint:440
+msgid "Pegar rutas"
+msgstr "Paste paths"
+
+#: ui/nueva.slint:441
+msgid "Pegar rutas del portapapeles"
+msgstr "Paste paths from the clipboard"
+
+#: ui/vista_previa.slint:67
+msgid "Vista previa del movimiento"
+msgstr "Preview of the move"
+
+#: ui/vista_previa.slint:67
+msgid "Vista previa de la copia"
+msgstr "Preview of the copy"
+
+#: ui/vista_previa.slint:81
+msgid "Cerrar la vista previa"
+msgstr "Close the preview"
+
+#: ui/vista_previa.slint:101
+msgid "Resumen de la vista previa"
+msgstr "Preview summary"
+
+#: ui/vista_previa.slint:114
+msgid "No cabe en el destino: la copia se pausará cuando se llene."
+msgstr "It does not fit in the destination: the copy will pause when it is full."
+
+#: ui/vista_previa.slint:119
+msgid "Listas de ficheros"
+msgstr "File lists"
+
+#: ui/vista_previa.slint:158
+msgid "Al empezar se vuelve a mirar todo: si algo cambió desde la vista previa, manda lo que haya en el disco."
+msgstr "Everything is checked again when it starts: if something changed since the preview, what is on the disk wins."
+
+#: ui/vista_previa.slint:172
+msgid "Cancelar la vista previa"
+msgstr "Cancel the preview"
+
+#: ui/vista_previa.slint:176
+msgid "Volver"
+msgstr "Back"
+
+#: ui/vista_previa.slint:177
+msgid "Volver a la nueva copia"
+msgstr "Back to the new copy"
+
+#: ui/componentes/barra.slint:17
+msgid "Progreso"
+msgstr "Progress"
+
+#: ui/componentes/grafico.slint:19
+msgid "Gráfico de velocidad"
+msgstr "Speed chart"
+
+#: ui/componentes/tarjeta.slint:34
+msgid "Detalles"
+msgstr "Details"

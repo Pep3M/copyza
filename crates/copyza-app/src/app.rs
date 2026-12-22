@@ -83,9 +83,8 @@ impl std::fmt::Debug for Config {
 impl Config {
     /// El motor de verdad, las carpetas de por defecto y estos ajustes.
     pub fn con_ajustes(ajustes: Ajustes) -> Self {
-        // Hasta que el paquete K empaquete las traducciones de Slint, la
-        // interfaz va en español; el idioma de los ajustes manda si lo hay.
-        let idioma = ajustes.idioma.unwrap_or(Idioma::Es);
+        // --- K: el de los ajustes o el del sistema (`es-*`: español) ---
+        let idioma = crate::idioma::elegido(&ajustes);
         Self {
             motor: Arc::new(Motor::nuevo),
             carpeta_diarios: None,
@@ -252,10 +251,14 @@ impl App {
                         crate::bandeja::aplicar(&ui, &inst);
                         // --- H: al terminar ---
                         crate::al_terminar::observar(&ui, &inst);
+                        // --- K: región viva (fin, errores y conflictos) ---
+                        crate::accesibilidad::anunciar(&ui, &inst);
                     }
                 });
             }
         };
+        // --- K: región viva ---
+        crate::accesibilidad::conectar(idioma);
         let puente = Puente::iniciar(entrega, RelojReal::nuevo())?;
         let _ = celda.set(puente.buzon());
         let compartido = Arc::new(Compartido {

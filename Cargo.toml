@@ -65,6 +65,8 @@ windows-sys = { version = "0.101.0", features = [
     "Win32_System_Power",
     "Win32_System_Shutdown",
     "Win32_System_Threading",
+    # «Reducir movimiento» del sistema (paquete K de la Fase 3).
+    "Win32_UI_WindowsAndMessaging",
 ] }
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 # La que ya está en Cargo.lock por Slint, AccessKit, notify-rust y keepawake:
