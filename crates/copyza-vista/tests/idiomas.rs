@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use copyza_core::{
-    Accion, ClaseDisco, CodigoSugerencia, Decision, DatosAviso, EstadoTarea, Etapa, Fase,
+    Accion, ClaseDisco, CodigoSugerencia, DatosAviso, Decision, EstadoTarea, Etapa, Fase,
     Limitante, MotivoEstrategia, Operacion, Resultado, ResumenVistaPrevia, TipoAviso, TipoError,
 };
 use copyza_vista::estado::AvisoVista;
@@ -67,10 +67,12 @@ fn variantes(fichero: &str, nombre: &str) -> Vec<String> {
 fn todos<T: DeserializeOwned>(fichero: &str, nombre: &str) -> Vec<(String, T)> {
     variantes(fichero, nombre)
         .into_iter()
-        .map(|v| match serde_json::from_value(serde_json::Value::String(v.clone())) {
-            Ok(x) => (v, x),
-            Err(e) => panic!("{nombre}::{v} no se lee con serde: {e}"),
-        })
+        .map(
+            |v| match serde_json::from_value(serde_json::Value::String(v.clone())) {
+                Ok(x) => (v, x),
+                Err(e) => panic!("{nombre}::{v} no se lee con serde: {e}"),
+            },
+        )
         .collect()
 }
 
@@ -96,15 +98,15 @@ fn distintos(nombre: &str, textos: &[(String, String)]) {
     let mut vistos: HashMap<&str, &str> = HashMap::new();
     for (v, t) in textos {
         if let Some(otra) = vistos.insert(t.as_str(), v.as_str()) {
-            panic!("{nombre}: {v} y {otra} dicen lo mismo en inglés («{t}»): ¿falta su traducción?");
+            panic!(
+                "{nombre}: {v} y {otra} dicen lo mismo en inglés («{t}»): ¿falta su traducción?"
+            );
         }
     }
 }
 
 macro_rules! cubrir {
-    ($tipo:ty, $fichero:literal, $nombre:literal, $f:expr) => {{
-        cubrir!($tipo, $fichero, $nombre, $f, |_| false)
-    }};
+    ($tipo:ty, $fichero:literal, $nombre:literal, $f:expr) => {{ cubrir!($tipo, $fichero, $nombre, $f, |_| false) }};
     ($tipo:ty, $fichero:literal, $nombre:literal, $f:expr, $igual:expr) => {{
         let f = $f;
         let igual = $igual;
@@ -120,12 +122,25 @@ macro_rules! cubrir {
 
 #[test]
 fn cada_codigo_del_motor_tiene_su_ingles() {
-    cubrir!(EstadoTarea, "copyza-core/src/evento.rs", "EstadoTarea", |e, i| {
-        textos::estado(e, None, i)
-    });
+    cubrir!(
+        EstadoTarea,
+        "copyza-core/src/evento.rs",
+        "EstadoTarea",
+        |e, i| { textos::estado(e, None, i) }
+    );
     cubrir!(Fase, "copyza-core/src/evento.rs", "Fase", textos::fase);
-    cubrir!(Operacion, "copyza-core/src/opciones.rs", "Operacion", textos::operacion);
-    cubrir!(Resultado, "copyza-core/src/informe.rs", "Resultado", textos::resultado);
+    cubrir!(
+        Operacion,
+        "copyza-core/src/opciones.rs",
+        "Operacion",
+        textos::operacion
+    );
+    cubrir!(
+        Resultado,
+        "copyza-core/src/informe.rs",
+        "Resultado",
+        textos::resultado
+    );
     cubrir!(Accion, "copyza-core/src/plan.rs", "Accion", textos::accion);
     cubrir!(
         MotivoEstrategia,
@@ -161,7 +176,12 @@ fn cada_codigo_del_motor_tiene_su_ingles() {
         // «Ninguna» no tiene frase.
         |c| c == CodigoSugerencia::Ninguna
     );
-    cubrir!(Decision, "copyza-core/src/conflicto.rs", "Decision", textos::decision);
+    cubrir!(
+        Decision,
+        "copyza-core/src/conflicto.rs",
+        "Decision",
+        textos::decision
+    );
     cubrir!(
         Limitante,
         "copyza-core/src/limitante.rs",
@@ -181,16 +201,21 @@ fn cada_aviso_tiene_su_ingles_con_y_sin_cifras() {
         duracion_ms: Some(12_000),
     };
     for con_datos in [false, true] {
-        cubrir!(TipoAviso, "copyza-core/src/evento.rs", "TipoAviso", |tipo, i| {
-            let a = AvisoVista {
-                ms: 0,
-                tipo,
-                ruta: None,
-                texto: "texto del motor en español".to_owned(),
-                datos: con_datos.then_some(datos),
-            };
-            textos::aviso(&a, i)
-        });
+        cubrir!(
+            TipoAviso,
+            "copyza-core/src/evento.rs",
+            "TipoAviso",
+            |tipo, i| {
+                let a = AvisoVista {
+                    ms: 0,
+                    tipo,
+                    ruta: None,
+                    texto: "texto del motor en español".to_owned(),
+                    datos: con_datos.then_some(datos),
+                };
+                textos::aviso(&a, i)
+            }
+        );
     }
 }
 
@@ -232,7 +257,10 @@ fn la_lista_de_control_encuentra_el_espanol() {
     assert_eq!(parece_espanol("12 of 30 files"), None);
     assert_eq!(parece_espanol("Copia a «USB»").as_deref(), Some("«"));
     assert_eq!(parece_espanol("Quedan 3 min").as_deref(), Some("quedan"));
-    assert_eq!(parece_espanol("Velocidad: 3 MB/s").as_deref(), Some("velocidad"));
+    assert_eq!(
+        parece_espanol("Velocidad: 3 MB/s").as_deref(),
+        Some("velocidad")
+    );
     // Palabras enteras: «Pause» no es «pausa» ni «Cancel» es «cancelar».
     assert_eq!(parece_espanol("Pause · Cancel · Close"), None);
     let _ = Anunciador::nuevo(Idioma::En);

@@ -90,12 +90,7 @@ mod sistema {
         // SAFETY: SPI_GETCLIENTAREAANIMATION escribe un BOOL (i32) en
         // `pvparam`, que apunta a `animar`, vivo durante la llamada.
         let ok = unsafe {
-            SystemParametersInfoW(
-                SPI_GETCLIENTAREAANIMATION,
-                0,
-                (&raw mut animar).cast(),
-                0,
-            )
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut animar).cast(), 0)
         };
         (ok != 0).then_some(animar == 0)
     }

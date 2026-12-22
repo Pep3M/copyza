@@ -188,7 +188,8 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
     let ui = VentanaPrincipal::new()?;
     aplicar_ajustes(&ui, &ajustes);
     // --- K: idioma de los textos de Slint, el mismo que el de Rust ---
-    let config = Config::con_ajustes(ajustes);
+    let mut config = Config::con_ajustes(ajustes);
+    config.idioma = idioma::elegido(&config.ajustes);
     if let Err(e) = idioma::aplicar(config.idioma) {
         eprintln!("copyza-app: no se pudo elegir el idioma de la interfaz: {e:?}");
     }

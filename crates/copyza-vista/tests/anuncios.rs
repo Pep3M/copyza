@@ -130,7 +130,8 @@ fn los_conflictos_se_anuncian_y_al_esperar_tambien() {
     assert_eq!(p.tras(100, conflicto(3)), None);
     // Al quedarse esperando decisiones se dice aunque no hayan pasado 10 s.
     assert_eq!(
-        p.tras(100, estado(EstadoTarea::EsperandoDecisiones)).as_deref(),
+        p.tras(100, estado(EstadoTarea::EsperandoDecisiones))
+            .as_deref(),
         Some("Copy to “USB”: everything else is done; 3 conflicts await your decision.")
     );
     assert_eq!(p.tras(100, progreso(1000, 1000, 1000)), None);

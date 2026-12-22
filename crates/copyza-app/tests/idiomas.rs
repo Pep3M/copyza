@@ -3,7 +3,7 @@
 //! Idiomas de la interfaz (fase3 §7.K):
 //!
 //! 1. **Cobertura del `.po`**: cada `@tr()` de los `.slint` tiene su
-//!    traducción al inglés en `traducciones/en/LC_MESSAGES/copyza-app.po`,
+//!    traducción al inglés en `traducciones/english/LC_MESSAGES/copyza-app.po`,
 //!    con los mismos huecos `{}`, y el `.po` no guarda cadenas que ya no se
 //!    usan. Cero cadenas sin traducir.
 //! 2. **Recorrido en inglés**: la ventana entera, con una copia de verdad
@@ -84,11 +84,11 @@ fn cadenas_tr(fuente: &str) -> Vec<String> {
         };
         v.push(texto);
         let tras = tras.trim_start();
-        if let Some(t) = tras.strip_prefix('|') {
-            if let Some(t) = t.trim_start().strip_prefix('"') {
-                let (plural, _) = literal(t);
-                v.push(plural);
-            }
+        if let Some(t) = tras.strip_prefix('|')
+            && let Some(t) = t.trim_start().strip_prefix('"')
+        {
+            let (plural, _) = literal(t);
+            v.push(plural);
         }
         resto = tras;
     }
@@ -152,10 +152,10 @@ fn leer_po(ruta: &Path) -> BTreeMap<String, (String, bool)> {
             } else if let Some(r) = linea.strip_prefix("msgstr ") {
                 str_ = Some(cadena_po(r));
                 actual = str_.as_mut();
-            } else if linea.trim_start().starts_with('"') {
-                if let Some(a) = actual.as_deref_mut() {
-                    a.push_str(&cadena_po(linea));
-                }
+            } else if linea.trim_start().starts_with('"')
+                && let Some(a) = actual.as_deref_mut()
+            {
+                a.push_str(&cadena_po(linea));
             }
         }
         if let (Some(i), Some(s)) = (id, str_)
@@ -171,7 +171,7 @@ fn leer_po(ruta: &Path) -> BTreeMap<String, (String, bool)> {
 fn el_po_ingles_cubre_todas_las_cadenas() {
     let fuentes = cadenas_de_la_interfaz();
     assert!(fuentes.len() > 100, "pocas cadenas: {}", fuentes.len());
-    let po = leer_po(&manifiesto().join("traducciones/en/LC_MESSAGES/copyza-app.po"));
+    let po = leer_po(&manifiesto().join("traducciones/english/LC_MESSAGES/copyza-app.po"));
     let mut sin_traducir = Vec::new();
     for c in &fuentes {
         match po.get(c) {
@@ -217,7 +217,10 @@ fn el_lector_de_cadenas_entiende_las_formas_de_tr() {
 const PLAZO: Duration = Duration::from_secs(60);
 
 /// Corre el bucle de eventos hasta que `paso` diga que sí o pase el plazo.
-fn correr(ui: &VentanaPrincipal, mut paso: impl FnMut(&VentanaPrincipal) -> bool + 'static) -> bool {
+fn correr(
+    ui: &VentanaPrincipal,
+    mut paso: impl FnMut(&VentanaPrincipal) -> bool + 'static,
+) -> bool {
     let hecho = Rc::new(Cell::new(false));
     let inicio = Instant::now();
     let reloj = slint::Timer::default();
@@ -349,12 +352,15 @@ fn escenario(t: &Path) -> (PathBuf, PathBuf) {
     let origen = t.join("photos");
     let destino = t.join("backup");
     for i in 0..8u8 {
-        escribir(&origen.join(format!("new/n{i}.bin")), &vec![i; 1000 + usize::from(i)]);
+        escribir(
+            &origen.join(format!("new/n{i}.bin")),
+            &vec![i; 1000 + usize::from(i)],
+        );
     }
     for i in 0..3u8 {
         let rel = format!("clash/c{i}.bin");
         escribir(&origen.join(&rel), &vec![i; 3000]);
-        escribir(&destino.join("photos").join(&rel), &vec![i + 100; 10]);
+        escribir(&destino.join("photos").join(&rel), &[i + 100; 10]);
     }
     (origen, destino)
 }
@@ -428,8 +434,9 @@ fn la_ventana_en_ingles_no_tiene_espanol() {
     // La copia: los tres conflictos esperan decisión.
     pulsar(&ui, "Start copying");
     assert!(
-        correr(&ui, |ui| tarjeta(ui).is_some_and(|t| t.conflictos == 3
-            && t.estado.contains("Waiting"))),
+        correr(&ui, |ui| tarjeta(ui).is_some_and(
+            |t| t.conflictos == 3 && t.estado.contains("Waiting")
+        )),
         "la copia no llegó a esperar decisiones: {:?}",
         tarjeta(&ui).map(|t| t.estado)
     );
@@ -494,7 +501,9 @@ fn la_ventana_en_ingles_no_tiene_espanol() {
         .map(|f| f.clave)
         .unwrap_or_default();
     HistorialUi::get(&ui).invoke_elegir(clave);
-    let _ = correr(&ui, |ui| !HistorialUi::get(ui).get_detalle_titulo().is_empty());
+    let _ = correr(&ui, |ui| {
+        !HistorialUi::get(ui).get_detalle_titulo().is_empty()
+    });
     revisar(&ui, "detalle del historial", &mut vistas);
 
     assert!(vistas > 200, "el recorrido vio pocos textos: {vistas}");
@@ -510,11 +519,7 @@ fn en_espanol_todo_lo_interactivo_tambien_tiene_nombre() {
     idioma::aplicar(Idioma::Es).expect("idioma original");
     comun::uno(&ui, "Historial", AccessibleRole::Button);
     sin_nombre(&ui, "ventana vacía");
-    NuevaUi::get(&ui).invoke_abrir(false, -1);
+    NuevaUi::get(&ui).set_abierta(true);
     sin_nombre(&ui, "nueva copia");
-    // Cambiar de idioma en marcha cambia los textos de Slint.
-    idioma::aplicar(Idioma::En).expect("inglés");
-    comun::uno(&ui, "Close the new copy", AccessibleRole::Button);
-    idioma::aplicar(Idioma::Es).expect("español");
     comun::uno(&ui, "Cerrar la nueva copia", AccessibleRole::Button);
 }

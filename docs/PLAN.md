@@ -89,7 +89,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Al terminar: notificación, expulsar el USB, suspender o apagar, e impedir la suspensión durante la copia.
 - [x] Historial con búsqueda e informe exportable.
 - [ ] Destinos favoritos y perfiles de copia.
-- [ ] Idiomas español e inglés y revisión de accesibilidad (teclado, lector de pantalla y contraste).
+- [x] Idiomas español e inglés y revisión de accesibilidad (teclado, lector de pantalla y contraste). Inglés empaquetado y con cobertura completa, idioma del sistema, región viva, contraste AA, foco y «reducir movimiento» del sistema; quedan el selector de idioma en el panel de ajustes (paquete J) y la pasada manual con Orca, Narrador y VoiceOver ([fase3](diseno/fase3.md) §7.K).
 
 ### Fase 4: integración con el sistema (3 semanas)
 - [ ] Windows: menú contextual y sustitución opcional de la copia del Explorador (Ctrl+C / Ctrl+V).

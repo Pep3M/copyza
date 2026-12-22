@@ -3,7 +3,7 @@
 //! Idioma de la interfaz (fase3 §7.K).
 //!
 //! Hay dos catálogos: los textos de los `.slint` (con `@tr()`, traducidos en
-//! `traducciones/en/LC_MESSAGES/copyza-app.po` y empaquetados en el binario
+//! `traducciones/english/LC_MESSAGES/copyza-app.po` y empaquetados en el binario
 //! con `with_bundled_translations`) y los que compone Rust (copyza-vista,
 //! `textos.rs`, y cada módulo con su `match idioma`). Los dos tienen que ir
 //! en el mismo idioma: [`aplicar`] elige el de Slint con el mismo [`Idioma`]
@@ -13,10 +13,14 @@
 //! cualquier `es-*` da español y todo lo demás, inglés. El español es el
 //! idioma original de los `.slint`, así que no tiene `.po`.
 //!
-//! Slint elige solo una traducción empaquetada al crear la primera ventana
-//! según el idioma del sistema, pero si no la encuentra se queda con el
-//! original (español): un sistema en francés saldría en español. Por eso se
-//! elige siempre a mano tras crear la ventana.
+//! Slint elige solo una traducción empaquetada al crear la primera ventana si
+//! el nombre de su carpeta coincide con el idioma del sistema (`en` con
+//! `en-US`), y si no, se queda con el original: un sistema en francés saldría
+//! en español. Por eso se elige siempre a mano tras crear la ventana, y la
+//! carpeta se llama `english` y no `en`: así Slint no elige nada por su
+//! cuenta, y una ventana a la que nadie le pone idioma (la de cada test) sale
+//! siempre en español, sea cual sea el idioma de la máquina (los runners de
+//! la CI están en inglés).
 
 use copyza_vista::{Ajustes, Idioma};
 
@@ -36,13 +40,13 @@ pub fn elegido(ajustes: &Ajustes) -> Idioma {
 fn carpeta(idioma: Idioma) -> &'static str {
     match idioma {
         Idioma::Es => "",
-        Idioma::En => "en",
+        Idioma::En => "english",
     }
 }
 
 /// Pone los textos de Slint en `idioma`. Hay que llamarla después de crear
-/// la primera ventana del hilo (antes no hay contexto de Slint) y vale para
-/// todas las ventanas del hilo, también las que se creen después.
+/// la primera ventana del hilo (antes no hay contexto de Slint) y antes de
+/// conectarla; vale para todas las ventanas del hilo.
 pub fn aplicar(idioma: Idioma) -> Result<(), slint::SelectBundledTranslationError> {
     slint::select_bundled_translation(carpeta(idioma))
 }
@@ -53,11 +57,13 @@ mod tests {
 
     #[test]
     fn ajuste_manda_sobre_el_sistema() {
-        let mut a = Ajustes::default();
-        a.idioma = Some(Idioma::En);
-        assert_eq!(elegido(&a), Idioma::En);
-        a.idioma = Some(Idioma::Es);
-        assert_eq!(elegido(&a), Idioma::Es);
+        for i in [Idioma::En, Idioma::Es] {
+            let a = Ajustes {
+                idioma: Some(i),
+                ..Ajustes::default()
+            };
+            assert_eq!(elegido(&a), i);
+        }
     }
 
     #[test]

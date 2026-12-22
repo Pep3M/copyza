@@ -83,8 +83,10 @@ impl std::fmt::Debug for Config {
 impl Config {
     /// El motor de verdad, las carpetas de por defecto y estos ajustes.
     pub fn con_ajustes(ajustes: Ajustes) -> Self {
-        // --- K: el de los ajustes o el del sistema (`es-*`: español) ---
-        let idioma = crate::idioma::elegido(&ajustes);
+        // --- K: el de los ajustes o español. El del sistema lo pone
+        // `ejecutar` (`idioma::elegido`): así los tests, que no lo piden,
+        // salen en español en cualquier máquina.
+        let idioma = ajustes.idioma.unwrap_or(Idioma::Es);
         Self {
             motor: Arc::new(Motor::nuevo),
             carpeta_diarios: None,

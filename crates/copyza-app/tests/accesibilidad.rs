@@ -133,7 +133,13 @@ fn comprobar(esquema: Esquema) {
         );
         // La señal de éxito y la marca de una casilla.
         exigir(esquema, 3.0, &format!("exito sobre {nd}"), t.get_exito(), d);
-        exigir(esquema, 3.0, &format!("acento sobre {nd}"), t.get_acento(), d);
+        exigir(
+            esquema,
+            3.0,
+            &format!("acento sobre {nd}"),
+            t.get_acento(),
+            d,
+        );
     }
     // La barra frente a su pista: copiando, con error y en pausa.
     for (n, c) in [
@@ -141,7 +147,13 @@ fn comprobar(esquema: Esquema) {
         ("error", t.get_error()),
         ("texto-secundario (en pausa)", t.get_texto_secundario()),
     ] {
-        exigir(esquema, 3.0, &format!("barra {n} sobre la pista"), c, t.get_pista());
+        exigir(
+            esquema,
+            3.0,
+            &format!("barra {n} sobre la pista"),
+            c,
+            t.get_pista(),
+        );
     }
 }
 
@@ -167,14 +179,17 @@ fn duraciones(v: &VentanaPrincipal) -> [i64; 3] {
 #[test]
 fn reducir_movimiento_quita_todas_las_animaciones() {
     let v = comun::ventana();
-    assert!(duraciones(&v).iter().all(|&d| d > 0), "{:?}", duraciones(&v));
+    assert!(
+        duraciones(&v).iter().all(|&d| d > 0),
+        "{:?}",
+        duraciones(&v)
+    );
     // El ajuste propio.
     v.global::<Tema<'_>>().set_reducir_movimiento(true);
     assert_eq!(duraciones(&v), [0, 0, 0]);
     v.global::<Tema<'_>>().set_reducir_movimiento(false);
     // El del sistema (lo pone src/accesibilidad.rs).
-    v.global::<Tema<'_>>()
-        .set_movimiento_reducido_sistema(true);
+    v.global::<Tema<'_>>().set_movimiento_reducido_sistema(true);
     assert_eq!(duraciones(&v), [0, 0, 0]);
 }
 
