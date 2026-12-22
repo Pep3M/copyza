@@ -59,7 +59,7 @@ use std::time::{Duration, Instant};
 use copyza_io::{ClaseError, ErrorIo, IdVolumen, SincronizacionVolumen, Via};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounded};
 
-use crate::contexto::{Contexto, Escrito, punto_de_fallo, restar};
+use crate::contexto::{Contexto, Escrito, punto_de_fallo, restar, sumar};
 use crate::ejecutor::{Salidas, manejar_error};
 use crate::seguridad::madre;
 use crate::util::bloquear;
@@ -274,6 +274,7 @@ fn atraso(e: &Escrito) -> u64 {
 
 /// Pasa un fichero a los verificadores.
 fn pasar(ctx: &Contexto, e: Escrito, tx_ver: &Sender<Escrito>) {
+    sumar(&ctx.c.bytes_sincronizados, atraso(&e));
     ctx.sinc.sale(&e);
     ctx.c.cola_sincronizacion.fetch_sub(1, Ordering::Relaxed);
     ctx.c.cola_verificacion.fetch_add(1, Ordering::Relaxed);
@@ -409,6 +410,9 @@ fn sincronizar_grupos(
             ctx.c.cola_sincronizacion.fetch_sub(1, Ordering::Relaxed);
             let _ = ctx.sistema.borrar_fichero(&e.pieza.temporal);
             restar(&ctx.c.bytes_hechos, e.pieza.entrada.estado.tamano);
+            if e.via != Via::Clonado {
+                restar(&ctx.c.bytes_copiados, e.pieza.entrada.estado.tamano);
+            }
             let p = e.pieza;
             let err = ErrorCopia::desde_io(
                 Etapa::Copia,

@@ -509,6 +509,7 @@ impl Muestreo {
         let ficheros_total = c.ficheros_total.load(Ordering::Relaxed);
         let t = self.inicio.elapsed();
         let estado = efectivo(ctx, ctx.mando.estado());
+        let trabajo = trabajo_pendiente(ctx);
         let estimacion = self.estimador.muestra(
             t,
             &crate::EntradaEstimador {
@@ -518,6 +519,10 @@ impl Muestreo {
                 ficheros_total,
                 total_definitivo: definitivo,
                 activa: estado == EstadoTarea::EnCurso,
+                bytes_copiados: trabajo.map(|x| x.copiados),
+                ficheros_por_confirmar: trabajo.map(|x| x.ficheros_por_confirmar),
+                bytes_por_verificar: trabajo.map(|x| x.por_verificar),
+                bytes_por_volcar: trabajo.and_then(|x| x.por_volcar),
             },
         );
         let cola = |a: &std::sync::atomic::AtomicI64| {
@@ -576,9 +581,54 @@ impl Muestreo {
                 verificadores_activos: n(&c.verificadores_activos),
                 verificadores: verificadores_n,
                 cola_sincronizacion: ctx.sinc.agrupada().then(|| cola(&c.cola_sincronizacion)),
+                bytes_copiados: trabajo.map(|x| x.copiados),
+                ficheros_por_confirmar: trabajo.map(|x| x.ficheros_por_confirmar),
+                bytes_por_verificar: trabajo.map(|x| x.por_verificar),
+                bytes_por_volcar: trabajo.and_then(|x| x.por_volcar),
             },
         }
     }
+}
+
+/// Trabajo por hacer de lo ya copiado (ver [`crate::EntradaEstimador`]).
+#[derive(Debug, Clone, Copy)]
+struct Trabajo {
+    copiados: u64,
+    ficheros_por_confirmar: u64,
+    por_verificar: u64,
+    por_volcar: Option<u64>,
+}
+
+fn trabajo_pendiente(ctx: &Contexto) -> Option<Trabajo> {
+    let op = &ctx.peticion;
+    if op.operacion == crate::Operacion::Verificar {
+        return None;
+    }
+    let c = &ctx.c;
+    let leer = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
+    let copiados = leer(&c.bytes_copiados);
+    let por_verificar = if op.opciones.verificacion == crate::Verificacion::Ninguna {
+        0
+    } else {
+        (copiados + leer(&c.clonados_por_verificar))
+            .saturating_sub(leer(&c.bytes_verificados) + leer(&c.verificacion_abandonada))
+    };
+    // Lo que el sistema tiene sin escribir es de todos los procesos: como
+    // mucho, lo nuestro sin sincronizar.
+    let por_volcar = ctx
+        .sistema
+        .bytes_sucios()
+        .map(|sucios| sucios.min(copiados.saturating_sub(leer(&c.bytes_sincronizados))));
+    // Un fichero copiado que después falla queda contado como copiado y sin
+    // confirmar: el error es de un fichero por fallo, y solo en la estimación.
+    let ficheros_por_confirmar =
+        leer(&c.ficheros_copiados).saturating_sub(leer(&c.ficheros_copiados_confirmados));
+    Some(Trabajo {
+        copiados,
+        ficheros_por_confirmar,
+        por_verificar,
+        por_volcar,
+    })
 }
 
 /// Verificadores: los pedidos o, en automático, la mitad de los ejecutores;

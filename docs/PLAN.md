@@ -82,7 +82,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Sistema de diseño: tipografía, números tabulares, color de acento, claro y oscuro, y movimiento informativo.
 - [x] Ventana de copia con los niveles de información 0 a 3 desplegables.
 - [x] Indicador de qué limita la copia y de la estrategia elegida, explicada en una frase (motor, CLI con `copyza cp --detalle` y nivel 2 de la ventana, [fase3](diseno/fase3.md) §7.B).
-- [ ] Tiempo restante estabilizado y honesto. Estimador del motor, CLI y ventana (con su redondeo) hechos y probados con trazas sintéticas; falta que cumpla con trazas reales (error medio del 23 al 365 % en este portátil frente al 20 % pedido, ver [fase3](diseno/fase3.md) §7.B).
+- [ ] Tiempo restante estabilizado y honesto. Estimador del motor, CLI y ventana (con su redondeo) hechos y probados con trazas sintéticas; con los contadores de trabajo de verdad hecho, como se lee, da un 0-17 % de error medio en `codigo`, `grandes`, `pequenos` y dos `mezcla` (con el 80-100 % dentro del ±30 %; lo que falta es el primer segundo en «calculando…»), pero no en las copias cuya velocidad cambia a mitad (`video` con la caché SLC agotada, `mezcla-3`: error medio del 31 al 60 %); decidido no bajar el criterio y volver a «calculando…» cuando el modelo pasa a más del doble, ver [fase3](diseno/fase3.md) §7.B.
 - [x] Panel de conflictos y errores no modal, con decisiones recordadas.
 - [x] Vista previa antes de copiar (qué se copia, qué se salta y si cabe).
 - [ ] Bandeja del sistema, arrastrar y soltar, y atajos de teclado.

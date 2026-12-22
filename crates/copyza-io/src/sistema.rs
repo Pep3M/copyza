@@ -228,6 +228,13 @@ pub trait SistemaFicheros: Send + Sync {
         Ok(())
     }
 
+    /// Bytes que el sistema tiene en memoria sin haberlos escrito en el disco
+    /// (de todos los procesos y discos). Linux: `Dirty` más `Writeback` de
+    /// `/proc/meminfo`. `None` donde no se sabe (y por defecto).
+    fn bytes_sucios(&self) -> Option<u64> {
+        None
+    }
+
     // ---- Orden físico de lectura (Fase 2, paquete F) ----
 
     /// Posición física de los datos del fichero `ruta` en su disco (ver
@@ -424,6 +431,10 @@ impl SistemaFicheros for SistemaNativo {
 
     fn adelantar_escritura(&self, ruta: &Path) -> Result<(), ErrorIo> {
         plataforma::adelantar_escritura(ruta).map_err(con(Operacion::Sincronizar, ruta))
+    }
+
+    fn bytes_sucios(&self) -> Option<u64> {
+        plataforma::bytes_sucios()
     }
 
     // ---- Orden físico de lectura (Fase 2, paquete F) ----

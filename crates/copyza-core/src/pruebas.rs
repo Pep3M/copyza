@@ -938,6 +938,10 @@ impl SistemaFicheros for SistemaConFallos {
         self.interior.adelantar_escritura(ruta)
     }
 
+    fn bytes_sucios(&self) -> Option<u64> {
+        self.interior.bytes_sucios()
+    }
+
     // ---- Orden físico de lectura (Fase 2, paquete F) ----
 
     fn posicion_fisica(&self, ruta: &Path) -> Option<u64> {

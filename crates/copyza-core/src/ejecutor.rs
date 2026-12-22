@@ -266,6 +266,7 @@ impl Observador for ObsCopia<'_> {
         }
         self.contados[i] += datos.len() as u64;
         sumar(&self.ctx.c.bytes_hechos, datos.len() as u64);
+        sumar(&self.ctx.c.bytes_copiados, datos.len() as u64);
         let tamano = self.tamanos.get(i).copied().unwrap_or(0);
         self.ctx
             .ritmo
@@ -284,6 +285,7 @@ impl Observador for ObsCopia<'_> {
         }
         self.contados[i] += longitud;
         sumar(&self.ctx.c.bytes_hechos, longitud);
+        sumar(&self.ctx.c.bytes_copiados, longitud);
         self.control()
     }
 
@@ -474,7 +476,18 @@ fn copiar(
                 };
                 // Lo que no pasó por el observador (clonado, núcleo) cuenta ahora.
                 if h.bytes > obs.contados[i] {
-                    sumar(&ctx.c.bytes_hechos, h.bytes - obs.contados[i]);
+                    let n = h.bytes - obs.contados[i];
+                    sumar(&ctx.c.bytes_hechos, n);
+                    if h.via != Via::Clonado {
+                        sumar(&ctx.c.bytes_copiados, n);
+                    } else if opciones.verificacion == Verificacion::Completa {
+                        // El clonado también se relee.
+                        sumar(&ctx.c.clonados_por_verificar, n);
+                    }
+                }
+                sumar(&ctx.c.ficheros_copiados, 1);
+                if h.sincronizado && h.via != Via::Clonado {
+                    sumar(&ctx.c.bytes_sincronizados, h.bytes);
                 }
                 if agrupada
                     && !h.sincronizado
@@ -522,6 +535,7 @@ fn copiar(
             }
             Err(e) => {
                 restar(&ctx.c.bytes_hechos, obs.contados[i]);
+                restar(&ctx.c.bytes_copiados, obs.contados[i]);
                 // El backend ya lo borra; se repite por si acaso (no existe = bien).
                 borrar_temporal(ctx, &pieza.temporal);
                 if e.clase() == ClaseError::Cancelado && !ctx.cancelado() {
@@ -711,7 +725,10 @@ fn verificar_uno(ctx: &Contexto, e: Escrito, buffers: &mut PoolDeBuffers, s: &Sa
                     false,
                     buffers,
                 )
-                .map_err(|io| Box::new(error_io(Etapa::Verificacion, &io, p.intentos + 1)))?
+                .map_err(|io| {
+                    sumar(&ctx.c.verificacion_abandonada, tamano);
+                    Box::new(error_io(Etapa::Verificacion, &io, p.intentos + 1))
+                })?
                 .0
             }
         };
@@ -882,6 +899,7 @@ fn verificar_uno(ctx: &Contexto, e: Escrito, buffers: &mut PoolDeBuffers, s: &Sa
             accion: Some(accion),
             llevado: Some(tamano),
             fichero: true,
+            copiado: true,
             evento,
         },
     };
