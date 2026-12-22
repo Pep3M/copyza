@@ -51,15 +51,27 @@ fn correr(
             let _ = slint::quit_event_loop();
             return;
         };
-        if paso(&ui) {
+        if h.get() {
+            let _ = slint::quit_event_loop();
+        } else if paso(&ui) {
             h.set(true);
             let _ = slint::quit_event_loop();
         } else if inicio.elapsed() > PLAZO {
             let _ = slint::quit_event_loop();
         }
     });
-    if let Err(e) = slint::run_event_loop() {
-        panic!("bucle de eventos: {e}");
+    // Una salida pendiente de una vuelta anterior (el reloj puede pedir
+    // salir dos veces antes de que el bucle pare) termina el bucle en el
+    // acto: se vuelve a entrar hasta que el paso diga que sí o pase el plazo
+    // (como en `tests/idiomas.rs`). Sin esto, en macOS x86_64 la segunda
+    // copia «no terminaba» a los pocos segundos (run 51144654362).
+    loop {
+        if let Err(e) = slint::run_event_loop() {
+            panic!("bucle de eventos: {e}");
+        }
+        if hecho.get() || inicio.elapsed() > PLAZO {
+            break;
+        }
     }
     reloj.stop();
     hecho.get()

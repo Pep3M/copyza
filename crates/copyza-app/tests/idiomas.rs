@@ -291,16 +291,25 @@ const INTERACTIVOS: [AccessibleRole; 10] = [
     AccessibleRole::Image,
 ];
 
+/// Un identificador de tarea: 16 cifras hexadecimales (como lo escribe
+/// `ventana::id_texto`).
+fn es_id_hex(w: &str) -> bool {
+    w.len() == 16 && w.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Comprueba una pantalla: nada en español y todo lo interactivo con nombre.
 fn revisar(ui: &VentanaPrincipal, pantalla: &str, vistas: &mut usize) {
     let textos = textos_visibles(ui);
     assert!(!textos.is_empty(), "{pantalla}: no se ve nada");
     for t in &textos {
         // Las rutas son datos, no texto de la interfaz (y el temporal tiene
-        // letras al azar: «.tmpJQ2h1y» da una «y» suelta).
+        // letras al azar: «.tmpJQ2h1y» da una «y» suelta). El identificador
+        // de una tarea (16 cifras hexadecimales al azar) también: con
+        // «46de10b40040bcde» salía un «de» (run 51144654362).
         let sin_rutas: Vec<&str> = t
             .split_whitespace()
             .filter(|w| !w.contains(['/', '\\']))
+            .filter(|w| !es_id_hex(w))
             .collect();
         if let Some(p) = parece_espanol(&sin_rutas.join(" ")) {
             panic!("{pantalla}: «{t}» tiene «{p}» (lista de control del español)");
