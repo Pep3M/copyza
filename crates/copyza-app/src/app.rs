@@ -251,12 +251,16 @@ impl App {
             let debil = ui.as_weak();
             move || {
                 let celda = Arc::clone(&celda);
+                // --- L: medida de la interfaz ---
+                crate::medir::entrega();
                 // Si el bucle de eventos ya terminó (al cerrar), no hay a
                 // quién entregar.
                 let _ = debil.upgrade_in_event_loop(move |ui| {
                     if let Some(b) = celda.get()
                         && let Some(inst) = b.tomar()
                     {
+                        // --- L: medida de la interfaz ---
+                        let antes = crate::medir::antes_de_aplicar();
                         ventana::aplicar(&ui, &inst, idioma, nivel);
                         // --- E: conflictos ---
                         crate::conflictos::aplicar(&inst);
@@ -268,6 +272,8 @@ impl App {
                         crate::ajustes::observar(&ui, &inst);
                         // --- K: región viva (fin, errores y conflictos) ---
                         crate::accesibilidad::anunciar(&ui, &inst);
+                        // --- L: medida de la interfaz ---
+                        crate::medir::aplicada(&ui, &inst, antes);
                     }
                 });
             }

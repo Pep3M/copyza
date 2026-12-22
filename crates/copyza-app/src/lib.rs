@@ -36,6 +36,9 @@ pub mod accesibilidad;
 pub mod idioma;
 // --- fin K ---
 pub mod ventana;
+// --- L: medida de la interfaz ---
+pub mod medir;
+// --- fin L ---
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -239,6 +242,8 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
             let mut soltar = entrada::receptor_soltar(&ui);
             ui.window().on_winit_window_event(move |_, evento| {
                 soltar(evento);
+                // --- L: medida de la interfaz ---
+                medir::evento_winit(evento);
                 EventResult::Propagate
             });
         }
@@ -253,6 +258,8 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
             let mut soltar = entrada::receptor_soltar(&ui);
             ui.window().on_winit_window_event(move |_, evento| {
                 soltar(evento);
+                // --- L: medida de la interfaz ---
+                medir::evento_winit(evento);
                 if matches!(evento, winit::event::WindowEvent::RedrawRequested)
                     && let Some((app, rutas, conectar_g)) = pendiente.take()
                 {
@@ -341,6 +348,10 @@ fn primer_fotograma(salir: bool, app: App, rutas: Vec<PathBuf>, conectar_g: Rc<d
         return;
     }
     slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        // --- L: medida de la interfaz ---
+        if let Some(ui) = app.ventana() {
+            medir::primer_fotograma(&ui);
+        }
         tras_primer_fotograma(&app, rutas);
         // --- G: bandeja, notificaciones e instancia única ---
         conectar_g();

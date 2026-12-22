@@ -85,11 +85,14 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Tiempo restante estabilizado y honesto. Estimador del motor, CLI y ventana (con su redondeo) hechos y probados con trazas sintéticas; con los contadores de trabajo de verdad hecho, como se lee, da un 0-17 % de error medio en `codigo`, `grandes`, `pequenos` y dos `mezcla` (con el 80-100 % dentro del ±30 %; lo que falta es el primer segundo en «calculando…»), pero no en las copias cuya velocidad cambia a mitad (`video` con la caché SLC agotada, `mezcla-3`: error medio del 31 al 60 %); decidido no bajar el criterio y volver a «calculando…» cuando el modelo pasa a más del doble, ver [fase3](diseno/fase3.md) §7.B.
 - [x] Panel de conflictos y errores no modal, con decisiones recordadas.
 - [x] Vista previa antes de copiar (qué se copia, qué se salta y si cabe).
-- [ ] Bandeja del sistema, arrastrar y soltar, y atajos de teclado.
-- [ ] Al terminar: notificación, expulsar el USB, suspender o apagar, e impedir la suspensión durante la copia.
+- [ ] Bandeja del sistema, arrastrar y soltar, y atajos de teclado. Hechos y probados sin pantalla (atajos, bandeja con el escritorio falso) y en la prueba de humo con una bandeja falsa; falta la prueba a mano: bandeja real y soltar desde el explorador en Windows, macOS y X11 ([protocolo](benchmarks/protocolo.md), caso 7: P2, P7 y P8).
+- [ ] Al terminar: notificación, expulsar el USB, suspender o apagar, e impedir la suspensión durante la copia. Hechos y probados con el escritorio falso (orden fin → cuenta atrás → acción); falta la prueba a mano con una memoria USB y la máquina de verdad en los tres sistemas ([protocolo](benchmarks/protocolo.md), caso 7: P3 a P6).
 - [x] Historial con búsqueda e informe exportable.
 - [x] Destinos favoritos y perfiles de copia.
 - [x] Idiomas español e inglés y revisión de accesibilidad (teclado, lector de pantalla y contraste). Inglés empaquetado y con cobertura completa, idioma del sistema, región viva, contraste AA, foco y «reducir movimiento» del sistema; selector de idioma en los ajustes; queda la pasada manual con Orca, Narrador y VoiceOver ([fase3](diseno/fase3.md) §7.K).
+- [x] Medir la interfaz en Linux (arranque, memoria, CPU, fluidez, respuesta y GUI frente a CLI) y protocolo a mano para Windows y macOS ([benchmarks](benchmarks.md#interfaz-fase-3), [protocolo](benchmarks/protocolo.md) caso 7). Cumplen arranque (56-64 ms), memoria en reposo (28 MiB) y con una copia (64 MiB), CPU oculta y en reposo, respuesta y `pequenos` al 98,7 % de la CLI.
+- [ ] Metas de la interfaz que no se cumplen en Linux: CPU de la interfaz copiando (4,2 % y 7,1 % frente a 2 y 4 %), memoria con 10 tareas (276 MiB) y tras 100 copias (+48 MiB), `grandes` al 97,6 % de la CLI, latencia p99 de 16-28 ms y binario de 27,6 MiB (meta 20); causa y siguiente paso de cada una en [benchmarks](benchmarks.md#interfaz-fase-3).
+- [ ] Medir la interfaz en Windows y macOS y pasar las pruebas a mano ([protocolo](benchmarks/protocolo.md), caso 7).
 
 ### Fase 4: integración con el sistema (3 semanas)
 - [ ] Windows: menú contextual y sustitución opcional de la copia del Explorador (Ctrl+C / Ctrl+V).

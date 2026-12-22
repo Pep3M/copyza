@@ -26,7 +26,9 @@ Variables de entorno:
   SLINT_BACKEND=...              Backend y renderizador de Slint (manda sobre
                                  la anterior)
   COPYZA_LIMITE=BYTES/S          Límite de velocidad de las copias (para medir
-                                 la interfaz con una copia larga)";
+                                 la interfaz con una copia larga)
+  COPYZA_MEDIR=1                 Escribe marcas de tiempo y la fluidez para
+                                 crates/copyza-app/medir/medir.py";
 
 /// Qué hacer.
 #[derive(Debug, Clone, PartialEq, Eq)]

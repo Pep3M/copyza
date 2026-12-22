@@ -404,3 +404,55 @@ Criterios de los paquetes que quedaron sin cumplir o sin medir (detalle en §5 d
 | G | Aviso de caída de velocidad una vez en el QLC | ✓ aquí; **pendiente** en un USB real (caso 3) |
 | H | Otro lector conserva ≥ 70 % de su velocidad con `--discreto` | ✗ 45-90 %, mediana ~61 % (antes 28-83 %, frenando ya sincronizaciones y metadatos). No medible en este QLC: con la copia parada del todo el lector sigue al 55-69 % (§5.H de [fase2](diseno/fase2.md)); **pendiente** con un disco no QLC o un HDD (caso 5) |
 | D | Dos tareas sobre el mismo HDD se encadenan | ✓ con dobles en los tests; **pendiente** con un HDD real (caso 2) |
+
+## Interfaz (Fase 3)
+
+### Linux: portátil de desarrollo (2026-12-22)
+
+Las metas son las de §1 de [diseno/fase3](diseno/fase3.md). Medido con [`crates/copyza-app/medir/medir.py`](../crates/copyza-app/medir/medir.py) (adaptado del `spikes/medir.py` del spike) sobre `copyza-app` en release (renderizador por software, el de por defecto), con el cerrojo de las medidas y la carga de 1 min por debajo de 1 al empezar cada fase. Para no robar el foco ni tocar la bandeja, el historial ni los ajustes del usuario, la ventana corre en un **sway sin pantalla** (1920×1080 a 60 Hz, renderizador pixman) con su propio bus de sesión (bandeja y notificaciones falsas de `humo/bandeja_falsa.py`, sin portal ni AT-SPI) y carpetas temporales. El arranque en caliente se repitió en el Hyprland de verdad (`--escritorio-real`: 10 ventanas que se cierran solas). Las copias van a 5 MB/s (`COPYZA_LIMITE`) para que duren toda la sesión; PSS en MiB de `/proc/<pid>/smaps_rollup`, CPU en % de un núcleo (`utime + stime` del hilo principal, que es el de la interfaz, y del hilo `copyza-puente`). Fluidez: duración de cada fotograma (del `RedrawRequested` de winit a la vuelta siguiente del bucle), latencia de la entrega del puente al final del primer fotograma que empieza después de aplicarla, e intervalo entre fotogramas con cambios; se instrumenta con `COPYZA_MEDIR=1` (`src/medir.rs`, sin coste si no se pide).
+
+```sh
+cargo build --release -p copyza-app -p copyza-cli -p copyza-bench
+flock ~/copyza-bench/.cerrojo python3 crates/copyza-app/medir/medir.py --escritorio-real --salida linux.json
+flock ~/copyza-bench/.cerrojo python3 crates/copyza-app/medir/medir.py --fases velocidad --destino /tmp/destino-velocidad
+```
+
+Estado: ✓ cumplido, ✗ no cumplido (con la causa y el siguiente paso) o **pendiente**. Windows y macOS: **sin medir**; se miden con el [protocolo](benchmarks/protocolo.md), caso 7 (P1 para arranque y memoria, P10 y P11 para la accesibilidad).
+
+| Objetivo | Meta | Linux (este portátil) | Estado |
+|---|---|---|---|
+| Arranque | En caliente ≤ 200 ms (meta 150); en frío ≤ 400 ms; mediana de 10 | Caliente: **56 ms** sin pantalla (52-59), **64 ms** en Hyprland (62-151; las dos primeras, 111 y 151). Frío (binario y bibliotecas expulsados de la caché con `fadvise`): **91 ms** (79-106) | ✓. Windows y macOS: sin medir (P1) |
+| Memoria en reposo | < 60 MB, mediana de 3 sesiones | **28,3 MiB** | ✓ |
+| Memoria con una copia y el nivel 2 | < 70 MB | **64,1 MiB** (nivel 1: 63,4). La misma copia con la CLI ocupa 36,3 MiB: unos 34 MiB son búferes del motor (dos zonas anónimas de 12 y 16 MiB), no de la interfaz. Con la ventana oculta, 24-56 MiB según la tanda | ✓ (justo) |
+| Memoria con 10 tareas | < 80 MB | **275,9 MiB** | ✗ **Causa**: el motor reserva ~25 MiB de búferes por tarea (lectores adelantados y bloques de 4-8 MiB), también con la copia frenada; la interfaz no pasa de su reposo. **Siguiente paso** (motor, Fase 6): un fondo de búferes común a todas las tareas de un proceso, o búferes proporcionales a la velocidad cuando hay límite |
+| Memoria tras 100 copias | El reposo no crece más de 5 MB | Dejando abiertas las 100 tarjetas terminadas (lo que pasa si nadie las cierra): **+85 a +107 MiB**. Cerrando cada una al terminar: **+45 a +48 MiB**. Con `MALLOC_ARENA_MAX=2`: +65 MiB y **+4,0 MiB** | ✗ **Causa**: dos. (1) Las arenas de glibc: cada hilo del motor crea la suya y la memoria liberada no vuelve al sistema (~40 MiB de los 48). (2) Una tarea terminada conserva su `Tarea`, sus canales y su estado plegado hasta que se cierra la tarjeta (~0,6 MiB cada una). **Siguiente paso**: limitar las arenas al arrancar `copyza-app` (`mallopt(M_ARENA_MAX, 2)` en copyza-io, que es donde va el `unsafe`) y soltar la `Tarea` al recibir el `fin` conservando solo la instantánea; luego repetir la fase `cien` |
+| CPU de la interfaz, nivel 1 | ≤ 2 % de un núcleo | **4,2 %** (proceso entero 8,8 %; la CLI con la misma copia, 4,8 %) | ✗ **Causa**: unos 18 fotogramas por segundo (dos por entrega a 10 Hz) de 3-4 ms cada uno con el renderizador por software; con «reducir movimiento» sigue igual (4,1 %), así que no es la animación de la barra. **Siguiente paso**: averiguar por qué cada entrega pinta dos veces (¿el título de la ventana, que cambia con el porcentaje?) y si el software repinta la ventana entera en vez de la zona cambiada |
+| CPU de la interfaz, nivel 2 con gráfico | ≤ 4 % | **7,1 %** (sin movimiento, 7,2 %) | ✗ Misma causa, más el gráfico (`Path` que se rehace en cada tic). **Siguiente paso**: el de arriba y redibujar el gráfico a 2 Hz |
+| CPU con la ventana oculta en la bandeja | ≤ 0,3 % | **0,0 %** (0,0-0,1 %) | ✓ |
+| CPU sin copias | 0,0 % (ningún temporizador vivo) | **0,0 %**; tras 100 copias, 0,0 % | ✓ |
+| CPU del puente | (§2.3) | < 0,1 % con una copia; 0,2 % con 10 | ✓ |
+| El motor no pierde | ≥ 98 % de la velocidad de la CLI en `pequenos` y `grandes`, mediana de 5 intercaladas | Hacia tmpfs, caché caliente (copyza-bench, abajo). Duración según el motor (historial): **98,7 %** en `pequenos` (1,624 frente a 1,603 s) y **97,6 %** en `grandes` (2,293 frente a 2,237 s). De reloj, del `exec` a la salida: 93,7 % y 94,2 % | `pequenos` ✓; `grandes` ✗ por poco. **Causa**: la GUI paga ~0,1 s fijos (crear la ventana, esperar al primer fotograma para lanzar la copia, §2.5, y cerrar), que en copias de 2 s son el 5 %; en el motor quedan 56 ms en `grandes`, dentro de lo que varían las muestras (2,27-2,42 s). **Siguiente paso**: repetir con copias de 30 s o más (`grandes` hacia el disco o `--escala 4`) para separar el coste fijo del de régimen |
+| Fluidez: latencia evento → fotograma | p99 ≤ 20 ms | p50 2,7 ms (nivel 1) y 4,6 ms (nivel 2); p99 (la peor de 3 sesiones) **16-28 ms** según la tanda: 17-22 ms en la última | ✗ al límite. **Causa**: el fotograma espera a la señal del compositor (60 Hz: hasta 16,7 ms) y luego pinta en 3-5 ms. **Siguiente paso**: medirlo en Hyprland con una copia (aquí solo se midió sin pantalla) y, si se confirma, pintar en cuanto llega la entrega sin esperar a la señal o aceptar como meta «un periodo de refresco + 5 ms» (decisión del usuario) |
+| Fluidez: ningún fotograma > 100 ms | Durante una copia | Máximo **14,6 ms**; aplicar una instantánea, ≤ 0,7 ms | ✓ |
+| Fluidez: intervalo entre fotogramas | p99 ≤ 1,2 × el periodo elegido (100 ms → 120 ms) | p50 100,6 ms; p99 **102,8-104,7 ms** | ✓ |
+| Respuesta | Pausar o cancelar se ven en ≤ 100 ms; la cancelación termina en ≤ 1 s | Pulsando «Pausar todas» y «Cancelar todas» (sus callbacks), 5 sesiones: pausar se ve en 2,4 ms (máx. 3,3) y se pinta en 4,2 ms (4,6); reanudar, 3,4 ms (19,1); cancelar se ve en 2,8 ms (17,5) y se pinta en 4,2 ms (18,4); la cancelación termina en **17,5 ms** (19,6) | ✓ |
+| Tiempo restante | Criterios del paquete B | Ver §7.B de [diseno/fase3](diseno/fase3.md): cumple en copias de velocidad estable, no en las que cambian de velocidad a mitad (caché SLC, `mezcla-3`) | ✗ en trazas reales; **decisión pendiente del usuario** |
+| Accesibilidad | Rol y nombre, teclado, contraste AA, sin animaciones con «reducir movimiento»; Orca, Narrador y VoiceOver | Tests sin pantalla de K en verde (roles y nombres en español e inglés, contraste en claro y oscuro, «reducir movimiento» del ajuste y del sistema) | Tests ✓; **pendiente**: lectores de pantalla y «reducir movimiento» del sistema a mano (P10, P11) |
+| Binario | Release sin símbolos ≤ 20 MiB | **27,6 MiB** (28 915 680 bytes; `.text`, 19,4 MB). Probado `opt-level = "s"` solo para copyza-app: 1,7 MB menos de `.text`, no basta | ✗ **Causa**: el paquete A cabía en 20 MiB con la ventana mínima; desde entonces la interfaz completa (el código que genera Slint de los `.slint` son 8,6 MB de Rust), historial, notificaciones, diálogos, vigilia y D-Bus. **Siguiente paso**: `cargo bloat --crates` con el perfil `bench-release` para ver qué pesa, y decidir entre `opt-level = "z"` en lo que no es camino caliente, quitar características de Slint o subir la meta |
+| Idiomas | Cero cadenas sin traducir al inglés | Tests de cobertura del `.po` y del catálogo de Rust (paquete K) | ✓ |
+
+**GUI frente a CLI** (`medir.py --fases velocidad`: copyza-bench con dos herramientas, `copyza cp ORIGEN DESTINO` y `copyza-app ORIGEN DESTINO` hasta que termina la copia, vía `medir/copia_gui.sh`; 5 repeticiones intercaladas; destino en tmpfs para que el ruido del disco no tape un 2 %):
+
+| Conjunto | Herramienta | Mediana (s) | MB/s | Ficheros/s | CPU usr (s) | CPU sys (s) | Motor (s) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| pequenos | copyza-cli | 1,64 | 290 | 61 076 | 5,85 | 10,77 | 1,603 |
+| pequenos | copyza-app | 1,75 | 271 | 57 099 | 5,96 | 10,82 | 1,624 |
+| grandes | copyza-cli | 2,27 | 1 892 | 1 | 4,11 | 5,40 | 2,237 |
+| grandes | copyza-app | 2,41 | 1 783 | 1 | 4,37 | 5,60 | 2,293 |
+
+**Observaciones.**
+
+1. **Sin pantalla frente a Hyprland**: con el renderizador por software la aplicación pinta igual en los dos; lo que cambia es el compositor. El arranque en caliente sale 8 ms más lento en Hyprland (64 frente a 56 ms). El resto de cifras son sin pantalla; la CPU y la memoria de la aplicación no dependen del compositor, pero la latencia sí (su señal de fotograma).
+2. **Arranque frente al spike**: 56-64 ms frente a 178-200 ms del spike con FemtoVG; es el renderizador por software (decisión del paquete A) y esperar a pintar para todo lo demás (§2.5).
+3. **La memoria de una copia es del motor**: la ventana en reposo ocupa 28 MiB y una copia la sube a 63-64 MiB, lo mismo que suma la CLI sola (36 MiB) a su propio reposo. Con la ventana oculta, la interfaz suelta su búfer de pintado (~8 MiB). Lo que no cumple (10 tareas, 100 copias) es memoria del motor y de glibc, no de Slint.
+4. **Volcados**: ninguno durante las medidas. Al preparar el entorno, un primer `sway` sin pantalla abortó al arrancar (14:44:55) porque la ruta de su socket pasaba de 108 bytes; desde entonces medir.py pone el socket en el `XDG_RUNTIME_DIR` del usuario, comprueba la longitud antes de lanzar sway y lo cierra con `swaymsg exit`, esperando a que salga.

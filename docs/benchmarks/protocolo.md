@@ -1,6 +1,6 @@
 # Protocolo para medir en tus máquinas
 
-Medidas de la Fase 2 que no se pueden hacer en el portátil de desarrollo (no tiene HDD, USB, un segundo disco, Windows ni macOS) ni en la CI (máquinas virtuales con discos compartidos). Es el §4.3 de [diseno/fase2](../diseno/fase2.md); los resultados se publican en [benchmarks.md](../benchmarks.md).
+Medidas de las Fases 2 y 3 que no se pueden hacer en el portátil de desarrollo (no tiene HDD, USB, un segundo disco, Windows ni macOS) ni en la CI (máquinas virtuales con discos compartidos). Es el §4.3 de [diseno/fase2](../diseno/fase2.md) y, para la interfaz (caso 7), el §8.3 de [diseno/fase3](../diseno/fase3.md); los resultados se publican en [benchmarks.md](../benchmarks.md).
 
 Cada caso dice qué preparar, qué ejecutar, cuánto tarda y qué devolver. Se pueden hacer por separado y en cualquier orden. Lo que más falta, por orden: **6** (línea base de Windows y macOS), **4** (Windows NVMe), **2** (HDD) y **3** (USB).
 
@@ -12,6 +12,7 @@ Cada caso dice qué preparar, qué ejecutar, cuánto tarda y qué devolver. Se p
 | [4](#4-windows-nvme-ficheros-pequeños) | Windows con NVMe | 100 000 pequeños ≥ 1,5× Robocopy `/MT` y FastCopy | 30-45 min |
 | [5](#5-modo-discreto) | Cualquiera con un HDD | Otro programa conserva ≥ 70 % de su velocidad | 20 min |
 | [6](#6-línea-base-de-la-fase-0-windows-y-macos) | Windows y macOS | Línea base con Robocopy, FastCopy, TeraCopy, Explorador y Finder | 1-2 h por máquina |
+| [7](#7-interfaz-fase-3-pruebas-a-mano) | Linux, Windows y macOS (una memoria USB) | La interfaz: arranque, memoria, bandeja, notificaciones, al terminar, soltar, diálogos, favoritos, lector de pantalla y «reducir movimiento» | 1-1,5 h por máquina |
 
 ## 0. Preparación (una vez por máquina)
 
@@ -241,3 +242,128 @@ copyza-bench run --corpus ~/copyza/corpus --destino ~/copyza/destino --repeticio
 Mide Copyza y sus variantes, `cp`, rsync y `ditto` (y xcp o fcp si están). Unos 60-90 min. **Finder**, a mano: duplicar `pequenos` y `grandes` arrastrándolos con ⌥ a `~/copyza/manual`, tres veces cada uno, desde que se suelta hasta que desaparece la barra de progreso; borrar el destino y vaciar la papelera entre una y otra.
 
 Al terminar, borrar `C:\copyza` o `~/copyza` (unos 15 GiB de corpus).
+
+## 7. Interfaz (Fase 3): pruebas a mano
+
+Todo lo de la ventana que no se puede probar en la CI ni sin pantalla (§8 de [diseno/fase3](../diseno/fase3.md)): una lista única con lo que dejaron pendiente los paquetes F, G, H, J y K, más las medidas de §8.3. Las cifras de este portátil están en [benchmarks.md](../benchmarks.md#interfaz-fase-3); esto completa Windows y macOS y lo que aquí solo se puede ver a mano.
+
+**Preparación.** Compilar la interfaz además de la CLI (en Windows, con las mismas Build Tools del §0):
+
+```sh
+cargo build --release -p copyza-app -p copyza-cli
+```
+
+Queda `target/release/copyza-app` (`copyza-app.exe` en Windows). Hace falta una carpeta `<ORIGEN>` de unos 500 MB con varios ficheros (por ejemplo, `copyza-bench corpus --dir <ORIGEN> --conjunto mezcla --escala 0.1`), una carpeta `<DESTINO>` vacía y, para P5 y P9, una memoria USB. Para tener tiempo de mirar, las copias van frenadas a 5 MB/s con `COPYZA_LIMITE`:
+
+```sh
+# Linux y macOS
+COPYZA_LIMITE=5000000 target/release/copyza-app <ORIGEN> <DESTINO>
+```
+
+```powershell
+# Windows (PowerShell)
+$env:COPYZA_LIMITE = 5000000; .\target\release\copyza-app.exe <ORIGEN> <DESTINO>
+```
+
+Cada prueba es independiente; si una falla, se anota y se sigue. **Qué devolver**: el `notas.txt` del §0 con, por cada prueba, «bien», «mal: lo que pasó» o «no probada», y el sistema y su versión. En la columna «Dónde», L = Linux (este portátil: Hyprland, Waybar y mako), W = Windows, M = macOS.
+
+| # | Prueba | Dónde | Pendiente de |
+|---|---|---|---|
+| P1 | Arranque y memoria | W, M | §8.3 |
+| P2 | Bandeja: icono, menú y descripción | L, W, M | G |
+| P3 | Notificaciones | L, W, M | G, H |
+| P4 | Suspensión impedida durante la copia | L, W, M | G |
+| P5 | Al terminar: expulsar la memoria USB | L, W, M | H |
+| P6 | Al terminar: suspender y apagar | L, W, M | H |
+| P7 | Soltar ficheros desde el explorador | W, M, L con X11 | F |
+| P8 | Diálogos «Abrir…» y «Elegir destino» y pegar rutas | L, W, M | F |
+| P9 | Favoritos con una memoria USB | L, W, M | J |
+| P10 | Lector de pantalla | L (Orca), W (Narrador), M (VoiceOver) | K |
+| P11 | «Reducir movimiento» del sistema | L, W, M | K |
+
+### P1. Arranque y memoria (Windows y macOS)
+
+Con la aplicación cerrada:
+
+```sh
+python3 crates/copyza-app/medir/arranque.py target/release/copyza-app
+```
+
+En Windows, `python crates\copyza-app\medir\arranque.py target\release\copyza-app.exe`. Abre y cierra la ventana 11 veces (cada una, una fracción de segundo) y escribe la mediana del arranque **en caliente**. Meta: ≤ 200 ms.
+
+- **En frío**, macOS: `sudo -v` y luego lo mismo con `--frio` (vacía la caché con `purge` antes de cada arranque). Windows: reiniciar, esperar 2 min sin tocar nada y ejecutar `arranque.py ... --frio --repeticiones 1`; tres veces (tres reinicios), o una si no hay tiempo. Meta: ≤ 400 ms.
+- **Memoria en reposo**: abrir `copyza-app` sin argumentos, esperar 10 s y anotar, en Windows, el Administrador de tareas → Detalles → columna «Memoria (espacio de trabajo privado)» (añadirla con clic derecho en las columnas si no está); en macOS, el Monitor de Actividad → Memoria → columna «Memoria». Luego, con la copia frenada de la preparación en marcha y la tarjeta en el nivel 2 (Ctrl+3 con la tarjeta enfocada), la misma columna a los 10 s. Metas: < 60 MB en reposo y < 70 MB copiando.
+
+### P2. Bandeja
+
+Con la copia frenada en marcha:
+
+1. Aparece el icono de Copyza en la bandeja (Linux: en Waybar; Windows: junto al reloj, quizá dentro de «^»; macOS: en la barra de menús). Al pasar el ratón, la descripción dice «Copyza · NN %».
+2. El menú del icono tiene «Mostrar Copyza», «Pausar todas» y «Salir». «Pausar todas» pausa la copia (la tarjeta dice «En pausa») y el mismo elemento pasa a «Reanudar todas».
+3. Cerrar la ventana con la X: la ventana desaparece, el icono sigue y sale la notificación «Copyza sigue copiando» (solo la primera vez). «Mostrar Copyza» la vuelve a traer.
+4. «Salir» con la copia en marcha pide confirmación en la ventana; con «Salir y cancelar», el proceso termina y el icono desaparece (la copia queda para reanudar la próxima vez).
+
+### P3. Notificaciones
+
+1. Al terminar una copia sale «Copia terminada» con el destino. Con la ventana oculta en la bandeja también.
+2. Una copia con un conflicto (copiar dos veces la misma carpeta al mismo destino cambiando antes un fichero del origen) termina el resto y avisa con «La copia te espera».
+3. Anotar a nombre de quién sale: en macOS sale como «Finder» y en Windows como «PowerShell» o «Windows PowerShell» mientras no haya instaladores (Fase 7). Es lo esperado; anotar si no sale nada.
+
+### P4. Suspensión impedida
+
+Durante la copia frenada, y otra vez con la copia en pausa y al terminar:
+
+- Linux: `systemd-inhibit --list --no-pager` lista Copyza copiando; en pausa o terminada, ya no.
+- macOS: `pmset -g assertions` lista una aserción de `copyza-app` («Copiando ficheros»); en pausa o terminada, no.
+- Windows (PowerShell como administrador): `powercfg /requests` lista `copyza-app.exe` en «SYSTEM» o «EXECUTION»; en pausa o terminada, no.
+
+### P5. Al terminar: expulsar la memoria USB
+
+1. Copia frenada **hacia la memoria USB**. En la tarjeta, «Al terminar» → «Expulsar el disco» (solo se ofrece si el destino es extraíble: comprobar que con un destino interno no sale).
+2. Al terminar, la memoria se expulsa sola (Linux: desaparece de `lsblk` o el gestor de ficheros; Windows: el sonido de quitar el dispositivo y desaparece la letra; macOS: desaparece del Finder) y sale una notificación.
+3. Repetir con una ventana del explorador abierta **dentro** de la memoria (en Windows, un fichero de la memoria abierto en el Bloc de notas): el sistema se niega y la notificación dice el motivo; Copyza no reintenta solo.
+4. Una copia cancelada o con errores no expulsa.
+
+### P6. Al terminar: suspender y apagar
+
+**Guardar todo antes**: esto suspende y apaga la máquina de verdad.
+
+1. Copia frenada; en la ventana, «Cuando terminen todas» → suspender el equipo. Al terminar empieza una cuenta atrás de 60 s en la ventana. Pulsar «Cancelar la suspensión»: no suspende.
+2. Repetir sin cancelar: a los 60 s el equipo se suspende.
+3. Con dos copias, una en pausa: al terminar la otra **no** empieza la cuenta atrás (tampoco si una espera decisiones o está en cola).
+4. «Apagar», una vez, sin cancelar: el equipo se apaga sin forzar los programas abiertos (macOS puede pedir permiso para controlar «System Events» la primera vez: aceptarlo y anotarlo).
+
+### P7. Soltar ficheros desde el explorador
+
+Con la ventana vacía (sin copias), arrastrar dos ficheros y una carpeta desde el Explorador de Windows, el Finder o, en Linux, un gestor de ficheros:
+
+- **Windows y macOS**: la zona «Suelta aquí ficheros o carpetas…» se resalta, y al soltar se abre la nueva copia con esos tres orígenes. Probar también con una ruta con espacios y acentos.
+- **Linux con X11** (o XWayland: `WINIT_UNIX_BACKEND=x11 copyza-app`): lo mismo, desde Nautilus, Dolphin o Thunar.
+- **Linux con Wayland** (lo normal aquí): winit 0.30 no recibe ficheros soltados; la zona dice «Aquí no se pueden soltar ficheros (Wayland)…» y ofrece «Abrir…» y «Pegar rutas». Comprobar que lo dice.
+
+### P8. Diálogos y portapapeles
+
+1. «Nueva copia» (Ctrl+N) → «Abrir…»: sale el diálogo del sistema (Linux: el del portal, sin GTK propio; Windows y macOS: el nativo), se pueden elegir varios ficheros y la ventana no se congela mientras está abierto. Lo mismo para elegir el destino.
+2. Copiar dos ficheros en el explorador (Ctrl+C o Cmd+C) y, en la ventana de Copyza, Ctrl+V (Cmd+V en macOS): salen como orígenes. Lo mismo copiando como texto dos rutas, una por línea, desde un editor.
+
+### P9. Favoritos con una memoria USB
+
+1. Con la memoria conectada, nueva copia con destino en una carpeta de la memoria → «☆ Guardar como favorito».
+2. Quitar la memoria (expulsándola antes): en la ventana vacía y en la nueva copia, el favorito sale atenuado y explica «El disco «…» no está conectado».
+3. Conectarla otra vez: en 5 s o menos vuelve a estar disponible. Anotar el nombre del disco que enseña (en Windows y macOS no se ha visto aún qué modelo da el sistema).
+4. Un perfil con «Al terminar: expulsar el disco» y ese favorito como destino: al terminar la copia, la memoria se expulsa.
+
+### P10. Lector de pantalla
+
+Es el protocolo del paquete K (§7.K de [diseno/fase3](../diseno/fase3.md)):
+
+1. Español: abrir sin variables de idioma (o con el sistema en español); inglés: `LANG=en_US.UTF-8 copyza-app` en Linux, o el idioma «English» en Ajustes (Ctrl+,) y volver a abrir, en los tres. Lanzar la copia frenada hacia una carpeta donde algún fichero ya exista y sea distinto (para que haya conflicto).
+2. **Orca** (Linux, `orca`), **Narrador** (Windows, Ctrl+Win+Intro) y **VoiceOver** (macOS, Cmd+F5): con Tab hasta la tarjeta, el lector dice el grupo («Copia a «…», 42 %, Quedan unos 3 min»); la barra se lee como «Progreso de la copia, 42 %» y **no habla sola** mientras avanza. Tab recorre, en este orden, los niveles, Pausar, Cancelar e Historial; Espacio pausa con el foco en la tarjeta.
+3. Al llegar el primer conflicto, el lector dice sin mover el foco «… 1 conflicto espera tu decisión»; al terminar, «Copia a «…»: completada.». En el panel de conflictos, cada fila se lee con su nombre y sus botones («Saltar «foto.jpg»»).
+4. Anotar por sistema qué se leyó bien, qué no y la versión del lector. En VoiceOver, sobre todo, si anuncia la región viva (fin y conflictos): es lo menos probado de Slint.
+
+### P11. «Reducir movimiento» del sistema
+
+1. Activarlo en el sistema: Linux, `gsettings set org.gnome.desktop.interface enable-animations false` (o el ajuste de accesibilidad del escritorio; con xdg-desktop-portal ≥ 1.20, `org.freedesktop.appearance reduced-motion`); Windows, Configuración → Accesibilidad → Efectos visuales → «Efectos de animación» desactivado; macOS, Ajustes del Sistema → Accesibilidad → Pantalla → «Reducir movimiento».
+2. Abrir Copyza **después** de cambiarlo (se lee al arrancar) con la copia frenada: la barra salta de valor en valor en lugar de deslizarse y al desplegar un nivel (Ctrl+3) la tarjeta cambia de alto de golpe.
+3. Desactivarlo, volver a abrir: la barra se desliza y el despliegue se anima. Volver a dejar el ajuste del sistema como estaba (Linux: `gsettings reset org.gnome.desktop.interface enable-animations`).
