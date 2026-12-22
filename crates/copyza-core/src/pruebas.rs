@@ -771,7 +771,7 @@ impl Regla {
         }
     }
 
-    /// Solo en rutas que contengan `patron`.
+    /// Solo en rutas que contengan `patron` (sin contar la carpeta temporal).
     pub fn en_ruta(mut self, patron: &str) -> Self {
         self.patron = Some(patron.to_owned());
         self
@@ -794,7 +794,9 @@ impl Regla {
             return None;
         }
         if let Some(p) = &self.patron
-            && !ruta.to_string_lossy().contains(p.as_str())
+            && !ruta_sin_temporal(ruta)
+                .to_string_lossy()
+                .contains(p.as_str())
         {
             return None;
         }
@@ -804,6 +806,21 @@ impl Regla {
         }
         self.disparos += 1;
         Some(self.efecto)
+    }
+}
+
+/// La ruta sin la carpeta temporal del sistema ni la carpeta aleatoria que
+/// crea `tempfile::tempdir()` dentro de ella: su nombre es aleatorio y puede
+/// contener el patrón por casualidad (`.tmpXf3ab` casa con «f3»).
+fn ruta_sin_temporal(ruta: &Path) -> &Path {
+    let tmp = std::env::temp_dir();
+    match ruta.strip_prefix(&tmp) {
+        Ok(resto) => {
+            let mut c = resto.components();
+            c.next();
+            c.as_path()
+        }
+        Err(_) => ruta,
     }
 }
 
