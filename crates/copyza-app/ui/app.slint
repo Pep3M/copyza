@@ -15,6 +15,8 @@ import { TarjetaCopia, TarjetaUi, DatoUi } from "copia.slint";
 import { PanelConflictos, PanelConflictosUi, ConflictoUi, ErrorUi } from "conflictos.slint";
 // --- F: nueva copia, soltar, vista previa y atajos (import) ---
 // --- G: bandeja (import) ---
+import { ConfirmarSalida } from "bandeja.slint";
+export { Bandeja } from "bandeja.slint";
 // --- H: al terminar (import) ---
 import { PanelAlTerminar, FilaAlTerminarUi } from "al_terminar.slint";
 export { FilaAlTerminarUi } from "al_terminar.slint";
@@ -83,6 +85,11 @@ export component VentanaPrincipal inherits Window {
     callback reintentar-fallidos();
     // --- F: nueva copia, soltar, vista previa y atajos (propiedades y callbacks) ---
     // --- G: bandeja (propiedades y callbacks) ---
+    // «Salir» (menú de la bandeja, Ctrl+Q): con copias, antes lo pregunta.
+    callback salir();
+    // Ya confirmado: cancela las copias y termina.
+    callback salir-de-verdad();
+    in-out property <bool> confirmar-salida: false;
     // --- H: al terminar (propiedades y callbacks) ---
     in property <[FilaAlTerminarUi]> al-terminar-filas;
     in property <int> al-terminar-equipo: 0;
@@ -256,6 +263,10 @@ export component VentanaPrincipal inherits Window {
             cerrar => { root.cerrar-conflictos(); }
         }
         // --- G: bandeja ---
+        if root.confirmar-salida && root.hay-activas: ConfirmarSalida {
+            salir => { root.salir-de-verdad(); }
+            seguir => { root.confirmar-salida = false; }
+        }
         // --- H: al terminar (cuenta atrás) ---
         if root.al-terminar-filas.length > 0 || root.al-terminar-cuenta >= 0 || root.al-terminar-aviso != "": PanelAlTerminar {
             filas: root.al-terminar-filas;

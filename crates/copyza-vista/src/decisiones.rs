@@ -35,6 +35,7 @@ use copyza_core::{
 
 use crate::ajustes;
 use crate::estado::{ConflictoVista, Instantanea, InstantaneaTarea};
+use crate::fecha::{Zona, fecha_hora};
 use crate::formato::{self, Idioma};
 use crate::textos;
 
@@ -576,11 +577,11 @@ pub fn nombre(ruta: &Path) -> String {
     )
 }
 
-/// Un lado de un conflicto: «1,2 MB · 21/12/2026 14:03 UTC».
-pub fn lado(d: &DatosLado, idioma: Idioma) -> String {
+/// Un lado de un conflicto: «1,2 MB · 21/12/2026 15:03», en hora local.
+pub fn lado(d: &DatosLado, idioma: Idioma, zona: Zona) -> String {
     let tamano = formato::bytes(d.tamano, idioma);
     match d.modificado_ms {
-        Some(ms) => format!("{tamano} · {}", fecha(ms, idioma)),
+        Some(ms) => format!("{tamano} · {}", fecha_hora(ms, idioma, zona)),
         None => tamano,
     }
 }
@@ -611,35 +612,6 @@ pub fn origen_mas_nuevo(origen: &DatosLado, existente: &DatosLado) -> bool {
     matches!((origen.modificado_ms, existente.modificado_ms), (Some(o), Some(e)) if o > e)
 }
 
-/// Fecha y hora en UTC (la interfaz no conoce la zona horaria del sistema
-/// sin más dependencias): «21/12/2026 14:03 UTC» o «2026-12-21 14:03 UTC».
-pub fn fecha(ms: i64, idioma: Idioma) -> String {
-    let s = ms.div_euclid(1000);
-    let dias = s.div_euclid(86_400);
-    let resto = s.rem_euclid(86_400);
-    let (a, m, d) = civil(dias);
-    let (h, min) = (resto / 3600, (resto % 3600) / 60);
-    match idioma {
-        Idioma::Es => format!("{d:02}/{m:02}/{a} {h:02}:{min:02} UTC"),
-        Idioma::En => format!("{a}-{m:02}-{d:02} {h:02}:{min:02} UTC"),
-    }
-}
-
-/// Año, mes y día de los días desde 1970-01-01 (algoritmo de Howard
-/// Hinnant, calendario gregoriano proléptico).
-fn civil(dias: i64) -> (i64, i64, i64) {
-    let z = dias + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let a = yoe + era * 400 + i64::from(m <= 2);
-    (a, m, d)
-}
-
 /// Una fila de error: título (el nombre), qué pasó y qué hacer.
 pub fn fila_error(e: &ErrorCopia, idioma: Idioma) -> (String, String, String) {
     let titulo = nombre(e.ruta.ruta());
@@ -656,17 +628,6 @@ pub fn fila_error(e: &ErrorCopia, idioma: Idioma) -> (String, String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn fechas_conocidas() {
-        assert_eq!(fecha(0, Idioma::Es), "01/01/1970 00:00 UTC");
-        // 2026-12-21 14:03:00 UTC
-        assert_eq!(fecha(1_797_861_780_000, Idioma::Es), "21/12/2026 14:03 UTC");
-        assert_eq!(fecha(1_797_861_780_000, Idioma::En), "2026-12-21 14:03 UTC");
-        // 29 de febrero de un bisiesto.
-        assert_eq!(fecha(951_782_400_000, Idioma::Es), "29/02/2000 00:00 UTC");
-        assert_eq!(fecha(-1000, Idioma::Es), "31/12/1969 23:59 UTC");
-    }
 
     #[test]
     fn codigos() {

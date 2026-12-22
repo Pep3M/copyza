@@ -735,16 +735,12 @@ impl Panel {
 /// paquete G). Solo se puede construir con el [`Permiso`] del binario.
 pub struct ConAccionesReales {
     base: Arc<dyn Escritorio>,
-    _permiso: Permiso,
 }
 
 impl ConAccionesReales {
     /// Envuelve `base`.
-    pub fn nuevo(base: Arc<dyn Escritorio>, permiso: Permiso) -> Self {
-        Self {
-            base,
-            _permiso: permiso,
-        }
+    pub fn nuevo(base: Arc<dyn Escritorio>, _permiso: &Permiso) -> Self {
+        Self { base }
     }
 }
 

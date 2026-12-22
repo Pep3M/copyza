@@ -527,3 +527,28 @@ fn en_la_ventana_un_disco_ocupado() {
             .any(|l| matches!(l, Llamada::Notificar(n) if n.cuerpo == motivo))
     );
 }
+
+#[test]
+fn con_nada_la_bandeja_no_notifica_el_fin_de_esa_copia() {
+    let falso = Arc::new(EscritorioFalso::nuevo());
+    let v = ventana(&falso, AlTerminar::Notificar);
+    let mut c = Copias::nuevas();
+    al_terminar::observar(&v, &c.interna(A).interna(B).estado.instantanea());
+    pulsar(&v, "Al terminar…");
+    pulsar(&v, "Al terminar destino1: nada");
+    let mut bandeja =
+        copyza_app::bandeja::Observador::nuevo(falso.clone(), Idioma::Es, AlTerminar::Notificar);
+    let fin = c.bien(A).bien(B).estado.instantanea();
+    bandeja.observar(&fin);
+    al_terminar::observar(&v, &fin);
+    let notificadas: Vec<String> = falso
+        .llamadas()
+        .into_iter()
+        .filter_map(|l| match l {
+            Llamada::Notificar(n) => Some(n.cuerpo),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notificadas.len(), 1, "{notificadas:?}");
+    assert!(notificadas[0].contains("destino2"), "{notificadas:?}");
+}

@@ -2,7 +2,8 @@
 //
 // Tarjeta de una copia con los cuatro niveles de información (fase3 §4.2):
 //
-//   0 · Mínimo     barra, tiempo restante, pausa y cancelar
+//   0 · Mínimo     barra, tiempo restante, pausa y cancelar; si hay conflictos
+//                    o errores, cuántos y el botón que abre su panel
 //   1 · Normal     + velocidad, ficheros x de y, fichero actual, verificación
 //                    y avisos
 //   2 · Detallado  + gráfico de 60 s, qué limita, estrategia en una frase,
@@ -173,6 +174,16 @@ component Linea {
     }
 }
 
+// --- E: conflictos (botón que abre el panel desde cualquier nivel) ---
+component BotonProblemas inherits Boton {
+    in property <TarjetaUi> t;
+    texto: t.conflictos > 0 ? @tr("Decidir conflictos") : @tr("Ver errores");
+    nombre: t.conflictos > 0
+        ? @tr("Decidir conflictos: {}", t.titulo)
+        : @tr("Ver errores: {}", t.titulo);
+    principal: t.conflictos > 0;
+}
+
 export component TarjetaCopia {
     in property <TarjetaUi> t;
     // La fracción de la barra va aparte de `t`: cambia en cada tic y así no
@@ -286,6 +297,30 @@ export component TarjetaCopia {
                 }
             }
 
+            // --- E: conflictos (en el nivel 0, una sola línea con su botón) ---
+            if root.t.nivel == 0 && (root.t.conflictos > 0 || root.t.errores > 0): HorizontalLayout {
+                spacing: Tema.e3;
+                Text {
+                    text: root.t.problemas;
+                    color: root.t.errores > 0 ? Tema.error : Tema.aviso;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    // Se corta y no ensancha la tarjeta (el texto entero, para
+                    // el lector de pantalla).
+                    overflow: elide;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    accessible-role: text;
+                    accessible-label: root.t.problemas;
+                }
+                BotonProblemas {
+                    t: root.t;
+                    pulsado => { root.abrir-conflictos(root.t.id); }
+                }
+            }
+
             // --- Nivel 1 ---
             if root.t.nivel >= 1: VerticalLayout {
                 spacing: Tema.e3;
@@ -335,12 +370,8 @@ export component TarjetaCopia {
                 // --- E: conflictos (resumen y panel dentro de la tarjeta) ---
                 if root.t.conflictos > 0 || root.t.errores > 0: HorizontalLayout {
                     alignment: start;
-                    Boton {
-                        texto: root.t.conflictos > 0 ? @tr("Decidir conflictos") : @tr("Ver errores");
-                        nombre: root.t.conflictos > 0
-                            ? @tr("Decidir conflictos: {}", root.t.titulo)
-                            : @tr("Ver errores: {}", root.t.titulo);
-                        principal: root.t.conflictos > 0;
+                    BotonProblemas {
+                        t: root.t;
                         pulsado => { root.abrir-conflictos(root.t.id); }
                     }
                 }

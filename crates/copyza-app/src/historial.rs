@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use copyza_core::{Historial, Resultado};
 use copyza_vista::Idioma;
+use copyza_vista::fecha::Zona;
 use copyza_vista::formato;
 use copyza_vista::historial::{FilaHistorial, VistaHistorial, detalle, exportar};
 use slint::{ComponentHandle, Global, Model, ModelRc, SharedString, VecModel, Weak};
@@ -135,13 +136,13 @@ fn fila_ui(f: FilaHistorial) -> FilaHistorialUi {
 }
 
 /// Pasa la vista (filas y cuenta) al global.
-fn refrescar<C>(c: &C, vista: &VistaHistorial, idioma: Idioma)
+fn refrescar<C>(c: &C, vista: &VistaHistorial, idioma: Idioma, zona: Zona)
 where
     C: ComponentHandle,
     for<'a> HistorialUi<'a>: Global<'a, C>,
 {
     let g = c.global::<HistorialUi<'_>>();
-    let filas: Vec<FilaHistorialUi> = vista.filas(idioma).into_iter().map(fila_ui).collect();
+    let filas: Vec<FilaHistorialUi> = vista.filas(idioma, zona).into_iter().map(fila_ui).collect();
     let modelo = g.get_filas();
     match modelo.as_any().downcast_ref::<VecModel<FilaHistorialUi>>() {
         Some(m) => m.set_vec(filas),
@@ -161,7 +162,7 @@ where
     g.set_aviso_error(error);
 }
 
-fn mostrar_detalle<C>(c: &C, estado: &Estado, clave: &str, idioma: Idioma)
+fn mostrar_detalle<C>(c: &C, estado: &Estado, clave: &str, idioma: Idioma, zona: Zona)
 where
     C: ComponentHandle,
     for<'a> HistorialUi<'a>: Global<'a, C>,
@@ -171,7 +172,7 @@ where
     let Some(e) = guardia.as_ref().and_then(|v| v.entrada(clave)) else {
         return;
     };
-    let d = detalle(e, idioma);
+    let d = detalle(e, idioma, zona);
     let datos: Vec<DatoHistorialUi> = d
         .datos
         .into_iter()
@@ -213,6 +214,7 @@ pub fn conectar<C>(
     historial: Historial,
     elegir_carpeta: ElegirCarpeta,
     idioma: Idioma,
+    zona: Zona,
     trabajos: Trabajos,
 ) where
     C: ComponentHandle + 'static,
@@ -240,7 +242,7 @@ pub fn conectar<C>(
                     match r {
                         Ok(mut vista) => {
                             vista.buscar(&busqueda);
-                            refrescar(c, &vista, idioma);
+                            refrescar(c, &vista, idioma, zona);
                             *tomar(&estado) = Some(vista);
                         }
                         Err(e) => avisar(
@@ -267,7 +269,7 @@ pub fn conectar<C>(
             let mut guardia = tomar(&estado);
             if let Some(v) = guardia.as_mut() {
                 v.buscar(&texto);
-                refrescar(&c, v, idioma);
+                refrescar(&c, v, idioma, zona);
             }
         });
     }
@@ -275,7 +277,7 @@ pub fn conectar<C>(
         let (ui, estado) = (ui.as_weak(), estado.clone());
         g.on_elegir(move |clave| {
             if let Some(c) = ui.upgrade() {
-                mostrar_detalle(&c, &estado, &clave, idioma);
+                mostrar_detalle(&c, &estado, &clave, idioma, zona);
             }
         });
     }
@@ -303,7 +305,7 @@ pub fn conectar<C>(
                         let mut guardia = tomar(&estado);
                         if let Some(v) = guardia.as_mut() {
                             v.quitar(&clave);
-                            refrescar(c, v, idioma);
+                            refrescar(c, v, idioma, zona);
                         }
                         drop(guardia);
                         c.global::<HistorialUi<'_>>()
@@ -342,7 +344,7 @@ pub fn conectar<C>(
                 en_segundo_plano(
                     ui,
                     trabajos,
-                    move || exportar(&h, &entrada, &carpeta, idioma),
+                    move || exportar(&h, &entrada, &carpeta, idioma, zona),
                     move |c: &C, r| match r {
                         Ok(x) => avisar(c, texto_exportado(&x.json, idioma), false),
                         Err(e) => avisar(c, e.to_string(), true),
@@ -381,9 +383,10 @@ pub fn conectar_ventana(
     historial: Historial,
     elegir_carpeta: ElegirCarpeta,
     idioma: Idioma,
+    zona: Zona,
     trabajos: Trabajos,
 ) {
-    conectar(ui, historial, elegir_carpeta, idioma, trabajos);
+    conectar(ui, historial, elegir_carpeta, idioma, zona, trabajos);
     let debil = ui.as_weak();
     ui.on_abrir_historial(move || {
         if let Some(v) = debil.upgrade() {
@@ -396,7 +399,7 @@ pub fn conectar_ventana(
 /// aplicación, con el diálogo de `rfd` y los trabajos en otro hilo.
 pub fn conectar_app(ui: &crate::VentanaPrincipal, carpeta_diarios: Option<&Path>, idioma: Idioma) {
     match Historial::para_diarios(carpeta_diarios) {
-        Ok(h) => conectar_ventana(ui, h, con_rfd(), idioma, Trabajos::Hilos),
+        Ok(h) => conectar_ventana(ui, h, con_rfd(), idioma, Zona::Sistema, Trabajos::Hilos),
         Err(e) => avisar(ui, e.to_string(), true),
     }
 }
