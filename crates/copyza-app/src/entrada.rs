@@ -726,19 +726,33 @@ impl Nueva {
     }
 
     fn abrir(&self, mover: bool) {
+        // --- J: perfil por defecto y destinos al abrir ---
+        let estaba = self
+            .ui
+            .upgrade()
+            .is_some_and(|u| u.global::<NuevaUi<'_>>().get_abierta());
         self.con_global(|g| {
             g.set_mover(mover);
             g.set_abierta(true);
         });
+        if !estaba {
+            crate::ajustes::al_abrir_nueva();
+        }
     }
 
     fn abrir_si_cerrado(&self) {
+        let mut abierta = false;
         self.con_global(|g| {
             if !g.get_abierta() {
                 g.set_mover(false);
                 g.set_abierta(true);
+                abierta = true;
             }
         });
+        // --- J: perfil por defecto y destinos al abrir ---
+        if abierta {
+            crate::ajustes::al_abrir_nueva();
+        }
     }
 
     /// Cierra el panel y olvida lo elegido.
@@ -890,7 +904,8 @@ impl Nueva {
         };
         // Desde cero: lo que dijo la vista previa puede haber cambiado
         // (§3.3), y manda lo que encuentre el motor ahora.
-        self.app.iniciar(p);
+        // --- J: con el «al terminar» del perfil elegido ---
+        crate::ajustes::iniciar(&self.app, p, crate::ajustes::Cual::Elegido);
         self.cerrar();
     }
 

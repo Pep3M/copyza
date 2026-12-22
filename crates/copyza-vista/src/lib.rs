@@ -18,17 +18,21 @@
 //! - [`decisiones`]: conflictos y errores sin ventanas modales: qué decisión
 //!   y con qué alcance, la política recordada, la lista virtual del panel y
 //!   «Reintentar los fallidos».
+//! - [`perfiles`] y [`destinos`]: perfiles de copia (de perfil a `Opciones` y
+//!   vuelta), destinos favoritos con su disco y destinos recientes.
 //!
 //! Todo se prueba sin pantalla y sin Slint; copyza-app solo traslada las
 //! instantáneas a sus modelos.
 
 pub mod ajustes;
 pub mod decisiones;
+pub mod destinos;
 pub mod estado;
 pub mod fecha;
 pub mod formato;
 pub mod grafico;
 pub mod historial;
+pub mod perfiles;
 pub mod puente;
 pub mod restante;
 pub mod textos;
@@ -39,3 +43,6 @@ pub use formato::Idioma;
 pub use grafico::{HistoriaVelocidad, Trazo};
 pub use puente::{Buzon, Entrega, NucleoPuente, Puente, Reloj, RelojReal, RelojSimulado, Ritmo};
 pub use restante::Restante;
+// --- J: perfiles y favoritos ---
+pub use destinos::{Disponibilidad, Favorito};
+pub use perfiles::Perfil;
