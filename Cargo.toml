@@ -68,7 +68,9 @@ windows-sys = { version = "0.101.0", features = [
 ] }
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 # La que ya está en Cargo.lock por Slint, AccessKit, notify-rust y keepawake:
-# bandeja (paquete G) y UDisks2 y logind (paquete H).
+# bandeja (paquete G) y UDisks2 y logind en copyza-io (paquete H, característica
+# `escritorio`). Con sus características por defecto, que incluyen las que usa
+# H (`async-io` y `blocking-api`).
 zbus = "5.19.0"
 
 # Interfaz (Fase 3). Slint se fija a la versión exacta porque se usan APIs

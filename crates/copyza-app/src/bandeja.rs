@@ -227,7 +227,9 @@ impl Observador {
             }
             if ahora.fin
                 && !antes.fin
-                && self.notificar_fin
+                // --- H: lo elegido en «Al terminar» para esta copia ---
+                && crate::al_terminar::accion(t.id)
+                    .map_or(self.notificar_fin, |a| a != AlTerminar::Nada)
                 && let Some(n) = notificar::fin(t, self.idioma)
             {
                 self.escritorio.notificar(&n);

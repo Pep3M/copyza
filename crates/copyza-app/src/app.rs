@@ -250,6 +250,8 @@ impl App {
                         crate::conflictos::aplicar(&inst);
                         // --- G: bandeja ---
                         crate::bandeja::aplicar(&ui, &inst);
+                        // --- H: al terminar ---
+                        crate::al_terminar::observar(&ui, &inst);
                     }
                 });
             }
@@ -284,6 +286,7 @@ impl App {
         // --- G: bandeja, notificaciones e instancia única ---
         // (`conectar_escritorio`, aparte: los tests que no lo piden no lo tienen)
         // --- H: al terminar ---
+        // Se conecta en `lib.rs` (`ventana`), que tiene el escritorio.
         // --- I: historial ---
         crate::historial::conectar_app(
             ui,

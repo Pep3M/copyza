@@ -21,6 +21,8 @@ mod buffer;
 mod corte;
 mod dispositivo;
 mod error;
+#[cfg(feature = "escritorio")]
+pub mod escritorio;
 mod fisico;
 mod flujo;
 mod metadatos;

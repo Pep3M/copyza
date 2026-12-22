@@ -9,6 +9,9 @@
 //! Reglas (fase3 §5.2): ningún test lanza el binario con ventana; nada de
 //! `abort()`; si no hay pantalla, se sale con un error y un código, sin pánico.
 
+// --- H: al terminar ---
+pub mod al_terminar;
+// --- fin H ---
 pub mod app;
 pub mod argumentos;
 // --- E: conflictos ---
@@ -181,12 +184,25 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
     let ajustes = leer_ajustes();
     let ui = VentanaPrincipal::new()?;
     aplicar_ajustes(&ui, &ajustes);
+    let accion_por_defecto = ajustes.al_terminar;
     let app = App::conectar(&ui, Config::con_ajustes(ajustes))
         .map_err(|e| slint::PlatformError::Other(format!("no se pudo arrancar el puente: {e}")))?;
 
     // --- G: bandeja, notificaciones e instancia única ---
     let escritorio = EscritorioReal::nuevo(permiso);
-    // --- H: aquí se envuelve `escritorio` con lo que expulsa, suspende y apaga ---
+    // --- H: al terminar ---
+    // El de G, con lo que expulsa, suspende y apaga de verdad.
+    al_terminar::conectar(
+        &ui,
+        std::sync::Arc::new(al_terminar::ConAccionesReales::nuevo(
+            escritorio.clone(),
+            permiso,
+        )),
+        accion_por_defecto,
+        app.idioma(),
+        al_terminar::Modo::Hilo,
+    );
+    // --- fin H ---
     app.conectar_escritorio(&ui, escritorio.clone());
     let instancia = Rc::new(RefCell::new(instancia));
     let conectar_g: Rc<dyn Fn()> = {
