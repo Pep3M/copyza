@@ -31,15 +31,21 @@
 //!    velocidad, la caché SLC agotada).
 //! 2. **Estabilizado**: el valor publicado baja un segundo por segundo. Solo
 //!    se corrige si la estimación del modelo se aleja más de un 10 % durante
-//!    3 s seguidos (5 s si es más del doble o menos de la mitad), y entonces
-//!    se acerca a ella un 30 % por segundo, sin multiplicarse ni dividirse por
-//!    más de 1,5 en un segundo.
+//!    3 s seguidos (5 s si dice menos de la mitad), y entonces se acerca a
+//!    ella un 30 % por segundo, sin multiplicarse ni dividirse por más de
+//!    1,5 en un segundo (sobre el valor de antes de la cuenta atrás).
 //! 3. **Honesto**: nada hasta tener 3 s de datos (o el 2 % hecho, con al
 //!    menos un incremento) y un ajuste con coeficiente de variación ≤ 0,5.
-//!    Una vez mostrado no se esconde por una muestra mala. Mientras la tarea
-//!    no avanza (pausa, cola, sin espacio, esperando decisiones) no hay
-//!    cuenta atrás: no se publica nada y ese tiempo no entra en el ajuste.
+//!    Si el modelo pasa a decir más del doble de lo publicado (y al menos
+//!    10 s), lo publicado ya se sabe falso por corto: vuelve «calculando…»
+//!    hasta que el modelo lleve 2 s dentro de un ±25 %, y entonces se
+//!    publica lo que dice. Al revés solo si baja a menos de la cuarta parte
+//!    (un clonado gigante a mitad): una racha rápida (la caché de páginas)
+//!    hace optimista al modelo y suele pasar. Mientras la tarea no
+//!    avanza (pausa, cola, sin espacio, esperando decisiones) no hay cuenta
+//!    atrás: no se publica nada y ese tiempo no entra en el ajuste.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 /// Vida media del olvido, en segundos de tiempo activo.
@@ -64,8 +70,21 @@ const TOLERANCIA: f64 = 0.10;
 const TOLERANCIA_FIN: f64 = 0.03;
 /// Tiempo seguido fuera de la tolerancia antes de corregir.
 const ESPERA_CORREGIR_S: f64 = 3.0;
-/// Igual, para un cambio de más del doble.
+/// Igual, si el modelo dice menos de la mitad.
 const ESPERA_CORREGIR_GRANDE_S: f64 = 5.0;
+/// Un modelo que se aleja del valor publicado más de este factor lo invalida
+/// («calculando…»).
+const CAMBIO_GRANDE: f64 = 2.0;
+/// Un modelo que baja más de este factor también lo invalida (un clonado
+/// gigante a mitad: nada decía antes que esos bytes no se copiarían).
+const CAMBIO_ENORME: f64 = 4.0;
+/// Por debajo de esto (s) un cambio grande no invalida: se lee «unos
+/// segundos» igual.
+const UNOS_SEGUNDOS: f64 = 10.0;
+/// Tiempo que el modelo tiene que estar estable para volver a publicar.
+const ESTABLE_S: f64 = 2.0;
+/// Razón máxima entre el mayor y el menor valor del modelo en ese tiempo.
+const ESTABLE_RAZON: f64 = 1.25;
 /// Fracción de la diferencia que se corrige por segundo.
 const CORRECCION_POR_S: f64 = 0.30;
 /// Lo que más puede crecer o menguar el valor publicado en un segundo, aparte
@@ -250,6 +269,11 @@ pub struct Estimador {
     activo_s: f64,
     /// Última estimación del modelo sin estabilizar (s).
     modelo: Option<f64>,
+    /// El valor publicado se invalidó por un cambio grande: «calculando…»
+    /// hasta que el modelo se estabilice.
+    invalidado: bool,
+    /// Estimaciones del modelo de los últimos [`ESTABLE_S`] de tiempo activo.
+    recientes: VecDeque<(f64, f64)>,
 }
 
 impl Estimador {
@@ -302,7 +326,21 @@ impl Estimador {
         };
         let modelo = c * resto;
         self.modelo = Some(modelo);
+        self.recientes.push_back((self.activo_s, modelo));
+        while self
+            .recientes
+            .front()
+            .is_some_and(|(t, _)| self.activo_s - t > ESTABLE_S)
+        {
+            self.recientes.pop_front();
+        }
         match self.publicado {
+            None if self.invalidado => {
+                if self.estable() {
+                    self.publicado = Some(modelo);
+                    self.invalidado = false;
+                }
+            }
             None => {
                 let datos = self.sumas.datos_s;
                 let basta = datos >= DATOS_MINIMOS_S
@@ -311,9 +349,26 @@ impl Estimador {
                     self.publicado = Some(modelo);
                 }
             }
-            Some(p) => self.corregir(p, modelo, dt),
+            Some(p) => self.corregir(p, modelo, dt, e.total_definitivo),
         }
         self.publicar()
+    }
+
+    /// El modelo lleva [`ESTABLE_S`] (con margen de muestreo) dentro de
+    /// [`ESTABLE_RAZON`].
+    fn estable(&self) -> bool {
+        let Some(&(t0, _)) = self.recientes.front() else {
+            return false;
+        };
+        let (min, max) = self
+            .recientes
+            .iter()
+            .fold((f64::INFINITY, 0.0f64), |(a, b), (_, m)| {
+                (a.min(*m), b.max(*m))
+            });
+        self.recientes.len() >= 2
+            && self.activo_s - t0 >= 0.8 * ESTABLE_S
+            && max <= ESTABLE_RAZON * min.max(0.5)
     }
 
     fn publicar(&self) -> Estimacion {
@@ -339,7 +394,7 @@ impl Estimador {
     }
 
     /// Acerca el valor publicado `p` al del modelo si lleva tiempo lejos.
-    fn corregir(&mut self, p: f64, modelo: f64, dt: f64) {
+    fn corregir(&mut self, p: f64, modelo: f64, dt: f64, definitivo: bool) {
         let base = p.max(1.0);
         let desviacion = (modelo - p).abs() / base;
         let tolerancia = if self.corrigiendo {
@@ -352,10 +407,23 @@ impl Estimador {
             self.corrigiendo = false;
             return;
         }
+        // Más del doble: lo publicado se queda corto y se sabe; se invalida.
+        // Menos de la mitad no (salvo menos de la cuarta parte): una racha
+        // rápida (la caché de páginas) hace al modelo optimista y suele
+        // pasar; se corrige despacio. Mientras
+        // se escanea lo publicado es una cota inferior que crece sola.
+        let invalida = modelo > CAMBIO_GRANDE * base && modelo >= UNOS_SEGUNDOS
+            || modelo < base / CAMBIO_ENORME && p >= UNOS_SEGUNDOS;
+        if definitivo && invalida {
+            self.publicado = None;
+            self.invalidado = true;
+            self.fuera_desde = None;
+            self.corrigiendo = false;
+            return;
+        }
         if !self.corrigiendo {
             let desde = *self.fuera_desde.get_or_insert(self.activo_s);
-            let grande = modelo > 2.0 * base || modelo < base / 2.0;
-            let espera = if grande {
+            let espera = if modelo < base / CAMBIO_GRANDE {
                 ESPERA_CORREGIR_GRANDE_S
             } else {
                 ESPERA_CORREGIR_S
@@ -371,7 +439,10 @@ impl Estimador {
         let paso = 1.0 - (1.0 - CORRECCION_POR_S).powf(dt);
         let objetivo = p + (modelo - p) * paso;
         let tope = MAX_FACTOR_POR_S.powf(dt);
-        let nuevo = objetivo.clamp(p / tope, base * tope);
+        // El tope de subida, sobre el valor de antes de la cuenta atrás: si
+        // no, con un valor pequeño (2 s) lo que deja subir ×1,5 por segundo
+        // es menos de lo que quita la cuenta atrás y no subiría nunca.
+        let nuevo = objetivo.clamp(p / tope, (p + dt).max(1.0) * tope);
         self.publicado = Some(nuevo.max(0.0));
     }
 
@@ -538,6 +609,55 @@ mod tests {
             }
         };
         comprobar_convergencia(&cada_segundo(&v), real, 30.0);
+    }
+
+    #[test]
+    fn el_tope_de_subida_cuenta_desde_antes_de_la_cuenta_atras() {
+        // Publicado 1,5 s, pasa 1 s (cuenta atrás: 0,5) y el modelo dice
+        // 9,5. El tope (×1,5 por segundo) se aplica a 1,5, no a 0,5: si no,
+        // un valor pequeño sube menos de lo que baja y no sube nunca.
+        let mut e = Estimador {
+            publicado: Some(0.5),
+            corrigiendo: true,
+            ..Estimador::nuevo()
+        };
+        e.corregir(0.5, 9.5, 1.0, true);
+        let p = e.publicado.expect("publicado");
+        assert!((p - 2.25).abs() < 1e-9, "{p}");
+    }
+
+    #[test]
+    fn un_cambio_de_mas_del_doble_vuelve_a_calculando() {
+        // 20 s a 400 MB/s (8 GB) y el resto (32 GB) a 50 MB/s: el modelo
+        // pasa a decir mucho más del doble. No se arrastra el valor viejo:
+        // «calculando…» un rato y luego el nuevo, cerca del real.
+        let mut s = Simulacion::nueva(40_000 * MB, 10 * MB);
+        let mut v = s.avanzar(20.0, 400.0 * MB as f64, true);
+        v.extend(s.avanzar(40.0, 50.0 * MB as f64, true));
+        let seg = cada_segundo(&v);
+        let real = |t: f64| (40_000.0 - 8000.0 - 50.0 * (t - 20.0)) / 50.0;
+        let calculando: Vec<f64> = seg
+            .iter()
+            .filter(|(t, r)| *t > 20.5 && r.is_none())
+            .map(|(t, _)| *t)
+            .collect();
+        assert!(
+            !calculando.is_empty() && calculando.len() <= 15,
+            "«calculando…» un rato tras el cambio: {calculando:?}"
+        );
+        // Del cambio a «calculando…» pasa poco (lo que tarda el modelo en
+        // verlo), y lo que se publica después queda cerca del real.
+        let primero = calculando[0];
+        assert!(primero <= 30.0, "tarda en invalidar: {primero} s");
+        let ultimo = calculando[calculando.len() - 1];
+        for (t, r) in seg.iter().filter(|(t, _)| *t > ultimo) {
+            let r = r.expect("vuelve a publicar") as f64;
+            let real = real(*t);
+            assert!(
+                (r - real).abs() <= 0.3 * real,
+                "en {t:.0} s, tras volver a publicar: {r} frente a {real:.0}"
+            );
+        }
     }
 
     #[test]
