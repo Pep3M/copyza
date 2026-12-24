@@ -378,8 +378,16 @@ pub(crate) fn ejecutor(ctx: &Contexto, numero: usize, tx_verificar: Sender<Escri
         // Primero se apunta como activo y después mira el estado: si otro
         // hilo acaba de pasar a `sin_espacio` y ve 0 activos, este ve ya
         // `sin_espacio` y no empieza ningún temporal (devuelve el lote).
+        // Ficheros del grupo en este lote (para `EstadoCola::pequenos_hechos`).
+        let del_grupo = match &lote {
+            Lote::Copia(p) if en_grupo => p.len(),
+            _ => 0,
+        };
         ctx.c.ejecutores_activos.fetch_add(1, Ordering::SeqCst);
         if ctx.mando.estado() == EstadoTarea::SinEspacio {
+            // Sale del grupo a la cola de reintentos (donde ya no cuenta como
+            // del grupo).
+            cola.grupo_hecho(del_grupo);
             ctx.reintentar(Instant::now(), lote);
             ctx.c.ejecutores_activos.fetch_sub(1, Ordering::SeqCst);
             emitir_espacio_si_toca(ctx);
@@ -397,6 +405,7 @@ pub(crate) fn ejecutor(ctx: &Contexto, numero: usize, tx_verificar: Sender<Escri
             Lote::Comparar(p) => comparar_pieza(ctx, *p, &mut buffers, &s),
         });
         activo.terminar();
+        cola.grupo_hecho(del_grupo);
         ctx.c.ejecutores_activos.fetch_sub(1, Ordering::SeqCst);
         emitir_espacio_si_toca(ctx);
     }

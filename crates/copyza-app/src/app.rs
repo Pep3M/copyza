@@ -368,9 +368,12 @@ impl App {
     /// tarea (en el hilo de servicios) justo antes de que la siga el puente.
     pub(crate) fn iniciar_y(
         &self,
-        peticion: Peticion,
+        mut peticion: Peticion,
         tras: impl FnOnce(IdTarea) + Send + 'static,
     ) {
+        // --- R1: la ventana siempre quiere la instantánea de la cola ---
+        peticion.opciones.eventos_cola = true;
+        // --- fin R1 ---
         let c = Arc::clone(self.compartido());
         let ui = self.interior.ui.clone();
         self.interior.servicios.encargar(move || {

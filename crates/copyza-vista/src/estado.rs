@@ -22,8 +22,9 @@ use std::sync::Arc;
 
 use copyza_core::{
     Accion, ClaseDisco, CuerpoEvento, DatosAviso, DatosLado, Decision, DiscoFisico, DiscosRuta,
-    ErrorCopia, EstadoTarea, Evento, Fase, IdConflicto, IdTarea, Informe, Limitante, MetricasMotor,
-    MotivoEstrategia, Operacion, Progreso, ResumenVistaPrevia, RutaEvento, TipoAviso,
+    ErrorCopia, EstadoCola, EstadoTarea, Evento, Fase, IdConflicto, IdTarea, Informe, Limitante,
+    MetricasMotor, MotivoEstrategia, Operacion, Progreso, ResumenVistaPrevia, RutaEvento,
+    TipoAviso,
 };
 
 use crate::grafico::{HistoriaVelocidad, Muestra};
@@ -155,13 +156,40 @@ pub struct Carriles {
     pub grupo: Option<(u64, u64)>,
 }
 
-/// Las capacidades de cada lado y el coste por fichero de un `progreso`
-/// (lectura, escritura y µs por fichero). El motor aún no las manda (paquete
-/// R1): hasta entonces, nada.
-fn capacidades(_p: &Progreso) -> (Option<u64>, Option<u64>, Option<u64>) {
-    (None, None, None)
-}
 // --- fin R3 ---
+
+// --- R1: capacidades y carriles desde el motor (fase3-rediseno §2.4) ---
+/// Las capacidades de cada lado y el coste por fichero de un `progreso`
+/// (lectura, escritura y µs por fichero); `None` mientras el motor no tenga
+/// datos.
+fn capacidades(p: &Progreso) -> (Option<u64>, Option<u64>, Option<u64>) {
+    (
+        p.capacidad_lectura,
+        p.capacidad_escritura,
+        p.coste_por_fichero,
+    )
+}
+
+/// Los carriles de una instantánea `cola`: el mayor de los grandes activos y
+/// el grupo (hechos, total). Sin grupo (nada en él ni hecho), `None`.
+fn carriles(c: &EstadoCola) -> Carriles {
+    let grande = c
+        .activos
+        .iter()
+        .filter(|a| !a.en_grupo)
+        .max_by_key(|a| a.tamano)
+        .map(|a| EnCurso {
+            ruta: a.ruta.clone(),
+            tamano: a.tamano,
+            hechos: a.hechos.min(a.tamano),
+        });
+    let total = c.pequenos_hechos + c.pequenos_en_curso + c.pequenos_total;
+    Carriles {
+        grande,
+        grupo: (total > 0).then_some((c.pequenos_hechos, total)),
+    }
+}
+// --- fin R1 ---
 
 /// Avance del escaneo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -729,6 +757,16 @@ impl Seguida {
                 self.refrescar_cifras(evento.ms);
                 Cambio::Urgente
             }
+            // --- R1 ---
+            CuerpoEvento::Cola(c) => {
+                let nuevos = carriles(c);
+                if v.carriles == nuevos {
+                    return Cambio::Ninguno;
+                }
+                v.carriles = nuevos;
+                Cambio::Normal
+            }
+            // --- fin R1 ---
             // `plan` y `fichero_terminado` solo van al registro (nivel 3); los
             // tipos que traigan versiones futuras del motor, también.
             _ => Cambio::Ninguno,

@@ -97,6 +97,10 @@ fn progreso(hechos: u64, velocidad: u64, limita: Option<Limitante>) -> CuerpoEve
         errores: 0,
         conflictos_pendientes: 0,
         motor: MetricasMotor::default(),
+        capacidad_lectura: None,
+        capacidad_escritura: None,
+        coste_por_fichero: None,
+        reparto: Vec::new(),
     })
 }
 

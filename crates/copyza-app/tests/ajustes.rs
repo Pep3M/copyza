@@ -266,7 +266,10 @@ fn un_perfil_creado_en_el_editor_llega_entero_a_la_copia() {
         },
         ..Opciones::default()
     };
-    assert_eq!(entradas[0].peticion.opciones, esperado.opciones(&base));
+    // (más `eventos_cola`, que la ventana pide siempre: R1).
+    let mut con_cola = esperado.opciones(&base);
+    con_cola.eventos_cola = true;
+    assert_eq!(entradas[0].peticion.opciones, con_cola);
     assert_eq!(entradas[0].peticion.destino, RutaEvento(destino.clone()));
     assert!(destino.join("Fotos").join("f0.txt").is_file());
 

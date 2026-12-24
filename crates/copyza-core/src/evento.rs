@@ -686,6 +686,11 @@ pub struct EstadoCola {
     /// Tamaño desde el que un fichero va a la cola de grandes
     /// (`Opciones::umbral_pequeno`).
     pub umbral_pequeno: u64,
+    /// Ficheros del grupo ya copiados (o fallidos) en esta copia. El grupo
+    /// entero es `pequenos_hechos + pequenos_en_curso + pequenos_total`.
+    pub pequenos_hechos: u64,
+    /// Ficheros del grupo en lotes que se están copiando.
+    pub pequenos_en_curso: u64,
 }
 
 /// Parte del tiempo de los ejecutores que se lleva un [`Limitante`]

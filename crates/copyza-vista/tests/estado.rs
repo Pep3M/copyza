@@ -183,3 +183,77 @@ fn el_fin_cierra_la_tarjeta() {
     assert_eq!(t.estado, EstadoTarea::Terminada);
     assert_eq!(t.conflictos_pendientes, 0);
 }
+
+// --- R1: carriles y capacidades desde el motor ---
+
+#[test]
+fn carriles_y_capacidades_llegan_del_motor() {
+    use copyza_core::{EstadoCola, FicheroActivo, IdFichero};
+    use copyza_vista::estado::{Carriles, EnCurso};
+
+    let mut e = EstadoTareas::nuevo();
+    let id = IdTarea(1);
+    // Sin `cola`, los carriles quedan vacíos (la ventana enseña «—»).
+    e.plegar(id, &ev(0, 0, progreso(10, 100, 5)));
+    assert_eq!(e.tarea(id).expect("tarea").carriles, Carriles::default());
+    let activo = |n: u64, tamano: u64, hechos: u64, en_grupo: bool| FicheroActivo {
+        id: IdFichero(n),
+        ruta: r(&format!("/o/f{n}")),
+        tamano,
+        hechos,
+        en_grupo,
+    };
+    let cola = EstadoCola {
+        activos: vec![
+            activo(1, 5 << 20, 1 << 20, false),
+            activo(2, 9 << 20, 3 << 20, false),
+            activo(3, 100, 0, true),
+        ],
+        pequenos_total: 60,
+        pequenos_hechos: 32,
+        pequenos_en_curso: 8,
+        ..EstadoCola::default()
+    };
+    assert_eq!(
+        e.plegar(id, &ev(1, 1, CuerpoEvento::Cola(cola.clone()))),
+        Cambio::Normal
+    );
+    let t = e.tarea(id).expect("tarea");
+    assert_eq!(
+        t.carriles,
+        Carriles {
+            grande: Some(EnCurso {
+                ruta: r("/o/f2"),
+                tamano: 9 << 20,
+                hechos: 3 << 20,
+            }),
+            grupo: Some((32, 100)),
+        }
+    );
+    // La misma instantánea otra vez no cambia nada.
+    assert_eq!(
+        e.plegar(id, &ev(2, 2, CuerpoEvento::Cola(cola))),
+        Cambio::Ninguno
+    );
+    // Cola vacía: sin carriles.
+    e.plegar(id, &ev(3, 3, CuerpoEvento::Cola(EstadoCola::default())));
+    assert_eq!(e.tarea(id).expect("tarea").carriles, Carriles::default());
+    // Las capacidades del `progreso` llegan a las cifras.
+    let mut p = progreso(20, 100, 5);
+    if let CuerpoEvento::Progreso(p) = &mut p {
+        p.capacidad_lectura = Some(900);
+        p.capacidad_escritura = Some(400);
+        p.coste_por_fichero = Some(70);
+    }
+    e.plegar(id, &ev(4, 10_000, p));
+    let c = &e.tarea(id).expect("tarea").cifras;
+    assert_eq!(
+        (
+            c.capacidad_lectura,
+            c.capacidad_escritura,
+            c.coste_por_fichero_us
+        ),
+        (Some(900), Some(400), Some(70))
+    );
+}
+// --- fin R1 ---

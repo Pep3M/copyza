@@ -216,6 +216,8 @@ struct Interno {
     bytes_apartados: u64,
     seq: u64,
     manual: bool,
+    /// Ficheros sacados del grupo por los ejecutores en esta copia.
+    pequenos_tomados: u64,
     /// El planificador terminó: no entra nada más y los ejecutores salen al
     /// vaciarse su grupo. Las órdenes ya no hacen nada.
     cerrado: bool,
@@ -409,9 +411,16 @@ pub(crate) struct ColaViva {
     /// Lotes pendientes, aproximados: grandes, lotes de pequeños y
     /// comparaciones (`MetricasMotor::cola_ejecucion`).
     lotes: AtomicI64,
+    /// Ficheros del grupo ya copiados (o fallidos): `EstadoCola::pequenos_hechos`.
+    pequenos_hechos: AtomicU64,
 }
 
 impl ColaViva {
+    /// El ejecutor terminó un lote de `n` ficheros sacado del grupo.
+    pub(crate) fn grupo_hecho(&self, n: usize) {
+        self.pequenos_hechos.fetch_add(n as u64, Ordering::Relaxed);
+    }
+
     fn cerrojo(&self) -> std::sync::MutexGuard<'_, Interno> {
         bloquear(&self.interno)
     }
@@ -586,6 +595,9 @@ impl ColaViva {
         let mut esperado = false;
         loop {
             if let Some(t) = i.siguiente(g, numero, hilos) {
+                if let Tomado::Lote(Lote::Copia(p), true) = &t {
+                    i.pequenos_tomados += p.len() as u64;
+                }
                 self.recontar(&i);
                 drop(i);
                 self.sitio.notify_all();
@@ -871,8 +883,16 @@ impl ColaViva {
                 apartados_bytes: i.bytes_apartados,
                 orden_manual: i.manual,
                 umbral_pequeno: i.umbral,
+                pequenos_hechos: 0,
+                pequenos_en_curso: i.pequenos_tomados,
             }
         };
+        // Después del cerrojo: lo hecho nunca pasa de lo tomado.
+        estado.pequenos_hechos = self
+            .pequenos_hechos
+            .load(Ordering::Relaxed)
+            .min(estado.pequenos_en_curso);
+        estado.pequenos_en_curso -= estado.pequenos_hechos;
         estado.activos = bloquear(&self.activos)
             .iter()
             .filter_map(|a| a.leer())
@@ -1089,6 +1109,17 @@ mod tests {
         let ficheros: Vec<(u64, u64)> = (0..20).map(|i| (i, MIB / 2)).collect();
         let c = cola(&ficheros, OrdenCola::Peso);
         assert_eq!(tomar(&c, 0, 1).map(|x| x.0.len()), Some(16));
+        let e = c.instantanea();
+        assert_eq!(
+            (e.pequenos_hechos, e.pequenos_en_curso, e.pequenos_total),
+            (0, 16, 4)
+        );
+        c.grupo_hecho(16);
+        let e = c.instantanea();
+        assert_eq!(
+            (e.pequenos_hechos, e.pequenos_en_curso, e.pequenos_total),
+            (16, 0, 4)
+        );
         assert_eq!(tomar(&c, 0, 1).map(|x| x.0.len()), Some(4));
     }
 
