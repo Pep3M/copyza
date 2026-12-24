@@ -211,8 +211,12 @@ fn si_ordena_en_cualquier_disco_y_auto_solo_en_hdd() {
         sin_latencia,
         Some(posicion_simulada),
     );
+    // En un SSD el grupo de pequeños tiene varios ejecutores (rediseño R1,
+    // §2.2) que vacían la ventana más a menudo que el único de un HDD, así
+    // que hay más costuras: en la CI de windows-arm64 salieron 0,23 y 0,27.
+    // Lo que se comprueba es que ordena (al azar sale ≈ 0,5).
     let d = desorden(&plan_de(&si.eventos, "muchos"));
-    assert!(d < 0.2, "con `si` en un SSD: {d:.3} fuera de orden");
+    assert!(d < 0.35, "con `si` en un SSD: {d:.3} fuera de orden");
 
     // `auto` en un SSD: no pregunta ninguna posición (la función entra en
     // pánico si se la llama).
