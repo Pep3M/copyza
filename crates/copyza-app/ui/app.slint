@@ -41,7 +41,12 @@ import { PanelAlTerminar, FilaAlTerminarUi } from "al_terminar.slint";
 export { FilaAlTerminarUi } from "al_terminar.slint";
 // --- I: historial (import) ---
 import { PanelHistorial, HistorialUi } from "historial.slint";
-export { HistorialUi, FilaHistorialUi, DatoHistorialUi, VentanaHistorial } from "historial.slint";
+// --- R5: tipos de la pestaña Registro ---
+export {
+    HistorialUi, FilaHistorialUi, CifraRegistroUi, RepartoUi, ErrorRegistroUi,
+    DecisionRegistroUi, EventoRegistroUi, GraficaRegistroUi, VentanaHistorial
+} from "historial.slint";
+export { MarcaUi } from "componentes/grafico.slint";
 // --- J: ajustes y perfiles (import) ---
 import { PanelAjustes, AjustesUi } from "ajustes.slint";
 import { FavoritosZona, DestinosUi } from "destinos.slint";
@@ -319,9 +324,7 @@ export component VentanaPrincipal inherits Window {
         historial => { root.ir-a(1); }
         buscar => {
             root.ir-a(1);
-            if (HistorialUi.elegida != "") {
-                HistorialUi.volver();
-            }
+            // --- R5: el buscador está siempre a la vista ---
             HistorialUi.pedir-busqueda += 1;
         }
         // --- R3: Ctrl+, es la pestaña Ajustes ---
@@ -641,16 +644,17 @@ export component VentanaPrincipal inherits Window {
             }
         }
 
-        // --- I: historial (pestaña Registro; R5 lo rediseña) ---
+        // --- I: historial (pestaña Registro; R5) ---
         if root.pestana == 1: VerticalLayout {
             vertical-stretch: 1;
-            padding: Tema.e5;
             accessible-role: tab-panel;
             accessible-label: @tr("Registro");
             PanelHistorial {
                 vertical-stretch: 1;
                 min-height: 320px;
                 cerrar => { root.historial-abierto = false; }
+                // --- R5: Repetir, Reintentar y Seguir llevan a Copias ---
+                lanzada => { root.ir-a(0); }
             }
         }
         // --- J: ajustes y perfiles (pestaña Ajustes; R7 lo rediseña) ---

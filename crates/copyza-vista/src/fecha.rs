@@ -61,6 +61,46 @@ pub fn fecha_hora_con_desfase(ms: i64, idioma: Idioma, zona: Zona) -> String {
     )
 }
 
+// --- R5: pestaña Registro (días y horas sueltos) ---
+
+/// Un instante en hora local, por partes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Local {
+    /// Días desde el 1/1/1970 local (para saber si dos instantes caen el
+    /// mismo día, o si es hoy o ayer).
+    pub dias: i64,
+    /// Año.
+    pub ano: i64,
+    /// Mes, de 1 a 12.
+    pub mes: i64,
+    /// Día del mes, de 1 a 31.
+    pub dia: i64,
+    /// Hora, de 0 a 23.
+    pub hora: i64,
+    /// Minuto.
+    pub minuto: i64,
+    /// Segundo.
+    pub segundo: i64,
+}
+
+/// `ms` (desde 1970, UTC) en hora local de `zona`, por partes.
+pub fn local(ms: i64, zona: Zona) -> Local {
+    let s = ms.div_euclid(1000) + i64::from(zona.desfase(ms));
+    let dias = s.div_euclid(86_400);
+    let (ano, mes, dia) = civil(dias);
+    let resto = s.rem_euclid(86_400);
+    Local {
+        dias,
+        ano,
+        mes,
+        dia,
+        hora: resto / 3600,
+        minuto: resto / 60 % 60,
+        segundo: resto % 60,
+    }
+}
+// --- fin R5 ---
+
 /// (año, mes, día) de unos días desde 1970 (algoritmo de Howard Hinnant,
 /// calendario gregoriano proléptico).
 fn civil(dias: i64) -> (i64, i64, i64) {

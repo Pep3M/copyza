@@ -29,6 +29,14 @@ export struct TramoUi {
     tipo: int,
 }
 
+// --- R5: marcas de la gráfica de toda la copia (pausas, cancelación) ---
+// Una raya vertical en `fraccion` del ancho con su texto arriba.
+export struct MarcaUi {
+    fraccion: float,
+    texto: string,
+}
+// --- fin R5 ---
+
 // Muestra de la leyenda: una raya continua o discontinua.
 component Raya {
     in property <color> color;
@@ -87,13 +95,29 @@ export component GraficoVelocidad {
     in property <[TramoUi]> tramos;
     // Lo que lee el lector de pantalla («Velocidad: 85 MB/s, máximo…»).
     in property <string> descripcion;
+    // --- R5: la gráfica de toda la copia (pestaña Registro) la reutiliza ---
+    // Nombre para el lector de pantalla.
+    in property <string> nombre: @tr("Gráfico de velocidad");
+    // Etiquetas del eje del tiempo con su posición (fracción del ancho); sin
+    // ninguna, las de los últimos 60 s.
+    in property <[EjeUi]> tiempo;
+    // La media en discontinua (camino en la caja), su altura y su texto.
+    in property <string> media;
+    in property <float> media-fraccion;
+    in property <string> media-texto;
+    // Pausas y cancelación.
+    in property <[MarcaUi]> marcas;
+    // La leyenda de abajo (la de las capacidades).
+    in property <bool> con-leyenda: true;
+    // --- fin R5 ---
 
     // Ancho de la columna de los valores del eje.
     property <length> margen: 52px;
 
     min-height: 200px;
     accessible-role: image;
-    accessible-label: @tr("Gráfico de velocidad");
+    // --- R5: nombre configurable ---
+    accessible-label: nombre;
     accessible-description: descripcion;
 
     function color-tramo(tipo: int) -> color {
@@ -176,6 +200,42 @@ export component GraficoVelocidad {
                     stroke: Tema.acento;
                     stroke-width: 2.5px;
                 }
+                // --- R5: media y marcas ---
+                if root.media != "": Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: root.ancho-caja;
+                    viewbox-height: root.alto-caja;
+                    commands: root.media;
+                    stroke: Tema.exito;
+                    stroke-width: 1.5px;
+                }
+                if root.media != "": Text {
+                    x: max(0, parent.width - self.width - Tema.e1);
+                    y: clamp(parent.height * root.media-fraccion - self.height - 2px, 0, parent.height - self.height);
+                    text: root.media-texto;
+                    color: Tema.exito;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    accessible-role: none;
+                }
+                for m in root.marcas: Rectangle {
+                    x: min(parent.width * m.fraccion, parent.width - 1px);
+                    width: 1px;
+                    background: Tema.texto-secundario;
+                }
+                for m[i] in root.marcas: Text {
+                    x: m.fraccion > 0.7
+                        ? max(0, parent.width * m.fraccion - self.width - Tema.e1)
+                        : parent.width * m.fraccion + Tema.e1;
+                    y: Tema.e1 + Math.mod(i, 2) * (self.height + 2px);
+                    text: m.texto;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    accessible-role: none;
+                }
+                // --- fin R5 ---
                 if root.hay-punto: Rectangle {
                     x: parent.width * root.punto-x - self.width / 2;
                     y: parent.height * root.punto-y - self.height / 2;
@@ -210,7 +270,18 @@ export component GraficoVelocidad {
                 font-size: Tema.texto-pequeno;
                 accessible-role: none;
             }
-            Rectangle {
+            // --- R5: con `tiempo`, sus etiquetas ---
+            if root.tiempo.length > 0: Rectangle {
+                for e in root.tiempo: Text {
+                    x: clamp(parent.width * e.fraccion - self.width / 2, 0, parent.width - self.width);
+                    text: e.texto;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    accessible-role: none;
+                }
+            }
+            if root.tiempo.length == 0: Rectangle {
                 Text { x: 0; text: "−60 s"; color: Tema.texto-secundario; font-family: Tema.familia; font-size: Tema.texto-pequeno; accessible-role: none; }
                 Text { x: parent.width * 0.25 - self.width / 2; text: "−45 s"; color: Tema.texto-secundario; font-family: Tema.familia; font-size: Tema.texto-pequeno; accessible-role: none; }
                 Text { x: parent.width * 0.5 - self.width / 2; text: "−30 s"; color: Tema.texto-secundario; font-family: Tema.familia; font-size: Tema.texto-pequeno; accessible-role: none; }
@@ -248,7 +319,8 @@ export component GraficoVelocidad {
         }
 
         // --- Leyenda ---
-        HorizontalLayout {
+        // --- R5: se puede quitar ---
+        if root.con-leyenda: HorizontalLayout {
             padding-left: root.margen;
             FlexboxLayout {
                 spacing: Tema.e4;

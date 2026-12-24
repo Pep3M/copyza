@@ -366,11 +366,15 @@ impl App {
         // --- H: al terminar ---
         // Se conecta en `lib.rs` (`ventana`), que tiene el escritorio.
         // --- I: historial ---
-        crate::historial::conectar_app(
-            ui,
-            app.compartido().config.carpeta_diarios.as_deref(),
-            idioma,
-        );
+        // --- R5: Repetir, Reintentar y Seguir donde se quedó lanzan tareas ---
+        let (a, b) = (app.clone(), app.clone());
+        let acciones = crate::historial::Acciones {
+            iniciar: std::rc::Rc::new(move |p| a.iniciar(p)),
+            reanudar: std::rc::Rc::new(move |d| b.reanudar(d)),
+            carpeta_diarios: app.compartido().config.carpeta_diarios.clone(),
+        };
+        crate::historial::conectar_app(ui, acciones, idioma);
+        // --- fin R5 ---
         // --- J: favoritos y perfiles ---
         crate::ajustes::conectar(ui, app.clone());
         Ok(app)

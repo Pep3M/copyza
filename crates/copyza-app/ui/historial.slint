@@ -1,33 +1,92 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Historial de copias (fase3 §3.4 y §7.I): lista con búsqueda, detalle de cada
-// entrada, «Exportar informe» y «Borrar del historial». Los datos y las
-// órdenes van por el global `HistorialUi`, que conecta `src/historial.rs`
-// (`conectar()`), así que el panel vale dentro de cualquier ventana.
+// Pestaña Registro (fase3-rediseno §1, paquete R5; antes, el historial de
+// fase3 §3.4 y §7.I):
+//
+//   - a la izquierda, la lista de copias agrupada por días, con el buscador
+//     y los filtros Todas / Con errores / Canceladas;
+//   - a la derecha, el detalle de la copia elegida: la insignia del
+//     resultado, las órdenes (Repetir, Reintentar los errores, Seguir donde
+//     se quedó, Exportar y Borrar), las cinco cifras, la gráfica de toda la
+//     copia con la media, las pausas, la cancelación y la franja de qué la
+//     frenó, el reparto en %, y las pestañas Errores, Decisiones y Eventos.
+//
+// Los datos y las órdenes van por el global `HistorialUi`, que conecta
+// `src/historial.rs` (`conectar()`), así que el panel vale dentro de
+// cualquier ventana. El registro de una copia (gráfica, decisiones, eventos)
+// se carga solo al elegirla, en otro hilo.
 //
 // Sin diálogos modales: exportar pide la carpeta con el diálogo del sistema
 // (asíncrono) y el resultado sale como aviso en línea.
 
-import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+import { Tema, Boton, AvisoEnLinea, TipoAvisoUi, GraficoVelocidad } from "componentes/mod.slint";
+import { EjeUi, TramoUi, MarcaUi } from "componentes/grafico.slint";
 // `ListView` tal cual: Slint 1.19.1 solo virtualiza un `for` cuyo padre es
 // exactamente un `ListView` (ver componentes/mod.slint).
-import { ListView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 
 export struct FilaHistorialUi {
     clave: string,
     titulo: string,
     resumen: string,
+    // Hora de inicio («11:42»).
     fecha: string,
     resultado: string,
     // 0 completada, 1 con errores, 2 cancelada, 3 fallida.
     estado: int,
     // Todo en una frase, para el lector de pantalla.
     accesible: string,
+    // «~/Fotos → /media/USB».
+    ruta: string,
+    // «Hoy», «Ayer», «20 dic»; la cabecera del día va en la primera fila de
+    // cada día.
+    dia: string,
+    cabecera: bool,
 }
 
-export struct DatoHistorialUi {
-    etiqueta: string,
+// Una de las cinco cifras del detalle.
+export struct CifraRegistroUi {
+    nombre: string,
     valor: string,
+    sub: string,
+}
+
+// Una parte del reparto de qué frenó la copia. `tipo` como en `TramoUi`.
+export struct RepartoUi {
+    nombre: string,
+    porcentaje: string,
+    tipo: int,
+}
+
+export struct ErrorRegistroUi {
+    fichero: string,
+    carpeta: string,
+    ruta: string,
+    motivo: string,
+    reintentable: bool,
+}
+
+export struct DecisionRegistroUi {
+    que: string,
+    decision: string,
+    quien: string,
+}
+
+// `tipo`: 0 neutro, 1 informa, 2 aviso, 3 error, 4 bien.
+export struct EventoRegistroUi {
+    hora: string,
+    texto: string,
+    tipo: int,
+}
+
+export struct GraficaRegistroUi {
+    linea: string,
+    area: string,
+    media: string,
+    media-fraccion: float,
+    media-texto: string,
+    unidad: string,
+    descripcion: string,
 }
 
 export global HistorialUi {
@@ -37,16 +96,50 @@ export global HistorialUi {
     in property <bool> cargando: false;
     in property <int> total: 0;
     in-out property <string> busqueda;
-    // --- Aviso en línea (exportado, borrado, error al cargar) ---
+    // 0 todas, 1 con errores, 2 canceladas.
+    in-out property <int> filtro: 0;
+    // --- Aviso en línea (exportado, borrado, lanzado, error al cargar) ---
     in property <string> aviso;
     in property <bool> aviso-error: false;
-    // --- Detalle de la entrada elegida («» = se ve la lista) ---
+
+    // --- Detalle de la entrada elegida («» = ninguna) ---
     in property <string> elegida;
     in property <string> detalle-titulo;
-    in property <[DatoHistorialUi]> detalle-datos;
-    in property <[string]> detalle-errores;
-    in property <string> detalle-errores-resumen;
+    in property <string> detalle-ruta;
+    in property <string> detalle-cuando;
+    in property <string> detalle-resultado;
+    // Como `FilaHistorialUi.estado`.
+    in property <int> detalle-estado;
+    // El registro de la elegida aún se está leyendo.
+    in property <bool> detalle-cargando: false;
+    // La entrada tiene registro completo (las antiguas no).
+    in property <bool> con-registro: false;
+    in property <[CifraRegistroUi]> cifras;
+    // --- Gráfica de toda la copia ---
+    in property <bool> hay-grafica: false;
+    in property <GraficaRegistroUi> grafica;
+    in property <[EjeUi]> eje;
+    in property <[EjeUi]> tiempo;
+    in property <[TramoUi]> tramos;
+    in property <[MarcaUi]> marcas;
+    in property <[RepartoUi]> reparto;
+    // --- Órdenes ---
+    in property <bool> puede-repetir: false;
+    // «Reintentar los 3 errores»; vacío, sin botón.
+    in property <string> reintentar-texto;
+    // «Seguir donde se quedó»: 0 no sale (no se canceló), 1 se puede, 2 no
+    // se puede (`seguir-motivo` dice por qué).
+    in property <int> seguir: 0;
+    in property <string> seguir-motivo;
     in property <bool> detalle-manifiesto: false;
+    // --- Pestañas del detalle: 0 errores, 1 decisiones, 2 eventos ---
+    in-out property <int> pestana: 0;
+    in property <[ErrorRegistroUi]> errores;
+    in property <int> errores-total: 0;
+    in property <string> errores-nota;
+    in property <[DecisionRegistroUi]> decisiones;
+    in property <[EventoRegistroUi]> eventos;
+    in property <string> eventos-nota;
 
     // --- F: atajos (Ctrl+F) ---
     // Cada Ctrl+F suma uno; el campo de búsqueda toma el foco cuando ve un
@@ -57,10 +150,42 @@ export global HistorialUi {
     // --- fin F ---
     callback cargar();
     callback buscar(string);
+    callback filtrar(int);
     callback elegir(string);
-    callback volver();
     callback exportar(string);
     callback borrar(string);
+    callback repetir(string);
+    // La clave y la ruta del origen del error; «» = todos.
+    callback reintentar(string, string);
+    callback seguir-copia(string);
+
+    // Color de un resultado (`estado` de la fila).
+    public pure function color-estado(estado: int) -> color {
+        if (estado == 0) {
+            return Tema.exito;
+        }
+        if (estado == 1) {
+            return Tema.aviso;
+        }
+        if (estado == 3) {
+            return Tema.error;
+        }
+        return Tema.texto-secundario;
+    }
+
+    // Color de un tramo del reparto (como la franja de la gráfica).
+    public pure function color-tramo(tipo: int) -> color {
+        if (tipo == 1) {
+            return Tema.acento;
+        }
+        if (tipo == 2) {
+            return Tema.aviso;
+        }
+        if (tipo == 3) {
+            return Tema.pequenos;
+        }
+        return Tema.texto-secundario;
+    }
 }
 
 // Campo de búsqueda: busca a cada tecla (en memoria, < 1 ms con 5 000).
@@ -70,7 +195,7 @@ component CampoBusqueda {
     in-out property <string> texto <=> entrada.text;
     callback cambiado(string);
 
-    height: 32px;
+    height: 34px;
     accessible-role: text-input;
     accessible-label: nombre;
     accessible-value: texto;
@@ -113,141 +238,567 @@ component CampoBusqueda {
     }
 }
 
-// Una fila de la lista: se abre con clic, Espacio o Intro, o con la acción
-// por defecto del lector de pantalla.
-component FilaHistorial {
-    in property <FilaHistorialUi> fila;
-    callback abrir(string);
+// Un filtro de la lista: un botón que queda marcado.
+component BotonFiltro {
+    in property <string> texto;
+    in property <bool> activo;
+    callback pulsado();
 
-    height: 56px;
-    accessible-role: list-item;
-    accessible-label: fila.accesible;
-    accessible-action-default => { root.abrir(fila.clave); }
+    height: 30px;
+    accessible-role: button;
+    accessible-label: texto;
+    accessible-checkable: true;
+    accessible-checked: activo;
+    accessible-action-default => { root.pulsado(); }
     forward-focus: foco;
 
     foco := FocusScope {
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
-                root.abrir(fila.clave);
+                root.pulsado();
                 return accept;
             }
             reject
         }
         Rectangle {
-            border-radius: Tema.radio;
-            background: area.has-hover ? Tema.superficie-encima : transparent;
-            border-width: foco.has-focus ? 2px : 0px;
-            border-color: Tema.foco;
+            border-radius: 15px;
+            background: root.activo ? Tema.acento-suave : area.has-hover ? Tema.superficie-encima : transparent;
+            border-width: foco.has-focus ? 2px : 1px;
+            border-color: foco.has-focus || root.activo ? Tema.foco : Tema.borde;
             HorizontalLayout {
                 padding-left: Tema.e3;
                 padding-right: Tema.e3;
-                spacing: Tema.e3;
-                Rectangle {
-                    width: 4px;
-                    y: Tema.e2;
-                    height: parent.height - 2 * Tema.e2;
-                    border-radius: 2px;
-                    background: fila.estado == 0 ? Tema.exito
-                        : fila.estado == 1 ? Tema.aviso
-                        : fila.estado == 3 ? Tema.error : Tema.texto-secundario;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    Text {
-                        text: fila.titulo;
-                        color: Tema.texto;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-normal;
-                        font-weight: Tema.peso-semi;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: fila.resumen;
-                        color: Tema.texto-secundario;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-pequeno;
-                        overflow: elide;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Text {
-                        text: fila.fecha;
-                        color: Tema.texto-secundario;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-pequeno;
-                        horizontal-alignment: right;
-                    }
-                    Text {
-                        text: fila.resultado;
-                        color: fila.estado == 0 ? Tema.exito
-                            : fila.estado == 1 ? Tema.aviso
-                            : fila.estado == 3 ? Tema.error : Tema.texto-secundario;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-pequeno;
-                        horizontal-alignment: right;
-                    }
+                Text {
+                    text: root.texto;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    font-weight: root.activo ? Tema.peso-semi : Tema.peso-normal;
+                    vertical-alignment: center;
                 }
             }
         }
         area := TouchArea {
             mouse-cursor: pointer;
-            clicked => { foco.focus(); root.abrir(fila.clave); }
+            clicked => { foco.focus(); root.pulsado(); }
         }
     }
 }
 
-// Panel del historial. Lo pone la ventana principal (sección «I: historial»
-// de app.slint) y lo cierra con `cerrar`.
-export component PanelHistorial {
-    callback cerrar();
+// Una fila de la lista (con la cabecera del día si es la primera de su
+// día): se abre con clic, Espacio o Intro, o con la acción por defecto del
+// lector de pantalla.
+component FilaHistorial {
+    in property <FilaHistorialUi> fila;
+    in property <bool> elegida;
+    callback abrir(string);
 
-    accessible-role: groupbox;
-    accessible-label: @tr("Historial");
-    forward-focus: teclas;
+    property <length> alto-cabecera: fila.cabecera ? 28px : 0px;
+    height: 80px + alto-cabecera;
+    forward-focus: foco;
 
-    teclas := FocusScope {
-        key-pressed(e) => {
-            if (e.text == Key.Escape) {
-                if (HistorialUi.elegida != "") {
-                    HistorialUi.volver();
-                } else {
-                    root.cerrar();
+    if fila.cabecera: Text {
+        x: Tema.e1;
+        y: Tema.e2;
+        height: 18px;
+        text: fila.dia;
+        color: Tema.texto-secundario;
+        font-family: Tema.familia;
+        font-size: Tema.texto-pequeno;
+        font-weight: Tema.peso-semi;
+        accessible-role: text;
+        accessible-label: fila.dia;
+    }
+
+    Rectangle {
+        y: root.alto-cabecera;
+        height: 76px;
+        accessible-role: list-item;
+        accessible-label: fila.accesible;
+        accessible-item-selectable: true;
+        accessible-item-selected: root.elegida;
+        accessible-action-default => { root.abrir(fila.clave); }
+
+        foco := FocusScope {
+            key-pressed(e) => {
+                if (e.text == " " || e.text == "\n") {
+                    root.abrir(fila.clave);
+                    return accept;
                 }
+                reject
+            }
+            Rectangle {
+                border-radius: Tema.radio;
+                // La elegida, con el fondo de «ratón encima» y el borde del
+                // acento: el color del resultado tiene contraste comprobado
+                // sobre él (tests/accesibilidad.rs), y sobre el acento suave no.
+                background: root.elegida || area.has-hover ? Tema.superficie-encima : transparent;
+                border-width: foco.has-focus ? 2px : 1px;
+                border-color: foco.has-focus || root.elegida ? Tema.foco : Tema.pista;
+                VerticalLayout {
+                    padding-left: Tema.e3;
+                    padding-right: Tema.e3;
+                    padding-top: Tema.e2;
+                    padding-bottom: Tema.e2;
+                    spacing: 3px;
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: Tema.e2;
+                        Text {
+                            text: fila.titulo;
+                            color: Tema.texto;
+                            font-family: Tema.familia;
+                            font-size: Tema.texto-normal;
+                            font-weight: Tema.peso-semi;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: fila.fecha;
+                            color: Tema.texto-secundario;
+                            font-family: Tema.familia;
+                            font-size: Tema.texto-pequeno;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: fila.ruta;
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        spacing: Tema.e2;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: HistorialUi.color-estado(fila.estado);
+                            }
+                        }
+                        Text {
+                            text: fila.resultado;
+                            color: HistorialUi.color-estado(fila.estado);
+                            font-family: Tema.familia;
+                            font-size: Tema.texto-pequeno;
+                        }
+                        Text {
+                            text: "· " + fila.resumen;
+                            color: Tema.texto-secundario;
+                            font-family: Tema.familia;
+                            font-size: Tema.texto-pequeno;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+            area := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { foco.focus(); root.abrir(fila.clave); }
+            }
+        }
+    }
+}
+
+// Una cifra del detalle: el nombre, el valor y lo de debajo.
+component CajaCifra {
+    in property <CifraRegistroUi> c;
+
+    min-width: 128px;
+    horizontal-stretch: 1;
+    accessible-role: text;
+    accessible-label: c.sub == "" ? c.nombre + ": " + c.valor : c.nombre + ": " + c.valor + " (" + c.sub + ")";
+
+    Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.superficie;
+        border-width: 1px;
+        border-color: Tema.borde;
+        VerticalLayout {
+            padding-left: Tema.e3;
+            padding-right: Tema.e3;
+            padding-top: Tema.e2 + 2px;
+            padding-bottom: Tema.e2 + 2px;
+            spacing: 2px;
+            Text {
+                text: root.c.nombre;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+            }
+            Text {
+                text: root.c.valor;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-grande;
+                font-weight: Tema.peso-semi;
+                overflow: elide;
+            }
+            Text {
+                text: root.c.sub;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// Una pestaña del detalle (Errores, Decisiones, Eventos). Las flechas pasan
+// a la vecina.
+component PestanaDetalle {
+    in property <string> texto;
+    in property <bool> activa;
+    in property <int> indice;
+    callback pulsada();
+    callback vecina(int);
+
+    height: 38px;
+    accessible-role: tab;
+    accessible-label: texto;
+    accessible-item-selectable: true;
+    accessible-item-selected: activa;
+    accessible-item-index: indice;
+    accessible-item-count: 3;
+    accessible-action-default => { root.pulsada(); }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.pulsada();
+                return accept;
+            }
+            if (e.text == Key.LeftArrow) {
+                root.vecina(-1);
+                return accept;
+            }
+            if (e.text == Key.RightArrow) {
+                root.vecina(1);
                 return accept;
             }
             reject
         }
-
-        VerticalLayout {
-            spacing: Tema.e3;
-
+        Rectangle {
+            border-width: foco.has-focus ? 2px : 0px;
+            border-color: Tema.foco;
+            border-radius: Tema.radio-pequeno;
+            background: area.has-hover ? Tema.superficie-encima : transparent;
             HorizontalLayout {
-                spacing: Tema.e2;
+                padding-left: Tema.e3;
+                padding-right: Tema.e3;
                 Text {
-                    text: @tr("Historial");
-                    color: Tema.texto;
+                    text: root.texto;
+                    color: root.activa ? Tema.texto : Tema.texto-secundario;
                     font-family: Tema.familia;
-                    font-size: Tema.texto-grande;
+                    font-size: Tema.texto-normal;
                     font-weight: Tema.peso-semi;
                     vertical-alignment: center;
                 }
+            }
+            Rectangle {
+                y: parent.height - 2px;
+                height: 2px;
+                background: root.activa ? Tema.acento : transparent;
+            }
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.pulsada(); }
+        }
+    }
+}
+
+// Un texto de la pestaña cuando no hay nada que enseñar.
+component Vacio inherits Text {
+    color: Tema.texto-secundario;
+    font-family: Tema.familia;
+    font-size: Tema.texto-normal;
+    wrap: word-wrap;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+component FilaError {
+    in property <ErrorRegistroUi> dato;
+    callback reintentar(string);
+
+    min-height: 52px;
+    accessible-role: list-item;
+    accessible-label: dato.fichero + " (" + dato.carpeta + "): " + dato.motivo;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: Tema.e4;
+            padding-right: Tema.e4;
+            padding-top: Tema.e2;
+            padding-bottom: Tema.e2;
+            spacing: Tema.e3;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
                 Text {
-                    text: HistorialUi.cargando ? @tr("Cargando…") : HistorialUi.cuenta;
+                    text: root.dato.fichero;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.dato.carpeta;
                     color: Tema.texto-secundario;
                     font-family: Tema.familia;
                     font-size: Tema.texto-pequeno;
-                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Text {
+                width: 36%;
+                text: root.dato.motivo;
+                color: Tema.error;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            if root.dato.reintentable: VerticalLayout {
+                alignment: center;
+                Boton {
+                    texto: @tr("Reintentar");
+                    nombre: @tr("Reintentar {}", root.dato.ruta);
+                    pulsado => { root.reintentar(root.dato.ruta); }
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Tema.pista;
+        }
+    }
+}
+
+component FilaDecision {
+    in property <DecisionRegistroUi> dato;
+
+    accessible-role: list-item;
+    accessible-label: dato.que + ": " + dato.decision + ". " + dato.quien;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: Tema.e4;
+            padding-right: Tema.e4;
+            padding-top: Tema.e2 + 2px;
+            padding-bottom: Tema.e2 + 2px;
+            spacing: Tema.e3;
+            Text {
+                horizontal-stretch: 1;
+                text: root.dato.que;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            Text {
+                width: 30%;
+                text: root.dato.decision;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                font-weight: Tema.peso-semi;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            Text {
+                width: 20%;
+                text: root.dato.quien;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Tema.pista;
+        }
+    }
+}
+
+component FilaEvento {
+    in property <EventoRegistroUi> dato;
+
+    accessible-role: list-item;
+    accessible-label: dato.hora + " " + dato.texto;
+
+    HorizontalLayout {
+        padding-left: Tema.e4;
+        padding-right: Tema.e4;
+        padding-top: Tema.e1 + 2px;
+        padding-bottom: Tema.e1 + 2px;
+        spacing: Tema.e3;
+        Text {
+            width: 68px;
+            text: root.dato.hora;
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-pequeno;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: root.dato.tipo == 1 ? Tema.acento
+                    : root.dato.tipo == 2 ? Tema.aviso
+                    : root.dato.tipo == 3 ? Tema.error
+                    : root.dato.tipo == 4 ? Tema.exito : Tema.texto-secundario;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.dato.texto;
+            color: Tema.texto;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// El detalle de la copia elegida.
+component DetalleRegistro {
+    callback lanzada();
+
+    ScrollView {
+        // Solo en vertical: una ruta larga se corta en vez de ensanchar el
+        // detalle y dejar los botones fuera de la vista.
+        content-width: self.visible-width;
+        VerticalLayout {
+            padding-left: Tema.e6;
+            padding-right: Tema.e6;
+            padding-top: Tema.e5;
+            padding-bottom: Tema.e5;
+            spacing: Tema.e4;
+            alignment: start;
+
+            // --- Cabecera: título, ruta, cuándo y la insignia ---
+            HorizontalLayout {
+                spacing: Tema.e4;
+                VerticalLayout {
                     horizontal-stretch: 1;
-                    accessible-role: text;
-                    accessible-label: self.text;
+                    spacing: 3px;
+                    Text {
+                        text: HistorialUi.detalle-titulo;
+                        color: Tema.texto;
+                        font-family: Tema.familia;
+                        font-size: 18px;
+                        font-weight: Tema.peso-semi;
+                        overflow: elide;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                    Text {
+                        text: HistorialUi.detalle-ruta;
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        overflow: elide;
+                        min-width: 0px;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                    Text {
+                        text: HistorialUi.detalle-cuando;
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
                 }
-                BotonIcono {
-                    icono: "✕";
-                    nombre: @tr("Cerrar el historial");
-                    pulsado => { root.cerrar(); }
+                VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        height: 26px;
+                        border-radius: 13px;
+                        border-width: 1px;
+                        border-color: HistorialUi.color-estado(HistorialUi.detalle-estado);
+                        accessible-role: text;
+                        accessible-label: @tr("Resultado: {}", HistorialUi.detalle-resultado);
+                        HorizontalLayout {
+                            padding-left: Tema.e3;
+                            padding-right: Tema.e3;
+                            Text {
+                                text: HistorialUi.detalle-resultado;
+                                color: HistorialUi.color-estado(HistorialUi.detalle-estado);
+                                font-family: Tema.familia;
+                                font-size: Tema.texto-pequeno;
+                                font-weight: Tema.peso-semi;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
                 }
+            }
+
+            // --- Órdenes ---
+            FlexboxLayout {
+                spacing: Tema.e2;
+                Boton {
+                    texto: @tr("Repetir la copia");
+                    habilitado: HistorialUi.puede-repetir;
+                    pulsado => {
+                        HistorialUi.repetir(HistorialUi.elegida);
+                        root.lanzada();
+                    }
+                }
+                if HistorialUi.reintentar-texto != "": Boton {
+                    texto: HistorialUi.reintentar-texto;
+                    principal: true;
+                    pulsado => {
+                        HistorialUi.reintentar(HistorialUi.elegida, "");
+                        root.lanzada();
+                    }
+                }
+                if HistorialUi.seguir > 0: Boton {
+                    texto: @tr("Seguir donde se quedó");
+                    principal: HistorialUi.seguir == 1;
+                    habilitado: HistorialUi.seguir == 1;
+                    pulsado => {
+                        HistorialUi.seguir-copia(HistorialUi.elegida);
+                        root.lanzada();
+                    }
+                }
+                Boton {
+                    texto: HistorialUi.detalle-manifiesto
+                        ? @tr("Exportar informe y manifiesto")
+                        : @tr("Exportar informe");
+                    pulsado => { HistorialUi.exportar(HistorialUi.elegida); }
+                }
+                Boton {
+                    texto: @tr("Borrar del registro");
+                    pulsado => { HistorialUi.borrar(HistorialUi.elegida); }
+                }
+            }
+            if HistorialUi.seguir == 2: Text {
+                text: HistorialUi.seguir-motivo;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
             }
 
             if HistorialUi.aviso != "": AvisoEnLinea {
@@ -255,129 +806,194 @@ export component PanelHistorial {
                 texto: HistorialUi.aviso;
             }
 
-            // --- Lista ---
-            if HistorialUi.elegida == "": VerticalLayout {
-                spacing: Tema.e3;
-                busqueda := CampoBusqueda {
-                    // --- F: atajos (Ctrl+F) ---
-                    property <int> pedida: HistorialUi.pedir-busqueda;
-                    changed pedida => { self.atender(); }
-                    init => { self.atender(); }
-                    function atender() {
-                        if (HistorialUi.pedir-busqueda != HistorialUi.busqueda-atendida) {
-                            HistorialUi.busqueda-atendida = HistorialUi.pedir-busqueda;
-                            self.focus();
+            // --- Las cinco cifras ---
+            FlexboxLayout {
+                spacing: Tema.e2 + 2px;
+                for c in HistorialUi.cifras: CajaCifra { c: c; }
+            }
+
+            // --- La gráfica de toda la copia ---
+            Rectangle {
+                border-radius: Tema.radio-grande;
+                background: Tema.superficie;
+                border-width: 1px;
+                border-color: Tema.borde;
+                VerticalLayout {
+                    padding: Tema.e4;
+                    spacing: Tema.e3;
+                    FlexboxLayout {
+                        spacing: Tema.e3;
+                        Text {
+                            text: @tr("Velocidad durante toda la copia");
+                            color: Tema.texto;
+                            font-family: Tema.familia;
+                            font-size: Tema.texto-normal;
+                            font-weight: Tema.peso-semi;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        if HistorialUi.reparto.length > 0: Text {
+                            text: @tr("Qué la frenó:");
+                            color: Tema.texto-secundario;
+                            font-family: Tema.familia;
+                            font-size: Tema.texto-pequeno;
+                            vertical-alignment: center;
+                        }
+                        for r in HistorialUi.reparto: HorizontalLayout {
+                            spacing: Tema.e1 + 2px;
+                            accessible-role: text;
+                            accessible-label: r.nombre + " " + r.porcentaje;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 10px;
+                                    height: 10px;
+                                    border-radius: 2px;
+                                    background: HistorialUi.color-tramo(r.tipo);
+                                }
+                            }
+                            Text {
+                                text: r.nombre;
+                                color: Tema.texto;
+                                font-family: Tema.familia;
+                                font-size: Tema.texto-pequeno;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: r.porcentaje;
+                                color: Tema.texto;
+                                font-family: Tema.familia;
+                                font-size: Tema.texto-pequeno;
+                                font-weight: Tema.peso-semi;
+                                vertical-alignment: center;
+                            }
                         }
                     }
-                    // --- fin F ---
-                    nombre: @tr("Buscar en el historial");
-                    indicacion: @tr("Buscar por carpeta o disco…");
-                    texto <=> HistorialUi.busqueda;
-                    cambiado(t) => { HistorialUi.buscar(t); }
-                }
-                if HistorialUi.filas.length == 0 && !HistorialUi.cargando: Text {
-                    text: HistorialUi.total == 0
-                        ? @tr("Aún no hay copias en el historial.")
-                        : @tr("Ninguna copia encaja con la búsqueda.");
-                    color: Tema.texto-secundario;
-                    font-family: Tema.familia;
-                    font-size: Tema.texto-normal;
-                    horizontal-alignment: center;
-                    accessible-role: text;
-                    accessible-label: self.text;
-                }
-                ListView {
-                    accessible-role: list;
-                    accessible-label: @tr("Copias del historial");
-                    vertical-stretch: 1;
-                    min-height: 120px;
-                    for f in HistorialUi.filas: FilaHistorial {
-                        fila: f;
-                        abrir(clave) => { HistorialUi.elegir(clave); }
+                    if HistorialUi.hay-grafica: GraficoVelocidad {
+                        height: 240px;
+                        nombre: @tr("Gráfica de la velocidad de toda la copia");
+                        linea: HistorialUi.grafica.linea;
+                        area: HistorialUi.grafica.area;
+                        unidad: HistorialUi.grafica.unidad;
+                        eje: HistorialUi.eje;
+                        tiempo: HistorialUi.tiempo;
+                        tramos: HistorialUi.tramos;
+                        marcas: HistorialUi.marcas;
+                        media: HistorialUi.grafica.media;
+                        media-fraccion: HistorialUi.grafica.media-fraccion;
+                        media-texto: HistorialUi.grafica.media-texto;
+                        descripcion: HistorialUi.grafica.descripcion;
+                        con-leyenda: false;
+                    }
+                    if !HistorialUi.hay-grafica: Vacio {
+                        text: HistorialUi.detalle-cargando
+                            ? @tr("Cargando el registro…")
+                            : HistorialUi.con-registro
+                                ? @tr("La copia fue tan corta que no tiene gráfica.")
+                                : @tr("Esta copia se hizo con una versión anterior de Copyza, que no guardaba la gráfica, las decisiones ni los eventos.");
                     }
                 }
             }
 
-            // --- Detalle ---
-            if HistorialUi.elegida != "": VerticalLayout {
-                spacing: Tema.e3;
-                HorizontalLayout {
-                    spacing: Tema.e2;
-                    BotonIcono {
-                        icono: "‹";
-                        nombre: @tr("Volver a la lista");
-                        pulsado => { HistorialUi.volver(); }
+            // --- Errores, Decisiones y Eventos ---
+            Rectangle {
+                border-radius: Tema.radio-grande;
+                background: Tema.superficie;
+                border-width: 1px;
+                border-color: Tema.borde;
+                clip: true;
+                VerticalLayout {
+                    HorizontalLayout {
+                        padding-left: Tema.e3;
+                        padding-right: Tema.e3;
+                        spacing: Tema.e1;
+                        alignment: start;
+                        accessible-role: tab-list;
+                        accessible-label: @tr("Partes del registro");
+                        PestanaDetalle {
+                            texto: @tr("Errores ({})", HistorialUi.errores-total);
+                            indice: 0;
+                            activa: HistorialUi.pestana == 0;
+                            pulsada => { HistorialUi.pestana = 0; }
+                            vecina(p) => { HistorialUi.pestana = Math.mod(HistorialUi.pestana + p + 3, 3); }
+                        }
+                        PestanaDetalle {
+                            texto: @tr("Decisiones ({})", HistorialUi.decisiones.length);
+                            indice: 1;
+                            activa: HistorialUi.pestana == 1;
+                            pulsada => { HistorialUi.pestana = 1; }
+                            vecina(p) => { HistorialUi.pestana = Math.mod(HistorialUi.pestana + p + 3, 3); }
+                        }
+                        PestanaDetalle {
+                            texto: @tr("Eventos");
+                            indice: 2;
+                            activa: HistorialUi.pestana == 2;
+                            pulsada => { HistorialUi.pestana = 2; }
+                            vecina(p) => { HistorialUi.pestana = Math.mod(HistorialUi.pestana + p + 3, 3); }
+                        }
                     }
-                    Text {
-                        text: HistorialUi.detalle-titulo;
-                        color: Tema.texto;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-grande;
-                        font-weight: Tema.peso-semi;
-                        overflow: elide;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        accessible-role: text;
-                        accessible-label: self.text;
+                    Rectangle {
+                        height: 1px;
+                        background: Tema.borde;
                     }
-                }
-                for d in HistorialUi.detalle-datos: HorizontalLayout {
-                    spacing: Tema.e3;
-                    accessible-role: text;
-                    accessible-label: d.etiqueta + ": " + d.valor;
-                    Text {
-                        width: 140px;
-                        text: d.etiqueta;
-                        color: Tema.texto-secundario;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-pequeno;
+
+                    // Errores.
+                    if HistorialUi.pestana == 0: VerticalLayout {
+                        if HistorialUi.errores.length == 0: VerticalLayout {
+                            padding: Tema.e4;
+                            Vacio { text: @tr("Sin errores: no falló ningún fichero."); }
+                        }
+                        if HistorialUi.errores.length > 0: ListView {
+                            height: 280px;
+                            accessible-role: list;
+                            accessible-label: @tr("Errores de la copia");
+                            for x in HistorialUi.errores: FilaError {
+                                dato: x;
+                                reintentar(ruta) => {
+                                    HistorialUi.reintentar(HistorialUi.elegida, ruta);
+                                    root.lanzada();
+                                }
+                            }
+                        }
+                        if HistorialUi.errores-nota != "": VerticalLayout {
+                            padding: Tema.e3;
+                            Vacio { text: HistorialUi.errores-nota; font-size: Tema.texto-pequeno; }
+                        }
                     }
-                    Text {
-                        text: d.valor;
-                        color: Tema.texto;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-pequeno;
-                        wrap: word-wrap;
-                        horizontal-stretch: 1;
+
+                    // Decisiones (pocas: una fila por tipo y por quién).
+                    if HistorialUi.pestana == 1: VerticalLayout {
+                        if HistorialUi.decisiones.length == 0: VerticalLayout {
+                            padding: Tema.e4;
+                            Vacio {
+                                text: HistorialUi.con-registro
+                                    ? @tr("No hubo conflictos: nada de lo copiado estaba ya en el destino.")
+                                    : @tr("Esta copia no guardó sus decisiones.");
+                            }
+                        }
+                        if HistorialUi.decisiones.length > 0: VerticalLayout {
+                            accessible-role: list;
+                            accessible-label: @tr("Decisiones de conflictos");
+                            for x in HistorialUi.decisiones: FilaDecision { dato: x; }
+                        }
                     }
-                }
-                if HistorialUi.detalle-errores.length > 0: Text {
-                    text: HistorialUi.detalle-errores-resumen;
-                    color: Tema.error;
-                    font-family: Tema.familia;
-                    font-size: Tema.texto-normal;
-                    font-weight: Tema.peso-semi;
-                    accessible-role: text;
-                    accessible-label: self.text;
-                }
-                if HistorialUi.detalle-errores.length > 0: ListView {
-                    accessible-role: list;
-                    accessible-label: @tr("Errores de la copia");
-                    min-height: 80px;
-                    vertical-stretch: 1;
-                    for er in HistorialUi.detalle-errores: Text {
-                        text: er;
-                        color: Tema.texto;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-pequeno;
-                        wrap: word-wrap;
-                        accessible-role: list-item;
-                        accessible-label: er;
-                    }
-                }
-                HorizontalLayout {
-                    spacing: Tema.e2;
-                    alignment: end;
-                    Boton {
-                        texto: @tr("Borrar del historial");
-                        pulsado => { HistorialUi.borrar(HistorialUi.elegida); }
-                    }
-                    Boton {
-                        texto: HistorialUi.detalle-manifiesto
-                            ? @tr("Exportar informe y manifiesto")
-                            : @tr("Exportar informe");
-                        principal: true;
-                        pulsado => { HistorialUi.exportar(HistorialUi.elegida); }
+
+                    // Eventos (hasta 500).
+                    if HistorialUi.pestana == 2: VerticalLayout {
+                        if HistorialUi.eventos.length == 0: VerticalLayout {
+                            padding: Tema.e4;
+                            Vacio { text: @tr("Esta copia no guardó sus eventos."); }
+                        }
+                        if HistorialUi.eventos.length > 0: ListView {
+                            height: 280px;
+                            accessible-role: list;
+                            accessible-label: @tr("Eventos de la copia");
+                            for x in HistorialUi.eventos: FilaEvento { dato: x; }
+                        }
+                        if HistorialUi.eventos-nota != "": VerticalLayout {
+                            padding: Tema.e3;
+                            Vacio { text: HistorialUi.eventos-nota; font-size: Tema.texto-pequeno; }
+                        }
                     }
                 }
             }
@@ -385,20 +1001,151 @@ export component PanelHistorial {
     }
 }
 
-// Ventana suelta con el panel: la usan los tests sin pantalla del historial
+// Panel del registro. Lo pone la ventana principal (pestaña Registro de
+// app.slint); Esc vuelve a Copias (`cerrar`) y las órdenes que lanzan una
+// copia avisan con `lanzada` para que la ventana enseñe la pestaña Copias.
+export component PanelHistorial {
+    callback cerrar();
+    callback lanzada();
+
+    forward-focus: teclas;
+
+    teclas := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.cerrar();
+                return accept;
+            }
+            reject
+        }
+
+        HorizontalLayout {
+            // --- Lista ---
+            Rectangle {
+                width: 330px;
+                background: Tema.columna;
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    background: Tema.borde;
+                }
+                VerticalLayout {
+                    padding: Tema.e3 + 2px;
+                    spacing: Tema.e2 + 2px;
+                    busqueda := CampoBusqueda {
+                        // --- F: atajos (Ctrl+F) ---
+                        property <int> pedida: HistorialUi.pedir-busqueda;
+                        changed pedida => { self.atender(); }
+                        init => { self.atender(); }
+                        function atender() {
+                            if (HistorialUi.pedir-busqueda != HistorialUi.busqueda-atendida) {
+                                HistorialUi.busqueda-atendida = HistorialUi.pedir-busqueda;
+                                self.focus();
+                            }
+                        }
+                        // --- fin F ---
+                        nombre: @tr("Buscar en el registro");
+                        indicacion: @tr("Buscar por carpeta o disco…");
+                        texto <=> HistorialUi.busqueda;
+                        cambiado(t) => { HistorialUi.buscar(t); }
+                    }
+                    HorizontalLayout {
+                        spacing: Tema.e1 + 2px;
+                        alignment: start;
+                        BotonFiltro {
+                            texto: @tr("Todas");
+                            activo: HistorialUi.filtro == 0;
+                            pulsado => { HistorialUi.filtrar(0); }
+                        }
+                        BotonFiltro {
+                            texto: @tr("Con errores");
+                            activo: HistorialUi.filtro == 1;
+                            pulsado => { HistorialUi.filtrar(1); }
+                        }
+                        BotonFiltro {
+                            texto: @tr("Canceladas");
+                            activo: HistorialUi.filtro == 2;
+                            pulsado => { HistorialUi.filtrar(2); }
+                        }
+                    }
+                    Text {
+                        text: HistorialUi.cargando ? @tr("Cargando…") : HistorialUi.cuenta;
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                    if HistorialUi.filas.length == 0 && !HistorialUi.cargando: Text {
+                        text: HistorialUi.total == 0
+                            ? @tr("Aún no hay copias en el registro.")
+                            : @tr("Ninguna copia encaja con la búsqueda.");
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-normal;
+                        wrap: word-wrap;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                    ListView {
+                        accessible-role: list;
+                        accessible-label: @tr("Copias del registro");
+                        vertical-stretch: 1;
+                        min-height: 120px;
+                        for f in HistorialUi.filas: FilaHistorial {
+                            fila: f;
+                            elegida: f.clave == HistorialUi.elegida;
+                            abrir(clave) => { HistorialUi.elegir(clave); }
+                        }
+                    }
+                }
+            }
+
+            // --- Detalle ---
+            VerticalLayout {
+                horizontal-stretch: 1;
+                if HistorialUi.elegida == "": VerticalLayout {
+                    padding: Tema.e6;
+                    alignment: center;
+                    if HistorialUi.aviso != "": AvisoEnLinea {
+                        tipo: HistorialUi.aviso-error ? TipoAvisoUi.error : TipoAvisoUi.informacion;
+                        texto: HistorialUi.aviso;
+                    }
+                    if HistorialUi.total > 0: Text {
+                        text: @tr("Elige una copia de la lista para ver su registro.");
+                        color: Tema.texto-secundario;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-normal;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                }
+                if HistorialUi.elegida != "": DetalleRegistro {
+                    vertical-stretch: 1;
+                    lanzada => { root.lanzada(); }
+                }
+            }
+        }
+    }
+}
+
+// Ventana suelta con el panel: la usan los tests sin pantalla del registro
 // (con la ventana principal haría falta montar toda la lista de copias).
 export component VentanaHistorial inherits Window {
-    title: @tr("Historial · Copyza");
+    title: @tr("Registro · Copyza");
     default-font-family: Tema.familia;
     background: Tema.fondo;
-    preferred-width: 560px;
-    preferred-height: 520px;
+    preferred-width: 1100px;
+    preferred-height: 900px;
     callback cerrar();
+    callback lanzada();
 
     VerticalLayout {
-        padding: Tema.e5;
         PanelHistorial {
             cerrar => { root.cerrar(); }
+            lanzada => { root.lanzada(); }
         }
     }
 }

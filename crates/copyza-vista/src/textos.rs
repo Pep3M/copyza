@@ -1073,6 +1073,577 @@ pub fn espera_turno_detalle(
 
 // --- fin R6 ---
 
+// --- R5: pestaña Registro (lista, detalle, gráfica de toda la copia y sus pestañas) ---
+
+const MESES_ES: [&str; 12] = [
+    "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+];
+const MESES_EN: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// El día de una copia en el registro: «Hoy», «Ayer», «20 dic» o, si es de
+/// otro año, «20 dic 2025».
+pub fn dia_registro(dia: crate::fecha::Local, hoy: crate::fecha::Local, idioma: Idioma) -> String {
+    if dia.dias == hoy.dias {
+        return t(idioma, "Hoy", "Today").to_owned();
+    }
+    if dia.dias + 1 == hoy.dias {
+        return t(idioma, "Ayer", "Yesterday").to_owned();
+    }
+    let i = usize::try_from(dia.mes - 1).unwrap_or(0).min(11);
+    match (idioma, dia.ano == hoy.ano) {
+        (Idioma::Es, true) => format!("{} {}", dia.dia, MESES_ES[i]),
+        (Idioma::Es, false) => format!("{} {} {}", dia.dia, MESES_ES[i], dia.ano),
+        (Idioma::En, true) => format!("{} {}", MESES_EN[i], dia.dia),
+        (Idioma::En, false) => format!("{} {}, {}", MESES_EN[i], dia.dia, dia.ano),
+    }
+}
+
+/// «11:42».
+pub fn hora_minutos(l: crate::fecha::Local) -> String {
+    format!("{:02}:{:02}", l.hora, l.minuto)
+}
+
+/// «11:42:03».
+pub fn hora_segundos(l: crate::fecha::Local) -> String {
+    format!("{:02}:{:02}:{:02}", l.hora, l.minuto, l.segundo)
+}
+
+/// El resultado en la lista y en la insignia del detalle: «Terminada»,
+/// «Terminada con 3 errores», «Cancelada»…
+pub fn resultado_registro(r: Resultado, errores: u64, idioma: Idioma) -> String {
+    let n = formato::entero(errores, idioma);
+    match (r, errores, idioma) {
+        (Resultado::Completada, _, _) => t(idioma, "Terminada", "Finished").to_owned(),
+        (Resultado::CompletadaConErrores, 0, _) => t(
+            idioma,
+            "Terminada con ficheros saltados",
+            "Finished with skipped files",
+        )
+        .to_owned(),
+        (Resultado::CompletadaConErrores, 1, _) => {
+            t(idioma, "Terminada con 1 error", "Finished with 1 error").to_owned()
+        }
+        (Resultado::CompletadaConErrores, _, Idioma::Es) => format!("Terminada con {n} errores"),
+        (Resultado::CompletadaConErrores, _, Idioma::En) => format!("Finished with {n} errors"),
+        (Resultado::Cancelada, _, _) => t(idioma, "Cancelada", "Cancelled").to_owned(),
+        (Resultado::Fallida, _, _) => t(idioma, "Falló", "Failed").to_owned(),
+    }
+}
+
+/// Cuándo fue una copia: «Hoy, de 11:42 a 11:51 · 9 min 12 s».
+pub fn cuando_registro(
+    dia: &str,
+    desde: &str,
+    hasta: &str,
+    duracion: &str,
+    idioma: Idioma,
+) -> String {
+    match idioma {
+        Idioma::Es => format!("{dia}, de {desde} a {hasta} · {duracion}"),
+        Idioma::En => format!("{dia}, {desde} to {hasta} · {duracion}"),
+    }
+}
+
+/// Nombre de la primera cifra: «Copiado» o «Movido».
+pub fn cifra_llevado(op: Operacion, idioma: Idioma) -> &'static str {
+    match op {
+        Operacion::Mover => t(idioma, "Movido", "Moved"),
+        Operacion::Verificar => t(idioma, "Verificado", "Verified"),
+        _ => t(idioma, "Copiado", "Copied"),
+    }
+}
+
+/// Los nombres de las otras cuatro cifras.
+pub fn cifra_ficheros(idioma: Idioma) -> &'static str {
+    t(idioma, "Ficheros", "Files")
+}
+
+/// Ver [`cifra_ficheros`].
+pub fn cifra_media(idioma: Idioma) -> &'static str {
+    t(idioma, "Velocidad media", "Average speed")
+}
+
+/// Ver [`cifra_ficheros`].
+pub fn cifra_pico(idioma: Idioma) -> &'static str {
+    t(idioma, "Pico", "Peak")
+}
+
+/// Ver [`cifra_ficheros`].
+pub fn cifra_verificacion(idioma: Idioma) -> &'static str {
+    t(idioma, "Verificación", "Verification")
+}
+
+/// Debajo de lo copiado: «214 saltados · 3 saltados por ti», o nada. Los
+/// «por ti» son los que el usuario quitó de la cola (R1), aparte de los que
+/// saltó Copyza (idénticos, conflictos, especiales).
+pub fn saltados(n: u64, por_ti: u64, idioma: Idioma) -> String {
+    let x = formato::entero(n, idioma);
+    let auto = match (n, idioma) {
+        (0, _) => String::new(),
+        (1, _) => t(idioma, "1 saltado", "1 skipped").to_owned(),
+        (_, Idioma::Es) => format!("{x} saltados"),
+        (_, Idioma::En) => format!("{x} skipped"),
+    };
+    let y = formato::entero(por_ti, idioma);
+    let tuyos = match (por_ti, idioma) {
+        (0, _) => String::new(),
+        (1, _) => t(idioma, "1 saltado por ti", "1 skipped by you").to_owned(),
+        (_, Idioma::Es) => format!("{y} saltados por ti"),
+        (_, Idioma::En) => format!("{y} skipped by you"),
+    };
+    match (auto.is_empty(), tuyos.is_empty()) {
+        (_, true) => auto,
+        (true, false) => tuyos,
+        (false, false) => format!("{auto} · {tuyos}"),
+    }
+}
+
+/// Debajo de los ficheros: «ninguno falló», «3 fallaron».
+pub fn fallaron(n: u64, idioma: Idioma) -> String {
+    let x = formato::entero(n, idioma);
+    match (n, idioma) {
+        (0, _) => t(idioma, "ninguno falló", "none failed").to_owned(),
+        (1, _) => t(idioma, "1 falló", "1 failed").to_owned(),
+        (_, Idioma::Es) => format!("{x} fallaron"),
+        (_, Idioma::En) => format!("{x} failed"),
+    }
+}
+
+/// Debajo de la velocidad media: «en 9 min 12 s».
+pub fn en_tiempo(duracion: &str, idioma: Idioma) -> String {
+    match idioma {
+        Idioma::Es => format!("en {duracion}"),
+        Idioma::En => format!("in {duracion}"),
+    }
+}
+
+/// Debajo del pico: «a los 6:10».
+pub fn a_los(reloj: &str, idioma: Idioma) -> String {
+    match idioma {
+        Idioma::Es => format!("a los {reloj}"),
+        Idioma::En => format!("at {reloj}"),
+    }
+}
+
+/// La cifra de la verificación y lo que va debajo.
+pub fn verificacion_registro(
+    v: copyza_core::Verificacion,
+    verificados: u64,
+    idioma: Idioma,
+) -> (String, String) {
+    match v {
+        copyza_core::Verificacion::Ninguna => (
+            t(idioma, "Ninguna", "None").to_owned(),
+            t(
+                idioma,
+                "no se releyó el destino",
+                "the destination was not reread",
+            )
+            .to_owned(),
+        ),
+        copyza_core::Verificacion::Completa => (
+            formato::bytes(verificados, idioma),
+            t(idioma, "verificación completa", "full verification").to_owned(),
+        ),
+        _ => (
+            formato::bytes(verificados, idioma),
+            t(idioma, "releídos y comparados", "reread and compared").to_owned(),
+        ),
+    }
+}
+
+/// La etiqueta de la línea de la media: «media 172 MB/s».
+pub fn media_grafica(bytes_s: u64, idioma: Idioma) -> String {
+    let v = formato::velocidad(bytes_s, idioma);
+    match idioma {
+        Idioma::Es => format!("media {v}"),
+        Idioma::En => format!("average {v}"),
+    }
+}
+
+/// La marca de una pausa en la gráfica: «En pausa 1 min 4 s» (en segundos
+/// enteros).
+pub fn marca_pausa(ms: u64, idioma: Idioma) -> String {
+    let d = formato::duracion_s(ms.saturating_add(500) / 1000, idioma);
+    match idioma {
+        Idioma::Es => format!("En pausa {d}"),
+        Idioma::En => format!("Paused {d}"),
+    }
+}
+
+/// La marca de la cancelación en la gráfica.
+pub fn marca_cancelada(idioma: Idioma) -> &'static str {
+    t(idioma, "Cancelada", "Cancelled")
+}
+
+/// Un porcentaje del reparto de qué frenó: «78 %», o «<1 %».
+pub fn porcentaje_reparto(p: f32, idioma: Idioma) -> String {
+    let e = match idioma {
+        Idioma::Es => formato::ESPACIO_FIJO.to_string(),
+        Idioma::En => String::new(),
+    };
+    if p > 0.0 && p < 1.0 {
+        return format!("<1{e}%");
+    }
+    format!("{:.0}{e}%", p.clamp(0.0, 100.0))
+}
+
+/// Lo que dice el lector de pantalla de la gráfica de toda la copia.
+pub fn descripcion_registro(
+    media: u64,
+    pico: u64,
+    principal: Option<(Limitante, f32)>,
+    idioma: Idioma,
+) -> String {
+    let (m, p) = (
+        formato::velocidad(media, idioma),
+        formato::velocidad(pico, idioma),
+    );
+    let mut s = match idioma {
+        Idioma::Es => format!("Velocidad durante toda la copia: media {m}, pico {p}."),
+        Idioma::En => format!("Speed over the whole copy: average {m}, peak {p}."),
+    };
+    if let Some((l, pct)) = principal {
+        let nombre = tramo(l, idioma);
+        let pct = porcentaje_reparto(pct, idioma);
+        match idioma {
+            Idioma::Es => s.push_str(&format!(" Lo que más la frenó: {nombre} ({pct}).")),
+            Idioma::En => s.push_str(&format!(" What held it back most: {nombre} ({pct}).")),
+        }
+    }
+    s
+}
+
+/// Qué conflictos agrupa una fila de la pestaña Decisiones: «214 ficheros ya
+/// estaban y eran idénticos».
+pub fn decision_que(tipo: copyza_core::registro::TipoDecision, n: u64, idioma: Idioma) -> String {
+    use copyza_core::registro::TipoDecision;
+    let x = formato::entero(n, idioma);
+    let identicos = tipo == TipoDecision::SaltarIdenticos;
+    match (identicos, n, idioma) {
+        (true, 1, _) => t(
+            idioma,
+            "1 fichero ya estaba y era idéntico",
+            "1 file was already there and identical",
+        )
+        .to_owned(),
+        (true, _, Idioma::Es) => format!("{x} ficheros ya estaban y eran idénticos"),
+        (true, _, Idioma::En) => format!("{x} files were already there and identical"),
+        (false, 1, _) => t(
+            idioma,
+            "1 fichero ya estaba en el destino",
+            "1 file was already at the destination",
+        )
+        .to_owned(),
+        (false, _, Idioma::Es) => format!("{x} ficheros ya estaban en el destino"),
+        (false, _, Idioma::En) => format!("{x} files were already at the destination"),
+    }
+}
+
+/// Qué se hizo con ellos: «Saltados», «Reemplazados»…
+pub fn decision_hecha(tipo: copyza_core::registro::TipoDecision, idioma: Idioma) -> &'static str {
+    use copyza_core::registro::TipoDecision;
+    match tipo {
+        TipoDecision::SaltarIdenticos | TipoDecision::Saltar => t(idioma, "Saltados", "Skipped"),
+        TipoDecision::Reemplazar => t(idioma, "Reemplazados", "Replaced"),
+        TipoDecision::ReemplazarSiMasNuevo => t(
+            idioma,
+            "Reemplazados si eran más nuevos",
+            "Replaced if newer",
+        ),
+        TipoDecision::ConservarAmbos => t(
+            idioma,
+            "Copiados con otro nombre",
+            "Copied under another name",
+        ),
+        _ => "—",
+    }
+}
+
+/// La decisión como orden, para la línea de tiempo: «Saltar», «Conservar
+/// ambos»…
+fn decision_orden(tipo: copyza_core::registro::TipoDecision, idioma: Idioma) -> &'static str {
+    use copyza_core::registro::TipoDecision;
+    match tipo {
+        TipoDecision::SaltarIdenticos | TipoDecision::Saltar => t(idioma, "Saltar", "Skip"),
+        TipoDecision::Reemplazar => t(idioma, "Reemplazar", "Replace"),
+        TipoDecision::ReemplazarSiMasNuevo => {
+            t(idioma, "Reemplazar si es más nuevo", "Replace if newer")
+        }
+        TipoDecision::ConservarAmbos => t(idioma, "Conservar ambos", "Keep both"),
+        _ => "—",
+    }
+}
+
+/// Quién lo decidió: «Automático» o «Tú, a las 11:43».
+pub fn decision_quien(q: copyza_core::registro::QuienDecide, hora: &str, idioma: Idioma) -> String {
+    match (q, idioma) {
+        (copyza_core::registro::QuienDecide::Automatico, _) => {
+            t(idioma, "Automático", "Automatic").to_owned()
+        }
+        (copyza_core::registro::QuienDecide::Usuario, Idioma::Es) => format!("Tú, a las {hora}"),
+        (copyza_core::registro::QuienDecide::Usuario, Idioma::En) => format!("You, at {hora}"),
+    }
+}
+
+/// Color de un suceso de la pestaña Eventos: 0 neutro, 1 informa, 2 aviso,
+/// 3 error y 4 bien.
+pub type TipoSuceso = i32;
+
+/// Un punto de la línea de tiempo en una frase, y su color.
+pub fn suceso(
+    p: &copyza_core::registro::PuntoLinea,
+    op: Operacion,
+    idioma: Idioma,
+) -> (String, TipoSuceso) {
+    use copyza_core::registro::Suceso;
+    let es = idioma == Idioma::Es;
+    let n = p.veces.max(1);
+    let x = formato::entero(n, idioma);
+    let nombre = p.ruta.as_ref().map(|r| {
+        r.ruta().file_name().map_or_else(
+            || r.ruta().display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
+    });
+    let comillas = |s: &str| {
+        if es {
+            format!("«{s}»")
+        } else {
+            format!("“{s}”")
+        }
+    };
+    match p.suceso {
+        Suceso::Inicio { reanudada: true } => (
+            t(
+                idioma,
+                "Sigue desde donde se quedó.",
+                "Resumes from where it stopped.",
+            )
+            .to_owned(),
+            1,
+        ),
+        Suceso::Inicio { .. } => (
+            match op {
+                Operacion::Mover => t(idioma, "Empieza el movimiento.", "The move starts."),
+                _ => t(idioma, "Empieza la copia.", "The copy starts."),
+            }
+            .to_owned(),
+            1,
+        ),
+        Suceso::Estado { estado: e } => match e {
+            EstadoTarea::Pausada => (t(idioma, "En pausa.", "Paused.").to_owned(), 0),
+            EstadoTarea::EnCurso => (t(idioma, "Sigue.", "Resumed.").to_owned(), 0),
+            EstadoTarea::EnCola => (
+                t(idioma, "En espera de su disco.", "Waiting for its disk.").to_owned(),
+                0,
+            ),
+            EstadoTarea::EsperandoDecisiones => (
+                t(
+                    idioma,
+                    "Espera a que decidas los conflictos.",
+                    "Waiting for your decisions on the conflicts.",
+                )
+                .to_owned(),
+                2,
+            ),
+            EstadoTarea::SinEspacio => (
+                t(
+                    idioma,
+                    "En pausa: el destino está lleno.",
+                    "Paused: the destination is full.",
+                )
+                .to_owned(),
+                2,
+            ),
+            EstadoTarea::Cancelando => (estado(e, Some(op), idioma).to_owned(), 0),
+            otro => (format!("{}.", estado(otro, Some(op), idioma)), 0),
+        },
+        Suceso::ConflictoPendiente => {
+            let texto = match (n, nombre, idioma) {
+                (1, Some(f), Idioma::Es) => {
+                    format!("Conflicto: {} ya está en el destino.", comillas(&f))
+                }
+                (1, Some(f), Idioma::En) => {
+                    format!("Conflict: {} is already at the destination.", comillas(&f))
+                }
+                (1, None, _) => t(
+                    idioma,
+                    "Un conflicto espera tu decisión.",
+                    "A conflict is waiting for your decision.",
+                )
+                .to_owned(),
+                (_, Some(f), Idioma::Es) => {
+                    format!(
+                        "{x} conflictos esperan tu decisión; el primero, {}.",
+                        comillas(&f)
+                    )
+                }
+                (_, Some(f), Idioma::En) => format!(
+                    "{x} conflicts are waiting for your decision; the first, {}.",
+                    comillas(&f)
+                ),
+                (_, None, Idioma::Es) => format!("{x} conflictos esperan tu decisión."),
+                (_, None, Idioma::En) => format!("{x} conflicts are waiting for your decision."),
+            };
+            (texto, 2)
+        }
+        Suceso::ConflictoDecidido {
+            decision,
+            para_todos,
+        } => {
+            let d = comillas(decision_orden(decision, idioma));
+            let texto = match (para_todos, n, idioma) {
+                (true, _, Idioma::Es) => format!("Elegiste {d} para todos."),
+                (true, _, Idioma::En) => format!("You chose {d} for all."),
+                (false, 1, Idioma::Es) => format!("Elegiste {d}."),
+                (false, 1, Idioma::En) => format!("You chose {d}."),
+                (false, _, Idioma::Es) => format!("Elegiste {d} en {x} conflictos."),
+                (false, _, Idioma::En) => format!("You chose {d} for {x} conflicts."),
+            };
+            (texto, 1)
+        }
+        Suceso::ConflictoResuelto { decision } => {
+            let d = comillas(decision_orden(decision, idioma));
+            let texto = match (n, idioma) {
+                (1, Idioma::Es) => format!("Un conflicto resuelto sin preguntar: {d}."),
+                (1, Idioma::En) => format!("A conflict resolved without asking: {d}."),
+                (_, Idioma::Es) => format!("{x} conflictos resueltos sin preguntar: {d}."),
+                (_, Idioma::En) => format!("{x} conflicts resolved without asking: {d}."),
+            };
+            (texto, 0)
+        }
+        Suceso::Error { error } => {
+            let tipo = minuscula_inicial(tipo_error(error, idioma));
+            let texto = match (n, nombre, idioma) {
+                (1, Some(f), _) => format!("Error: {}, {tipo}.", comillas(&f)),
+                (1, None, _) => format!("Error: {tipo}."),
+                (_, Some(f), Idioma::Es) => {
+                    format!("{x} errores; el primero, {}: {tipo}.", comillas(&f))
+                }
+                (_, Some(f), Idioma::En) => {
+                    format!("{x} errors; the first, {}: {tipo}.", comillas(&f))
+                }
+                (_, None, Idioma::Es) => format!("{x} errores: {tipo}."),
+                (_, None, Idioma::En) => format!("{x} errors: {tipo}."),
+            };
+            (texto, 3)
+        }
+        Suceso::Aviso { aviso: tipo } => {
+            let a = AvisoVista {
+                ms: p.t_ms,
+                tipo,
+                ruta: p.ruta.clone(),
+                texto: String::new(),
+                datos: None,
+            };
+            let mut texto = aviso(&a, idioma);
+            if texto.is_empty() {
+                texto = t(idioma, "Aviso.", "Warning.").to_owned();
+            }
+            if n > 1 {
+                texto.push_str(&format!(" (×{x})"));
+            }
+            (texto, 2)
+        }
+        Suceso::EspacioInsuficiente { necesario, libre } => {
+            let (a, b) = (
+                formato::bytes(necesario, idioma),
+                formato::bytes(libre, idioma),
+            );
+            let texto = match idioma {
+                Idioma::Es => format!("El destino se llenó: hacían falta {a} y quedaban {b}."),
+                Idioma::En => {
+                    format!("The destination filled up: {a} were needed and {b} were free.")
+                }
+            };
+            (texto, 2)
+        }
+        Suceso::Fin { resultado: r } => match r {
+            Resultado::Completada => (
+                t(idioma, "Termina sin errores.", "Finishes without errors.").to_owned(),
+                4,
+            ),
+            Resultado::CompletadaConErrores => (
+                t(idioma, "Termina con errores.", "Finishes with errors.").to_owned(),
+                2,
+            ),
+            Resultado::Cancelada => (t(idioma, "Cancelada.", "Cancelled.").to_owned(), 0),
+            Resultado::Fallida => (
+                t(idioma, "Falló la copia entera.", "The whole copy failed.").to_owned(),
+                3,
+            ),
+        },
+        // R6: otra copia pasó delante en el mismo disco. La vuelta sale como
+        // «Sigue.» (Estado { en_curso }).
+        Suceso::CambioPrioridad => (
+            t(
+                idioma,
+                "En pausa: otra copia del mismo disco pasó delante.",
+                "Paused: another copy on the same disk went first.",
+            )
+            .to_owned(),
+            0,
+        ),
+        _ => ("—".to_owned(), 0),
+    }
+}
+
+/// La nota de debajo de los eventos si no cupieron todos.
+pub fn sucesos_omitidos(n: u64, idioma: Idioma) -> String {
+    let x = formato::entero(n, idioma);
+    match (n, idioma) {
+        (0, _) => String::new(),
+        (1, _) => t(
+            idioma,
+            "Un suceso más no cupo en el registro.",
+            "One more event did not fit in the log.",
+        )
+        .to_owned(),
+        (_, Idioma::Es) => format!("{x} sucesos más no cupieron en el registro."),
+        (_, Idioma::En) => format!("{x} more events did not fit in the log."),
+    }
+}
+
+/// El botón de reintentar los errores: «Reintentar los 3 errores».
+pub fn reintentar_errores(n: usize, idioma: Idioma) -> String {
+    let x = formato::entero(n as u64, idioma);
+    match (n, idioma) {
+        (1, _) => t(idioma, "Reintentar el error", "Retry the error").to_owned(),
+        (_, Idioma::Es) => format!("Reintentar los {x} errores"),
+        (_, Idioma::En) => format!("Retry the {x} errors"),
+    }
+}
+
+/// Cuando el registro no guarda todos los errores.
+pub fn errores_guardados(guardados: u64, total: u64, idioma: Idioma) -> String {
+    let (g, tt) = (
+        formato::entero(guardados, idioma),
+        formato::entero(total, idioma),
+    );
+    match idioma {
+        Idioma::Es => format!("Se guardan los {g} primeros de {tt} errores."),
+        Idioma::En => format!("The first {g} of {tt} errors are kept."),
+    }
+}
+
+/// El motivo de un error en su fila: «Sin permiso al copiar».
+pub fn error_motivo(tipo: TipoError, e: Etapa, idioma: Idioma) -> String {
+    format!("{} {}", tipo_error(tipo, idioma), etapa(e, idioma))
+}
+
+/// Por qué no se puede seguir una copia cancelada.
+pub fn seguir_sin_diario(idioma: Idioma) -> &'static str {
+    t(
+        idioma,
+        "No se puede seguir donde se quedó: ya no está su diario (se descartó o se reanudó).",
+        "It cannot be resumed: its journal is gone (it was discarded or already resumed).",
+    )
+}
+// --- fin R5 ---
+
 #[cfg(test)]
 mod tests {
     use super::*;

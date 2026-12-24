@@ -136,10 +136,6 @@ msgstr "Discard"
 msgid "Descartar: {}"
 msgstr "Discard: {}"
 
-#: ui/app.slint:356 ui/historial.slint:207 ui/historial.slint:229
-msgid "Historial"
-msgstr "History"
-
 #: ui/bandeja.slint:28
 msgid "Mostrar Copyza"
 msgstr "Show Copyza"
@@ -360,42 +356,18 @@ msgstr "Close"
 msgid "Cargando…"
 msgstr "Loading…"
 
-#: ui/historial.slint:248
-msgid "Cerrar el historial"
-msgstr "Close the history"
-
 #. --- fin F ---
-#: ui/historial.slint:273
-msgid "Buscar en el historial"
-msgstr "Search the history"
-
 #: ui/historial.slint:274
 msgid "Buscar por carpeta o disco…"
 msgstr "Search by folder or disk…"
-
-#: ui/historial.slint:280
-msgid "Aún no hay copias en el historial."
-msgstr "There are no copies in the history yet."
 
 #: ui/historial.slint:281
 msgid "Ninguna copia encaja con la búsqueda."
 msgstr "No copy matches the search."
 
-#: ui/historial.slint:291
-msgid "Copias del historial"
-msgstr "Copies in the history"
-
-#: ui/historial.slint:308
-msgid "Volver a la lista"
-msgstr "Back to the list"
-
 #: ui/historial.slint:355
 msgid "Errores de la copia"
 msgstr "Errors of the copy"
-
-#: ui/historial.slint:372
-msgid "Borrar del historial"
-msgstr "Remove from the history"
 
 #: ui/historial.slint:377
 msgid "Exportar informe y manifiesto"
@@ -404,10 +376,6 @@ msgstr "Export report and manifest"
 #: ui/historial.slint:378
 msgid "Exportar informe"
 msgstr "Export report"
-
-#: ui/historial.slint:391
-msgid "Historial · Copyza"
-msgstr "History · Copyza"
 
 #: ui/nueva.slint:275
 msgid "Quitar: {}"
@@ -997,3 +965,122 @@ msgid "Alt+↑ y Alt+↓ cambian su prioridad"
 msgstr "Alt+↑ and Alt+↓ change its priority"
 
 #. --- fin R6 ---
+
+#. --- R5: pestaña Registro ---
+#: ui/historial.slint
+msgid "Aún no hay copias en el registro."
+msgstr "There are no copies in the log yet."
+
+#: ui/historial.slint
+msgid "Borrar del registro"
+msgstr "Remove from the log"
+
+#: ui/historial.slint
+msgid "Buscar en el registro"
+msgstr "Search the log"
+
+#: ui/historial.slint
+msgid "Canceladas"
+msgstr "Cancelled"
+
+#: ui/historial.slint
+msgid "Cargando el registro…"
+msgstr "Loading the log…"
+
+#: ui/historial.slint
+msgid "Con errores"
+msgstr "With errors"
+
+#: ui/historial.slint
+msgid "Copias del registro"
+msgstr "Copies in the log"
+
+#: ui/historial.slint
+msgid "Decisiones ({})"
+msgstr "Decisions ({})"
+
+#: ui/historial.slint
+msgid "Decisiones de conflictos"
+msgstr "Conflict decisions"
+
+#: ui/historial.slint
+msgid "Elige una copia de la lista para ver su registro."
+msgstr "Choose a copy from the list to see its log."
+
+#: ui/historial.slint
+msgid "Esta copia no guardó sus decisiones."
+msgstr "This copy did not keep its decisions."
+
+#: ui/historial.slint
+msgid "Esta copia no guardó sus eventos."
+msgstr "This copy did not keep its events."
+
+#: ui/historial.slint
+msgid "Esta copia se hizo con una versión anterior de Copyza, que no guardaba la gráfica, las decisiones ni los eventos."
+msgstr "This copy was made with an earlier version of Copyza, which did not keep the chart, the decisions or the events."
+
+#: ui/historial.slint
+msgid "Eventos"
+msgstr "Events"
+
+#: ui/historial.slint
+msgid "Eventos de la copia"
+msgstr "Copy events"
+
+#: ui/historial.slint
+msgid "Gráfica de la velocidad de toda la copia"
+msgstr "Speed chart for the whole copy"
+
+#: ui/historial.slint
+msgid "La copia fue tan corta que no tiene gráfica."
+msgstr "The copy was so short that it has no chart."
+
+#: ui/historial.slint
+msgid "No hubo conflictos: nada de lo copiado estaba ya en el destino."
+msgstr "There were no conflicts: nothing copied was already at the destination."
+
+#: ui/historial.slint
+msgid "Partes del registro"
+msgstr "Parts of the log"
+
+#: ui/historial.slint
+msgid "Qué la frenó:"
+msgstr "What held it back:"
+
+#: ui/historial.slint
+msgid "Registro · Copyza"
+msgstr "Log · Copyza"
+
+#: ui/historial.slint
+msgid "Reintentar"
+msgstr "Retry"
+
+#: ui/historial.slint
+msgid "Reintentar {}"
+msgstr "Retry {}"
+
+#: ui/historial.slint
+msgid "Repetir la copia"
+msgstr "Repeat the copy"
+
+#: ui/historial.slint
+msgid "Resultado: {}"
+msgstr "Result: {}"
+
+#: ui/historial.slint
+msgid "Seguir donde se quedó"
+msgstr "Resume where it stopped"
+
+#: ui/historial.slint
+msgid "Sin errores: no falló ningún fichero."
+msgstr "No errors: no file failed."
+
+#: ui/historial.slint
+msgid "Todas"
+msgstr "All"
+
+#: ui/historial.slint
+msgid "Velocidad durante toda la copia"
+msgstr "Speed over the whole copy"
+
+#. --- fin R5 ---
