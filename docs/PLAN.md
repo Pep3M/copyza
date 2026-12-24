@@ -100,7 +100,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Rediseño R3: ventana nueva con pestañas, columna de copias, detalle y gráfica con ejes.
 - [ ] Rediseño R4: cola en la ventana con arrastrar y soltar, marcar varios, grupo de pequeños plegable y deshacer.
 - [ ] Rediseño R5: pestaña Registro.
-- [ ] Rediseño R6: turnos entre copias con prioridad y «Empezar ya».
+- [x] Rediseño R6: turnos entre copias con prioridad y «Empezar ya».
 - [ ] Rediseño R7: pestaña Ajustes con las opciones reales, aplicadas en caliente.
 - [ ] Rediseño R8: humo, medidas sin empeorar y protocolo a mano al día.
 
