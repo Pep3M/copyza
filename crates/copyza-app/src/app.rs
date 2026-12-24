@@ -159,6 +159,9 @@ struct Compartido {
     tareas: Mutex<Vec<Tarea>>,
     // --- R3: la copia de la que se pidió la historia al puente ---
     grafica: Mutex<Option<IdTarea>>,
+    // --- R4: la copia de la que se pidió la cola al puente ---
+    cola: Mutex<Option<IdTarea>>,
+    // --- fin R4 ---
 }
 
 fn bloquear<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -209,6 +212,25 @@ impl Compartido {
         }
     }
     // --- fin R6 ---
+
+    // --- R4: la cola de la copia ---
+    /// Pide al puente la instantánea de la cola de la copia elegida si su
+    /// panel de la cola se ve, y deja de pedir la de la anterior.
+    fn sincronizar_cola(&self, ui: &VentanaPrincipal) {
+        let quiere = crate::cola::pedida(ui);
+        let mut pedida = bloquear(&self.cola);
+        if *pedida == quiere {
+            return;
+        }
+        if let Some(vieja) = pedida.take() {
+            self.puente.mostrar_cola(vieja, false);
+        }
+        if let Some(nueva) = quiere {
+            self.puente.mostrar_cola(nueva, true);
+        }
+        *pedida = quiere;
+    }
+    // --- fin R4 ---
 
     /// Saca una tarea terminada de la lista y espera a su hilo (desde el
     /// hilo de servicios).
@@ -313,7 +335,11 @@ impl App {
                         ventana::aplicar(&ui, &inst, idioma, apertura);
                         if let Some(c) = celda_compartido.get().and_then(WeakArc::upgrade) {
                             c.sincronizar_grafica(&ui);
+                            // --- R4: la cola de la elegida ---
+                            c.sincronizar_cola(&ui);
                         }
+                        // --- R4 ---
+                        crate::cola::aplicar(&ui, &inst);
                         // --- E: conflictos ---
                         crate::conflictos::aplicar(&inst);
                         // --- G: bandeja ---
@@ -340,6 +366,8 @@ impl App {
             mandos: Mutex::default(),
             tareas: Mutex::default(),
             grafica: Mutex::default(),
+            // --- R4 ---
+            cola: Mutex::default(),
         });
         let _ = celda_compartido.set(Arc::downgrade(&compartido));
         let app = Self {
@@ -377,6 +405,19 @@ impl App {
         // --- fin R5 ---
         // --- J: favoritos y perfiles ---
         crate::ajustes::conectar(ui, app.clone());
+        // --- R4: la cola de la copia ---
+        // Débil: el panel no alarga la vida de la aplicación.
+        let c = Arc::downgrade(app.compartido());
+        crate::cola::conectar(
+            ui,
+            Rc::new(move |id| {
+                c.upgrade()?
+                    .mando(id)
+                    .map(|m| Box::new(m) as Box<dyn copyza_vista::cola::MandoCola>)
+            }),
+            idioma,
+        );
+        // --- fin R4 ---
         Ok(app)
     }
 
@@ -593,12 +634,13 @@ impl App {
     pub fn reanudar(&self, diario: PathBuf) {
         let c = Arc::clone(self.compartido());
         let ui = self.interior.ui.clone();
-        self.interior
-            .servicios
-            .encargar(move || match (c.config.motor)().reanudar(&diario) {
+        // --- R4: con el evento `cola` aunque el diario sea de la CLI ---
+        self.interior.servicios.encargar(move || {
+            match (c.config.motor)().reanudar_con_cola(&diario) {
                 Ok(t) => c.registrar(t),
                 Err(e) => avisar(&ui, &texto_error_inicio(&e, c.config.idioma)),
-            });
+            }
+        });
     }
 
     /// Busca las tareas sin terminar de sesiones anteriores y las enseña con
@@ -703,6 +745,8 @@ impl App {
             let Some(ui) = debil.upgrade() else { return };
             if ventana::elegir(&ui, &id) {
                 c.sincronizar_grafica(&ui);
+                // --- R4 ---
+                c.sincronizar_cola(&ui);
             }
         });
         let c = Arc::clone(self.compartido());
@@ -711,6 +755,8 @@ impl App {
             let Some(ui) = debil.upgrade() else { return };
             if ventana::desplegar(&ui, &id, que, abierto) {
                 c.sincronizar_grafica(&ui);
+                // --- R4 ---
+                c.sincronizar_cola(&ui);
             }
         });
 

@@ -23,10 +23,16 @@
 //! - [`perfiles`] y [`destinos`]: perfiles de copia (de perfil a `Opciones` y
 //!   vuelta), destinos favoritos con su disco y destinos recientes.
 //!
+//! - [`cola`]: la cola de la copia en la ventana (rediseño R4): filas,
+//!   selección por id, cambios optimistas y órdenes para el `Mando`.
+//!
 //! Todo se prueba sin pantalla y sin Slint; copyza-app solo traslada las
 //! instantáneas a sus modelos.
 
 pub mod ajustes;
+// --- R4: la cola de la copia ---
+pub mod cola;
+// --- fin R4 ---
 // --- K: región viva para el lector de pantalla ---
 pub mod anuncios;
 pub mod decisiones;

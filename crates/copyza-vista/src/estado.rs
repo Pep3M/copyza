@@ -358,6 +358,11 @@ pub struct InstantaneaTarea {
     // --- R3 ---
     /// El fichero grande en curso y el grupo de pequeños.
     pub carriles: Carriles,
+    // --- R4: la cola de la copia ---
+    /// La última instantánea `cola` del motor: solo con la cola pedida
+    /// ([`EstadoTareas::mostrar_cola`]).
+    pub cola: Option<Arc<EstadoCola>>,
+    // --- fin R4 ---
 
     // --- Nivel 3 ---
     /// Métricas internas del último `progreso`.
@@ -408,6 +413,9 @@ impl InstantaneaTarea {
             estrategias: Arc::default(),
             historia: None,
             carriles: Carriles::default(),
+            // --- R4 ---
+            cola: None,
+            // --- fin R4 ---
             metricas: MetricasMotor::default(),
             eventos_total: 0,
             informe: None,
@@ -479,6 +487,12 @@ struct Seguida {
     historia: Arc<HistoriaVelocidad>,
     grafico: bool,
     eventos: VecDeque<Evento>,
+    // --- R4: la cola de la copia ---
+    /// La última instantánea `cola` (se guarda siempre; va en la vista solo
+    /// con la cola pedida).
+    cola: Option<Arc<EstadoCola>>,
+    ver_cola: bool,
+    // --- fin R4 ---
 }
 
 /// Estado de todas las tareas.
@@ -510,6 +524,10 @@ impl EstadoTareas {
             historia: Arc::default(),
             grafico: false,
             eventos: VecDeque::new(),
+            // --- R4 ---
+            cola: None,
+            ver_cola: false,
+            // --- fin R4 ---
         });
         Cambio::Urgente
     }
@@ -562,6 +580,26 @@ impl EstadoTareas {
         Cambio::Normal
     }
 
+    // --- R4: la cola de la copia ---
+    /// Pide (o deja de pedir) la instantánea de la cola en las de una tarea:
+    /// solo hace falta con el panel de la cola a la vista. Sin pedirla, una
+    /// cola nueva solo cuenta como cambio si mueve los carriles.
+    pub fn mostrar_cola(&mut self, id: IdTarea, si: bool) -> Cambio {
+        let Some(i) = self.posicion(id) else {
+            return Cambio::Ninguno;
+        };
+        let t = &mut self.tareas[i];
+        if t.ver_cola == si {
+            return Cambio::Ninguno;
+        }
+        t.ver_cola = si;
+        t.vista.cola = if si { t.cola.clone() } else { None };
+        self.generacion += 1;
+        t.vista.generacion = self.generacion;
+        Cambio::Normal
+    }
+    // --- fin R4 ---
+
     /// La tarea seguida, tal como saldría en una instantánea.
     pub fn tarea(&self, id: IdTarea) -> Option<&InstantaneaTarea> {
         self.posicion(id).map(|i| &self.tareas[i].vista)
@@ -589,10 +627,16 @@ impl EstadoTareas {
             return Cambio::Ninguno;
         };
         let t = &mut self.tareas[i];
-        if t.eventos.len() >= MAX_EVENTOS_GUARDADOS {
-            t.eventos.pop_front();
+        // --- R4: las instantáneas de la cola no se guardan para exportar:
+        // cada una lleva hasta 1 200 rutas (~100 kB) y salen cuatro por
+        // segundo, así que llenarían la memoria. La última va en la vista.
+        if !matches!(evento.cuerpo, CuerpoEvento::Cola(_)) {
+            if t.eventos.len() >= MAX_EVENTOS_GUARDADOS {
+                t.eventos.pop_front();
+            }
+            t.eventos.push_back(evento.clone());
         }
-        t.eventos.push_back(evento.clone());
+        // --- fin R4 ---
         t.vista.eventos_total += 1;
         let cambio = t.plegar(evento).max(nueva);
         if cambio != Cambio::Ninguno {
@@ -800,9 +844,22 @@ impl Seguida {
             }
             // --- R1 ---
             CuerpoEvento::Cola(c) => {
+                // --- R4: la cola entera, para el panel ---
+                let cola = Arc::new(c.clone());
+                let a_la_vista = self.ver_cola;
+                if a_la_vista {
+                    v.cola = Some(Arc::clone(&cola));
+                }
+                self.cola = Some(cola);
+                // --- fin R4 ---
                 let nuevos = carriles(c);
                 if v.carriles == nuevos {
-                    return Cambio::Ninguno;
+                    // --- R4 ---
+                    return if a_la_vista {
+                        Cambio::Normal
+                    } else {
+                        Cambio::Ninguno
+                    };
                 }
                 v.carriles = nuevos;
                 Cambio::Normal

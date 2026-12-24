@@ -1084,3 +1084,106 @@ msgid "Velocidad durante toda la copia"
 msgstr "Speed over the whole copy"
 
 #. --- fin R5 ---
+
+#. --- R4: la cola de la copia ---
+#: ui/cola.slint
+msgid "Intro para devolverlo a la copia"
+msgstr "Press Enter to put it back in the copy"
+
+#: ui/cola.slint
+msgid "Devolver todos"
+msgstr "Put all back"
+
+#: ui/cola.slint
+msgid "Devolver a la copia todos los quitados"
+msgstr "Put every removed file back in the copy"
+
+#: ui/cola.slint
+msgid "Devolver"
+msgstr "Put back"
+
+#: ui/cola.slint
+msgid "Al principio"
+msgstr "To the top"
+
+#: ui/cola.slint
+msgid "Al final"
+msgstr "To the end"
+
+#: ui/cola.slint
+msgid "Meter en pequeños"
+msgstr "Into small files"
+
+#: ui/cola.slint
+msgid "Sacar de pequeños"
+msgstr "Out of small files"
+
+#: ui/cola.slint
+msgid "Quitar de la copia"
+msgstr "Remove from the copy"
+
+#: ui/cola.slint
+msgid "Desmarcar"
+msgstr "Clear selection"
+
+#: ui/cola.slint
+msgid "Deshacer"
+msgstr "Undo"
+
+#: ui/cola.slint
+msgid "Deshacer: devolverlos a la copia"
+msgstr "Undo: put them back in the copy"
+
+#: ui/cola.slint
+msgid "Volver al orden automático"
+msgstr "Back to automatic order"
+
+#: ui/cola.slint
+msgid "Preparando la cola…"
+msgstr "Preparing the queue…"
+
+#: ui/cola.slint
+msgid "Marcar toda la cola"
+msgstr "Select the whole queue"
+
+#: ui/cola.slint
+msgid "Peso ↓"
+msgstr "Size ↓"
+
+#: ui/cola.slint
+msgid "Estado"
+msgstr "Status"
+
+#: ui/cola.slint
+msgid "Marcar todo el grupo de pequeños"
+msgstr "Select the whole small-file group"
+
+#: ui/cola.slint
+msgid "Plegar el grupo de pequeños"
+msgstr "Collapse the small-file group"
+
+#: ui/cola.slint
+msgid "Desplegar el grupo de pequeños"
+msgstr "Expand the small-file group"
+
+#: ui/cola.slint
+msgid "Ficheros pequeños"
+msgstr "Small files"
+
+#: ui/cola.slint
+msgid "EN PARALELO"
+msgstr "IN PARALLEL"
+
+#: ui/cola.slint
+msgid "Ficheros de la cola"
+msgstr "Files in the queue"
+
+#: ui/cola.slint
+msgid "Suelta aquí para mandarlo al final de la cola"
+msgstr "Drop here to send it to the end of the queue"
+
+#: ui/cola.slint
+msgid "Arrastra un fichero al grupo morado para meterlo, o fuera para sacarlo"
+msgstr "Drag a file onto the purple group to put it in, or out of it to take it out"
+
+#. --- fin R4 ---

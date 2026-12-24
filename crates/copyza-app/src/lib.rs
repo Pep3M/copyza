@@ -17,6 +17,9 @@ pub mod app;
 pub mod ajustes;
 // --- fin J ---
 pub mod argumentos;
+// --- R4: la cola de la copia ---
+pub mod cola;
+// --- fin R4 ---
 // --- E: conflictos ---
 pub mod conflictos;
 // --- F: nueva copia, soltar, vista previa y atajos ---
@@ -283,6 +286,9 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
     drop(instancia.borrow_mut().take());
     bandeja::desconectar();
     // --- fin G ---
+    // --- R4: la cola de la copia ---
+    cola::soltar();
+    // --- fin R4 ---
     // Las copias que sigan se cancelan y quedan reanudables por su diario.
     app.cerrar();
     // --- G ---

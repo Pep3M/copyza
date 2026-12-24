@@ -265,3 +265,19 @@ impl Tarea {
         }
     }
 }
+
+// --- R4: reanudar con la cola a la vista (fase3-rediseno §3) ---
+impl Motor {
+    /// Como [`Motor::reanudar`], con el evento `cola` encendido aunque el
+    /// diario no lo pidiera (el de una copia lanzada desde la CLI): la
+    /// ventana lo necesita para enseñar la cola. Solo cambia lo que se emite,
+    /// no lo que se copia.
+    pub fn reanudar_con_cola(&self, diario: &Path) -> Result<Tarea, ErrorMotor> {
+        let d = Diario::abrir(diario)?;
+        let mut peticion = d.peticion()?;
+        peticion.opciones.eventos_cola = true;
+        let id = d.id_tarea()?;
+        coordinador::lanzar(self.piezas(), peticion, Some((id, d)))
+    }
+}
+// --- fin R4 ---

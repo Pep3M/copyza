@@ -1,35 +1,945 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// La cola de una copia en el detalle (fase3-rediseno §3). Es el hueco que
-// deja el paquete R3 para el paquete R4, que lo rellena: las filas fijas del
-// fichero grande en curso y del grupo de pequeños, los grandes pendientes en
-// una `ListView`, arrastrar y soltar y su equivalente con el teclado.
+// La cola de una copia en el detalle (fase3-rediseno §3, paquete R4):
 //
-// Mientras `ColaUi.disponible` sea `false`, el detalle (ui/copia.slint) no
-// enseña el botón «Cola» ni instancia `PanelCola`, aunque la copia se haya
-// abierto «con gráfica y cola»: así no sale un recuadro vacío. R4 lo pone a
-// `true` cuando tenga la cola de verdad.
+//   - arriba, fijas, la fila del fichero grande en curso (con su barra) y la
+//     del grupo «Ficheros pequeños · EN PARALELO», que se pliega y despliega;
+//   - debajo, en una `ListView` (virtualizada: solo existen las filas a la
+//     vista), los ficheros del grupo si está desplegado, los grandes
+//     pendientes en orden y los quitados de la copia;
+//   - la barra de acciones con los marcados: Al principio, Al final, Meter en
+//     pequeños, Sacar de pequeños, Quitar de la copia y Desmarcar; sin
+//     marcados, el orden, «Deshacer» y «Volver al orden automático».
+//
+// Arrastrar y soltar va por el asa de cada fila (⋮⋮): con la fila marcada se
+// mueven todas las marcadas; mientras se arrastra hay línea de inserción y
+// zona «al final», y la fila del grupo se resalta al pasar por encima.
+//
+// Teclado: cada fila de la lista es un elemento de lista con su casilla
+// (Espacio la marca), ↑/↓, Inicio/Fin y RePág/AvPág (sin Ctrl ni Alt, que son
+// de la ventana y de la columna de copias) y Supr para quitar. Dentro del
+// panel, Supr y Espacio nunca llegan al detalle (que cancelaría o pausaría
+// la copia).
+//
+// Todo lo que enseña sale de `ColaUi`, que rellena src/cola.rs solo para la
+// copia elegida, con el panel abierto y la ventana a la vista. Las órdenes
+// vuelven por los callbacks de `ColaUi` con el índice de la fila.
 
-import { Tema } from "componentes/mod.slint";
+import { Tema, Boton } from "componentes/mod.slint";
+import { ListView } from "std-widgets.slint";
+
+// Una fila de la lista. `tipo`: 0 grande, 1 del grupo, 2 nota, 3 cabecera
+// de los quitados, 4 quitado.
+export struct FilaColaUi {
+    tipo: int,
+    nombre: string,
+    peso: string,
+    estado: string,
+    marcada: bool,
+    en-grupo: bool,
+    abierta: bool,
+    accesible: string,
+}
+
+// Un fichero grande que se está copiando.
+export struct ActivoUi {
+    nombre: string,
+    avance: string,
+    fraccion: float,
+    porcentaje: string,
+    accesible: string,
+}
 
 export global ColaUi {
-    // R4: `true` cuando la cola ya se puede enseñar.
+    // `true` cuando la cola ya se puede enseñar (R4).
     in-out property <bool> disponible: false;
+    // De qué copia son los datos (su id, como en `TarjetaUi.id`).
+    in property <string> tarea;
+    // Ya llegó la primera instantánea de la cola.
+    in property <bool> hay-datos;
+    in property <[ActivoUi]> activos;
+    in property <[FilaColaUi]> filas;
+    // La fila del grupo de pequeños.
+    in property <string> grupo-sub;
+    in property <string> grupo-peso;
+    in property <float> grupo-fraccion;
+    in property <string> grupo-porcentaje;
+    in property <string> grupo-accesible;
+    in property <bool> grupo-marcado;
+    in property <bool> grupo-abierto;
+    in property <bool> grupo-con-ficheros;
+    // La barra de acciones.
+    in property <int> marcados;
+    in property <string> marcados-texto;
+    in property <bool> marcados-fuera;
+    in property <bool> marcados-dentro;
+    in property <bool> todos;
+    in property <bool> manual;
+    in property <string> orden-texto;
+    in property <string> deshacer-texto;
+
+    // Selección y lo desplegado.
+    callback marcar(int, bool);
+    callback marcar-todo(bool);
+    callback marcar-grupo(bool);
+    callback desmarcar();
+    callback plegar-grupo(bool);
+    callback plegar-apartados(bool);
+    // Órdenes para el motor.
+    callback al-principio();
+    callback al-final();
+    callback meter-en-grupo();
+    callback sacar-del-grupo();
+    callback quitar();
+    callback quitar-fila(int);
+    callback deshacer();
+    callback orden-automatico();
+    callback devolver(int);
+    callback devolver-todos();
+    // soltar(fila arrastrada, destino, fila): destino 0 delante de la fila,
+    // 1 en el grupo, 2 al final.
+    callback soltar(int, int, int);
+}
+
+// Alto de cada fila de la lista: fijo, para saber sobre qué fila va el
+// puntero al arrastrar.
+global Medidas {
+    out property <length> fila: 34px;
+    out property <length> casilla: 20px;
+    out property <length> asa: 16px;
+    out property <length> peso: 90px;
+    out property <length> estado: 150px;
+}
+
+// El dibujo de una casilla (sin rol: el rol lo lleva quien la contiene).
+component Caja inherits Rectangle {
+    in property <bool> marcada;
+    in property <bool> con-foco;
+    in property <bool> habilitada: true;
+    width: 18px;
+    height: 18px;
+    border-radius: Tema.radio-pequeno;
+    border-width: con-foco ? 2px : 1px;
+    border-color: con-foco ? (marcada ? Tema.sobre-acento : Tema.foco)
+        : marcada ? Tema.acento : Tema.borde-control;
+    background: marcada ? Tema.acento : Tema.superficie;
+    opacity: habilitada ? 1 : 0.5;
+    Text {
+        text: root.marcada ? "✓" : "";
+        color: Tema.sobre-acento;
+        font-size: Tema.texto-pequeno;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
+// Casilla de marcar (la de toda la cola y la del grupo).
+component CasillaCola {
+    in property <string> nombre;
+    in property <bool> marcada;
+    in property <bool> habilitada: true;
+    callback alternar();
+
+    width: Medidas.casilla;
+    height: Medidas.casilla;
+    accessible-role: checkbox;
+    accessible-label: nombre;
+    accessible-enabled: habilitada;
+    accessible-checkable: true;
+    accessible-checked: marcada;
+    accessible-action-default => { if (root.habilitada) { root.alternar(); } }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        enabled: root.habilitada;
+        key-pressed(e) => {
+            if (e.text == " ") {
+                root.alternar();
+                return accept;
+            }
+            reject
+        }
+        Caja {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            marcada: root.marcada;
+            con-foco: foco.has-focus;
+            habilitada: root.habilitada;
+        }
+        TouchArea {
+            enabled: root.habilitada;
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.alternar(); }
+        }
+    }
+}
+
+// Texto de una columna.
+component Celda inherits Text {
+    color: Tema.texto;
+    font-family: Tema.familia;
+    font-size: Tema.texto-normal;
+    vertical-alignment: center;
+    overflow: elide;
+    accessible-role: none;
+}
+
+// Barra fina con su porcentaje (fila en curso y grupo).
+component Avance {
+    in property <float> fraccion;
+    in property <string> porcentaje;
+    in property <color> color: Tema.acento;
+    HorizontalLayout {
+        spacing: Tema.e2;
+        alignment: stretch;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Tema.pista;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.fraccion, 0, 1);
+                    height: parent.height;
+                    border-radius: 3px;
+                    background: root.color;
+                }
+            }
+        }
+        Celda {
+            width: 40px;
+            text: root.porcentaje;
+            font-size: Tema.texto-pequeno;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+// Una fila de la lista.
+component FilaCola {
+    in property <FilaColaUi> f;
+    in property <int> indice;
+    in property <int> cuantas;
+    // Línea de inserción arriba (se suelta delante de esta fila).
+    in property <bool> linea;
+    // Se está arrastrando (ella o las marcadas con ella).
+    in property <bool> atenuada;
+    // El grupo es el destino del arrastre.
+    in property <bool> grupo-destino;
+    // La fila es la parada del tabulador de la lista.
+    in property <bool> parada;
+    // Pide el foco si es la del cursor.
+    in property <int> cursor;
+    in property <int> pedir-foco;
+    in property <bool> foco-pendiente;
+
+    callback enfocada();
+    callback vecina(int);
+    callback extremo(bool);
+    callback marcar(bool);
+    callback quitar();
+    callback devolver();
+    callback plegar(bool);
+    callback desmarcar();
+    // Arrastre por el asa: coordenada vertical del puntero en la ventana.
+    callback empezar(length);
+    callback mover(length);
+    callback soltar();
+    callback devolver-todos();
+
+    property <bool> marcable: f.tipo == 0 || f.tipo == 1;
+
+    height: Medidas.fila;
+    accessible-role: list-item;
+    accessible-label: f.accesible;
+    accessible-item-index: indice;
+    accessible-item-count: cuantas;
+    accessible-checkable: marcable;
+    accessible-checked: f.marcada;
+    accessible-expandable: f.tipo == 3;
+    accessible-expanded: f.abierta;
+    accessible-description: f.tipo == 4 ? @tr("Intro para devolverlo a la copia") : "";
+    accessible-action-default => {
+        if (root.marcable) {
+            root.marcar(!root.f.marcada);
+        } else if (root.f.tipo == 3) {
+            root.plegar(!root.f.abierta);
+        } else if (root.f.tipo == 4) {
+            root.devolver();
+        }
+    }
+    accessible-action-expand => { if (root.f.tipo == 3 && !root.f.abierta) { root.plegar(true); } }
+    forward-focus: foco;
+
+    changed pedir-foco => {
+        if (root.indice == root.cursor) {
+            foco.focus();
+        }
+    }
+    init => {
+        if (root.foco-pendiente && root.indice == root.cursor) {
+            foco.focus();
+        }
+    }
+
+    foco := FocusScope {
+        focus-on-tab-navigation: root.parada;
+        focus-gained => { root.enfocada(); }
+        key-pressed(e) => {
+            if (e.modifiers.control || e.modifiers.alt || e.modifiers.meta) {
+                return reject;
+            }
+            if (e.text == Key.UpArrow) {
+                root.vecina(-1);
+                return accept;
+            }
+            if (e.text == Key.DownArrow) {
+                root.vecina(1);
+                return accept;
+            }
+            if (e.text == Key.PageUp) {
+                root.vecina(-10);
+                return accept;
+            }
+            if (e.text == Key.PageDown) {
+                root.vecina(10);
+                return accept;
+            }
+            if (e.text == Key.Home) {
+                root.extremo(false);
+                return accept;
+            }
+            if (e.text == Key.End) {
+                root.extremo(true);
+                return accept;
+            }
+            if (e.text == " " || e.text == "\n") {
+                if (root.marcable && e.text == " ") {
+                    root.marcar(!root.f.marcada);
+                } else if (root.f.tipo == 3) {
+                    root.plegar(!root.f.abierta);
+                } else if (root.f.tipo == 4) {
+                    root.devolver();
+                }
+                return accept;
+            }
+            if (e.text == Key.Delete) {
+                if (root.marcable) {
+                    root.quitar();
+                }
+                return accept;
+            }
+            if (e.text == Key.Escape) {
+                root.desmarcar();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            background: root.f.marcada ? Tema.acento-suave
+                : root.grupo-destino && root.f.en-grupo ? Tema.pequenos.with-alpha(0.18)
+                : area.has-hover ? Tema.superficie-encima : transparent;
+            opacity: root.atenuada ? 0.4 : 1;
+            border-width: foco.has-focus ? 2px : 0px;
+            border-color: Tema.foco;
+
+            area := TouchArea {
+                clicked => {
+                    foco.focus();
+                    if (root.f.tipo == 3) {
+                        root.plegar(!root.f.abierta);
+                    }
+                }
+            }
+
+            // El grupo, marcado a la izquierda.
+            if root.f.en-grupo: Rectangle {
+                x: 0;
+                width: 3px;
+                background: Tema.pequenos.with-alpha(0.4);
+            }
+
+            HorizontalLayout {
+                padding-left: root.f.en-grupo ? Tema.e4 + 28px : Tema.e4;
+                padding-right: Tema.e4;
+                spacing: Tema.e3;
+
+                // Casilla.
+                Rectangle {
+                    width: Medidas.casilla;
+                    if root.marcable: Caja {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        marcada: root.f.marcada;
+                    }
+                    if root.marcable: TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            foco.focus();
+                            root.marcar(!root.f.marcada);
+                        }
+                    }
+                }
+                // Asa para arrastrar.
+                Rectangle {
+                    width: Medidas.asa;
+                    if root.marcable: Celda {
+                        text: "⋮⋮";
+                        color: asa.pressed ? Tema.acento : Tema.borde-control;
+                        horizontal-alignment: center;
+                        font-size: Tema.texto-pequeno;
+                    }
+                    asa := TouchArea {
+                        enabled: root.marcable;
+                        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                root.empezar(self.absolute-position.y + self.mouse-y);
+                            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                                root.soltar();
+                            } else if (e.kind == PointerEventKind.cancel) {
+                                root.soltar();
+                            }
+                        }
+                        moved => { root.mover(self.absolute-position.y + self.mouse-y); }
+                    }
+                }
+                // Nombre (o el texto de la nota o de los quitados).
+                Celda {
+                    text: root.f.tipo == 3 ? (root.f.abierta ? "▾ " : "▸ ") + root.f.nombre : root.f.nombre;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    font-size: root.f.tipo == 1 || root.f.tipo == 2 ? Tema.texto-pequeno : Tema.texto-normal;
+                    color: root.f.tipo == 2 ? Tema.texto-secundario : Tema.texto;
+                    font-weight: root.f.tipo == 3 ? Tema.peso-semi : Tema.peso-normal;
+                }
+                if root.f.tipo == 3: Boton {
+                    y: (parent.height - self.height) / 2;
+                    height: 26px;
+                    texto: @tr("Devolver todos");
+                    nombre: @tr("Devolver a la copia todos los quitados");
+                    pulsado => { root.devolver-todos(); }
+                }
+                if root.f.tipo != 3: Celda {
+                    width: Medidas.peso;
+                    text: root.f.peso;
+                    color: Tema.texto-secundario;
+                    font-size: Tema.texto-pequeno;
+                    horizontal-alignment: right;
+                }
+                if root.f.tipo != 3: HorizontalLayout {
+                    width: Medidas.estado;
+                    spacing: Tema.e2;
+                    Celda {
+                        text: root.f.estado;
+                        color: Tema.texto-secundario;
+                        font-size: Tema.texto-pequeno;
+                        horizontal-stretch: 1;
+                    }
+                    if root.f.tipo == 4: Rectangle {
+                        width: 70px;
+                        border-radius: Tema.radio-pequeno;
+                        border-width: 1px;
+                        border-color: Tema.borde-control;
+                        background: devolver.has-hover ? Tema.superficie-encima : transparent;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        Celda {
+                            text: @tr("Devolver");
+                            font-size: Tema.texto-pequeno;
+                            horizontal-alignment: center;
+                        }
+                        devolver := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.devolver(); }
+                        }
+                    }
+                }
+            }
+
+            // Línea de inserción.
+            if root.linea: Rectangle {
+                y: 0;
+                height: 2px;
+                background: Tema.acento;
+            }
+        }
+    }
 }
 
 // La cola de la copia `tarea` (su identificador, como en `TarjetaUi.id`).
-// Ocupa el espacio que sobra debajo de la gráfica (`vertical-stretch: 1`).
+// Va en el detalle, debajo de la gráfica.
 export component PanelCola {
     in property <string> tarea;
+
+    property <bool> con-datos: ColaUi.tarea == root.tarea && ColaUi.hay-datos;
+    property <int> n: ColaUi.filas.length;
+
+    // --- Arrastre ---
+    property <bool> pulsado: false;
+    property <bool> arrastrando: false;
+    property <int> origen: -1;
+    property <length> inicio-y;
+    property <length> puntero-y;
+    // Fila sobre la que se soltaría (delante de ella; `n`, al final).
+    property <int> sobre-fila: clamp(round((root.puntero-y - lista.absolute-position.y - lista.content-y) / Medidas.fila), 0, root.n);
+    property <bool> sobre-grupo: root.puntero-y >= grupo.absolute-position.y && root.puntero-y < grupo.absolute-position.y + grupo.height;
+    property <bool> sobre-lista: root.puntero-y >= lista.absolute-position.y && root.puntero-y < lista.absolute-position.y + lista.height;
+    property <bool> encima: root.puntero-y < lista.absolute-position.y;
+    // Destino: -1 ninguno, 0 delante de `sobre-fila`, 1 el grupo, 2 el final.
+    property <int> destino: !root.arrastrando ? -1
+        : root.sobre-grupo ? 1
+        : root.sobre-lista ? (root.sobre-fila < root.n && ColaUi.filas[root.sobre-fila].en-grupo ? 1
+            : root.sobre-fila < root.n && ColaUi.filas[root.sobre-fila].tipo == 0 ? 0 : 2)
+        : root.encima ? -1 : 2;
+    property <bool> origen-marcada: root.origen >= 0 && root.origen < root.n && ColaUi.filas[root.origen].marcada;
+
+    // --- Teclado: el cursor de la lista ---
+    property <int> cursor: 0;
+    property <int> pedir-foco: 0;
+    property <bool> foco-pendiente: false;
+    property <int> primera-visible: Math.floor(-lista.content-y / Medidas.fila);
+    property <int> ultima-visible: Math.floor((-lista.content-y + lista.visible-height - 1px) / Medidas.fila);
+    property <int> parada: root.cursor >= root.primera-visible && root.cursor <= root.ultima-visible && root.cursor < root.n
+        ? root.cursor : root.primera-visible;
+
+    function ir-a(i: int) {
+        if (root.n == 0) {
+            return;
+        }
+        root.cursor = clamp(i, 0, root.n - 1);
+        lista.ensure-row-visible(root.cursor, ScrollBehavior.instant);
+        root.foco-pendiente = true;
+        root.pedir-foco += 1;
+    }
+
+    function empezar(y: length, i: int) {
+        root.pulsado = true;
+        root.origen = i;
+        root.inicio-y = y;
+        root.puntero-y = y;
+    }
+    function mover(y: length) {
+        if (!root.pulsado) {
+            return;
+        }
+        root.puntero-y = y;
+        if (!root.arrastrando && abs(y - root.inicio-y) > 4px) {
+            root.arrastrando = true;
+        }
+    }
+    function soltar() {
+        if (root.arrastrando && root.destino >= 0) {
+            ColaUi.soltar(root.origen, root.destino, root.sobre-fila);
+        }
+        root.pulsado = false;
+        root.arrastrando = false;
+        root.origen = -1;
+    }
 
     vertical-stretch: 1;
     accessible-role: groupbox;
     accessible-label: @tr("Cola");
+
+    // Supr y Espacio no salen del panel: en el detalle cancelarían o
+    // pausarían la copia.
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if (e.modifiers.control || e.modifiers.alt || e.modifiers.meta) {
+                return reject;
+            }
+            if (e.text == Key.Delete) {
+                if (ColaUi.marcados > 0) {
+                    ColaUi.quitar();
+                }
+                return accept;
+            }
+            if (e.text == " ") {
+                return accept;
+            }
+            if (e.text == Key.Escape && ColaUi.marcados > 0) {
+                ColaUi.desmarcar();
+                return accept;
+            }
+            reject
+        }
 
     Rectangle {
         background: Tema.superficie;
         border-radius: Tema.radio-grande;
         border-width: 1px;
         border-color: Tema.borde;
+        clip: true;
+
+        VerticalLayout {
+            // --- Barra de acciones ---
+            Rectangle {
+                min-height: 48px;
+                HorizontalLayout {
+                    padding-left: Tema.e4;
+                    padding-right: Tema.e3;
+                    padding-top: Tema.e2;
+                    padding-bottom: Tema.e2;
+                    spacing: Tema.e2;
+                    if ColaUi.marcados > 0: Celda {
+                        text: ColaUi.marcados-texto;
+                        font-weight: Tema.peso-semi;
+                        accessible-role: text;
+                        accessible-label: ColaUi.marcados-texto;
+                    }
+                    if ColaUi.marcados == 0: HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: Tema.e2;
+                        Celda {
+                            text: @tr("Cola");
+                            font-weight: Tema.peso-semi;
+                        }
+                        Celda {
+                            text: root.con-datos ? "· " + ColaUi.orden-texto : "";
+                            color: Tema.texto-secundario;
+                            font-size: Tema.texto-pequeno;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            preferred-width: 0px;
+                            accessible-role: text;
+                            accessible-label: ColaUi.orden-texto;
+                        }
+                    }
+                    if ColaUi.marcados > 0: Rectangle { horizontal-stretch: 1; }
+                    if ColaUi.marcados > 0: Boton {
+                        texto: @tr("Al principio");
+                        pulsado => { ColaUi.al-principio(); }
+                    }
+                    if ColaUi.marcados > 0: Boton {
+                        texto: @tr("Al final");
+                        pulsado => { ColaUi.al-final(); }
+                    }
+                    if ColaUi.marcados > 0 && ColaUi.marcados-fuera: Boton {
+                        texto: @tr("Meter en pequeños");
+                        pulsado => { ColaUi.meter-en-grupo(); }
+                    }
+                    if ColaUi.marcados > 0 && ColaUi.marcados-dentro: Boton {
+                        texto: @tr("Sacar de pequeños");
+                        pulsado => { ColaUi.sacar-del-grupo(); }
+                    }
+                    if ColaUi.marcados > 0: Boton {
+                        texto: @tr("Quitar de la copia");
+                        pulsado => { ColaUi.quitar(); }
+                    }
+                    if ColaUi.marcados > 0: Boton {
+                        texto: @tr("Desmarcar");
+                        pulsado => { ColaUi.desmarcar(); }
+                    }
+                    if ColaUi.marcados == 0 && root.con-datos && ColaUi.deshacer-texto != "": Celda {
+                        text: ColaUi.deshacer-texto;
+                        color: Tema.texto-secundario;
+                        font-size: Tema.texto-pequeno;
+                        accessible-role: text;
+                        accessible-label: ColaUi.deshacer-texto;
+                    }
+                    if ColaUi.marcados == 0 && root.con-datos && ColaUi.deshacer-texto != "": Boton {
+                        texto: @tr("Deshacer");
+                        nombre: @tr("Deshacer: devolverlos a la copia");
+                        pulsado => { ColaUi.deshacer(); }
+                    }
+                    if ColaUi.marcados == 0 && root.con-datos && ColaUi.manual: Boton {
+                        texto: @tr("Volver al orden automático");
+                        pulsado => { ColaUi.orden-automatico(); }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Tema.borde;
+                }
+            }
+
+            if !root.con-datos: Celda {
+                height: 72px;
+                text: @tr("Preparando la cola…");
+                color: Tema.texto-secundario;
+                horizontal-alignment: center;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+
+            // --- Cabecera de las columnas ---
+            if root.con-datos: Rectangle {
+                height: 30px;
+                HorizontalLayout {
+                    padding-left: Tema.e4;
+                    padding-right: Tema.e4;
+                    spacing: Tema.e3;
+                    CasillaCola {
+                        y: (parent.height - self.height) / 2;
+                        nombre: @tr("Marcar toda la cola");
+                        marcada: ColaUi.todos;
+                        alternar => { ColaUi.marcar-todo(!ColaUi.todos); }
+                    }
+                    Rectangle { width: Medidas.asa; }
+                    Celda {
+                        text: @tr("Nombre");
+                        color: Tema.texto-secundario;
+                        font-size: Tema.texto-pequeno;
+                        horizontal-stretch: 1;
+                    }
+                    Celda {
+                        width: Medidas.peso;
+                        text: @tr("Peso ↓");
+                        color: Tema.texto-secundario;
+                        font-size: Tema.texto-pequeno;
+                        horizontal-alignment: right;
+                    }
+                    Celda {
+                        width: Medidas.estado;
+                        text: @tr("Estado");
+                        color: Tema.texto-secundario;
+                        font-size: Tema.texto-pequeno;
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Tema.borde;
+                }
+            }
+
+            // --- El fichero grande en curso ---
+            if root.con-datos: VerticalLayout {
+                for a in ColaUi.activos: Rectangle {
+                    height: Medidas.fila + 2px;
+                    background: Tema.acento.with-alpha(0.08);
+                    accessible-role: progress-indicator;
+                    accessible-label: a.accesible;
+                    accessible-value: a.porcentaje;
+                    accessible-value-minimum: 0;
+                    accessible-value-maximum: 100;
+                    HorizontalLayout {
+                        padding-left: Tema.e4;
+                        padding-right: Tema.e4;
+                        spacing: Tema.e3;
+                        Rectangle { width: Medidas.casilla; }
+                        Celda {
+                            width: Medidas.asa;
+                            text: "▶";
+                            color: Tema.acento;
+                            font-size: Tema.texto-pequeno;
+                            horizontal-alignment: center;
+                        }
+                        Celda {
+                            text: a.nombre;
+                            font-weight: Tema.peso-semi;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            preferred-width: 0px;
+                        }
+                        Celda {
+                            width: Medidas.peso;
+                            text: a.avance;
+                            color: Tema.texto-secundario;
+                            font-size: Tema.texto-pequeno;
+                            horizontal-alignment: right;
+                        }
+                        Avance {
+                            width: Medidas.estado;
+                            fraccion: a.fraccion;
+                            porcentaje: a.porcentaje;
+                        }
+                    }
+                }
+            }
+
+            // --- El grupo de pequeños (se suelta encima para meter) ---
+            grupo := Rectangle {
+                height: root.con-datos ? 48px : 0px;
+                visible: root.con-datos;
+                background: root.destino == 1 ? Tema.pequenos.with-alpha(0.18) : Tema.pequenos.with-alpha(0.07);
+                border-width: root.destino == 1 ? 2px : 0px;
+                border-color: Tema.pequenos;
+                HorizontalLayout {
+                    padding-left: Tema.e4;
+                    padding-right: Tema.e4;
+                    spacing: Tema.e3;
+                    CasillaCola {
+                        y: (parent.height - self.height) / 2;
+                        nombre: @tr("Marcar todo el grupo de pequeños");
+                        marcada: ColaUi.grupo-marcado;
+                        habilitada: ColaUi.grupo-con-ficheros;
+                        alternar => { ColaUi.marcar-grupo(!ColaUi.grupo-marcado); }
+                    }
+                    plegar := Rectangle {
+                        width: Medidas.asa;
+                        height: Medidas.asa;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: Tema.radio-pequeno;
+                        border-width: foco-plegar.has-focus ? 2px : 0px;
+                        border-color: Tema.foco;
+                        accessible-role: button;
+                        accessible-label: ColaUi.grupo-abierto ? @tr("Plegar el grupo de pequeños") : @tr("Desplegar el grupo de pequeños");
+                        accessible-expandable: true;
+                        accessible-expanded: ColaUi.grupo-abierto;
+                        accessible-action-default => { ColaUi.plegar-grupo(!ColaUi.grupo-abierto); }
+                        accessible-action-expand => { ColaUi.plegar-grupo(true); }
+                        foco-plegar := FocusScope {
+                            key-pressed(e) => {
+                                if (e.text == " " || e.text == "\n") {
+                                    ColaUi.plegar-grupo(!ColaUi.grupo-abierto);
+                                    return accept;
+                                }
+                                reject
+                            }
+                            Celda {
+                                text: ColaUi.grupo-abierto ? "▾" : "▸";
+                                horizontal-alignment: center;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    foco-plegar.focus();
+                                    ColaUi.plegar-grupo(!ColaUi.grupo-abierto);
+                                }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 1px;
+                        accessible-role: text;
+                        accessible-label: ColaUi.grupo-accesible;
+                        HorizontalLayout {
+                            spacing: Tema.e2;
+                            alignment: start;
+                            Celda {
+                                text: @tr("Ficheros pequeños");
+                                font-weight: Tema.peso-semi;
+                            }
+                            Rectangle {
+                                border-radius: Tema.radio-pequeno;
+                                background: Tema.pequenos;
+                                height: 18px;
+                                y: (parent.height - self.height) / 2;
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    Celda {
+                                        text: @tr("EN PARALELO");
+                                        color: Tema.sobre-tramo;
+                                        font-size: 11px;
+                                        font-weight: Tema.peso-semi;
+                                    }
+                                }
+                            }
+                        }
+                        Celda {
+                            text: ColaUi.grupo-sub;
+                            color: Tema.texto-secundario;
+                            font-size: 11px;
+                            min-width: 0px;
+                            preferred-width: 0px;
+                        }
+                    }
+                    Celda {
+                        width: Medidas.peso;
+                        text: ColaUi.grupo-peso;
+                        color: Tema.texto-secundario;
+                        font-size: Tema.texto-pequeno;
+                        horizontal-alignment: right;
+                    }
+                    Avance {
+                        width: Medidas.estado;
+                        fraccion: ColaUi.grupo-fraccion;
+                        porcentaje: ColaUi.grupo-porcentaje;
+                        color: Tema.pequenos;
+                    }
+                }
+            }
+
+            // --- La lista: el grupo desplegado, los grandes y los quitados ---
+            lista := ListView {
+                visible: root.con-datos;
+                height: root.con-datos ? Medidas.fila * max(1, min(root.n, 10)) : 0px;
+                accessible-label: @tr("Ficheros de la cola");
+                for fila[i] in ColaUi.filas: FilaCola {
+                    f: fila;
+                    indice: i;
+                    cuantas: root.n;
+                    linea: root.destino == 0 && root.sobre-fila == i;
+                    atenuada: root.arrastrando && (i == root.origen || (root.origen-marcada && fila.marcada));
+                    grupo-destino: root.destino == 1;
+                    parada: i == root.parada;
+                    cursor: root.cursor;
+                    pedir-foco: root.pedir-foco;
+                    foco-pendiente: root.foco-pendiente;
+                    enfocada => {
+                        root.cursor = i;
+                        root.foco-pendiente = false;
+                    }
+                    vecina(paso) => { root.ir-a(i + paso); }
+                    extremo(fin) => { root.ir-a(fin ? root.n - 1 : 0); }
+                    marcar(si) => { ColaUi.marcar(i, si); }
+                    quitar => { ColaUi.quitar-fila(i); }
+                    devolver => { ColaUi.devolver(i); }
+                    devolver-todos => { ColaUi.devolver-todos(); }
+                    plegar(abierta) => { ColaUi.plegar-apartados(abierta); }
+                    desmarcar => { ColaUi.desmarcar(); }
+                    empezar(y) => { root.empezar(y, i); }
+                    mover(y) => { root.mover(y); }
+                    soltar => { root.soltar(); }
+                }
+            }
+
+            // --- Zona «al final», mientras se arrastra ---
+            if root.arrastrando: Rectangle {
+                height: 44px;
+                Rectangle {
+                    x: Tema.e4;
+                    y: Tema.e1 + 2px;
+                    width: parent.width - 2 * Tema.e4;
+                    height: parent.height - 2 * (Tema.e1 + 2px);
+                    border-radius: Tema.radio;
+                    border-width: root.destino == 2 ? 2px : 1px;
+                    border-color: root.destino == 2 ? Tema.acento : Tema.borde-control;
+                    Celda {
+                        text: @tr("Suelta aquí para mandarlo al final de la cola");
+                        color: Tema.texto-secundario;
+                        font-size: Tema.texto-pequeno;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            // --- Pie ---
+            if root.con-datos: Rectangle {
+                height: 32px;
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Tema.borde;
+                }
+                HorizontalLayout {
+                    padding-left: Tema.e4;
+                    padding-right: Tema.e4;
+                    Celda {
+                        text: @tr("Arrastra un fichero al grupo morado para meterlo, o fuera para sacarlo");
+                        color: Tema.texto-secundario;
+                        font-size: Tema.texto-pequeno;
+                        horizontal-alignment: right;
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+    }
     }
 }

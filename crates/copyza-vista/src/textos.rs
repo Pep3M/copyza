@@ -1644,6 +1644,182 @@ pub fn seguir_sin_diario(idioma: Idioma) -> &'static str {
 }
 // --- fin R5 ---
 
+// --- R4: la cola de la copia (fase3-rediseno §3) ---
+
+/// Posición de un fichero grande en la cola (`i` desde 0): «Siguiente»,
+/// «En cola · 3.º».
+pub fn cola_posicion(i: usize, idioma: Idioma) -> String {
+    if i == 0 {
+        return t(idioma, "Siguiente", "Next").to_owned();
+    }
+    let n = i + 1;
+    match idioma {
+        Idioma::Es => format!("En cola · {n}.º"),
+        Idioma::En => {
+            let sufijo = match (n % 10, n % 100) {
+                (_, 11..=13) => "th",
+                (1, _) => "st",
+                (2, _) => "nd",
+                (3, _) => "rd",
+                _ => "th",
+            };
+            format!("Queued · {n}{sufijo}")
+        }
+    }
+}
+
+/// Estado de un fichero del grupo de pequeños.
+pub fn cola_en_grupo(idioma: Idioma) -> &'static str {
+    t(idioma, "En el grupo", "In the group")
+}
+
+/// Estado de un fichero quitado de la copia.
+pub fn cola_quitado(idioma: Idioma) -> &'static str {
+    t(idioma, "Quitado", "Removed")
+}
+
+/// «3 marcados».
+pub fn cola_marcados(n: usize, idioma: Idioma) -> String {
+    let c = formato::entero(n as u64, idioma);
+    match (idioma, n) {
+        (Idioma::Es, 1) => "1 marcado".to_owned(),
+        (Idioma::Es, _) => format!("{c} marcados"),
+        (Idioma::En, _) => format!("{c} selected"),
+    }
+}
+
+/// El aviso de «Deshacer»: «3 quitados de la copia».
+pub fn cola_quitados(n: usize, idioma: Idioma) -> String {
+    let c = formato::entero(n as u64, idioma);
+    match (idioma, n) {
+        (Idioma::Es, 1) => "1 quitado de la copia".to_owned(),
+        (Idioma::Es, _) => format!("{c} quitados de la copia"),
+        (Idioma::En, 1) => "1 removed from the copy".to_owned(),
+        (Idioma::En, _) => format!("{c} removed from the copy"),
+    }
+}
+
+/// Cómo va ordenada la cola, junto al título «Cola».
+pub fn cola_orden(manual: bool, umbral: u64, idioma: Idioma) -> String {
+    if manual {
+        return t(
+            idioma,
+            "orden tuyo, cambiado a mano",
+            "your own order, changed by hand",
+        )
+        .to_owned();
+    }
+    if umbral == 0 {
+        return t(idioma, "de más pesado a más ligero", "heaviest first").to_owned();
+    }
+    let u = formato::bytes(umbral, idioma);
+    match idioma {
+        Idioma::Es => format!("de más pesado a más ligero; los de menos de {u}, en su grupo"),
+        Idioma::En => format!("heaviest first; files under {u} in their group"),
+    }
+}
+
+/// Lo que dice la fila del grupo de pequeños debajo de su nombre: cuántos
+/// esperan y, si el usuario metió alguno mayor que el umbral, cuántos.
+pub fn cola_grupo(pendientes: u64, umbral: u64, metidos: usize, idioma: Idioma) -> String {
+    if pendientes == 0 {
+        return t(
+            idioma,
+            "Vacío · arrastra aquí ficheros para copiarlos en paralelo",
+            "Empty · drag files here to copy them in parallel",
+        )
+        .to_owned();
+    }
+    let n = formato::entero(pendientes, idioma);
+    let u = formato::bytes(umbral, idioma);
+    let mut s = match (idioma, pendientes) {
+        (Idioma::Es, 1) => format!("1 fichero de menos de {u}"),
+        (Idioma::Es, _) => format!("{n} ficheros de menos de {u}"),
+        (Idioma::En, 1) => format!("1 file under {u}"),
+        (Idioma::En, _) => format!("{n} files under {u}"),
+    };
+    if metidos > 0 {
+        let m = formato::entero(metidos as u64, idioma);
+        s.push_str(&match idioma {
+            Idioma::Es => format!(" y {m} que metiste tú"),
+            Idioma::En => format!(" and {m} you put in"),
+        });
+    }
+    s.push_str(t(
+        idioma,
+        " · se copian a la vez que los grandes",
+        " · copied alongside the large ones",
+    ));
+    s
+}
+
+/// Nombre accesible de la fila del grupo: «Ficheros pequeños, en paralelo:
+/// 869 ficheros de menos de 1 MB…, 12 MB, 35 %».
+pub fn cola_grupo_accesible(sub: &str, peso: &str, porcentaje: &str, idioma: Idioma) -> String {
+    match idioma {
+        Idioma::Es => format!("Ficheros pequeños, en paralelo: {sub}, {peso}, {porcentaje}"),
+        Idioma::En => format!("Small files, in parallel: {sub}, {peso}, {porcentaje}"),
+    }
+}
+
+/// La última fila del grupo desplegado: cuántos más hay (la lista enseña los
+/// mayores), o que no hay más.
+pub fn cola_grupo_pie(mas: u64, vacio: bool, idioma: Idioma) -> String {
+    if mas > 0 {
+        let n = formato::entero(mas, idioma);
+        return match idioma {
+            Idioma::Es => format!("… y {n} más, ordenados por peso"),
+            Idioma::En => format!("… and {n} more, by size"),
+        };
+    }
+    if vacio {
+        t(
+            idioma,
+            "Suelta aquí ficheros para meterlos en el grupo",
+            "Drop files here to put them in the group",
+        )
+        .to_owned()
+    } else {
+        t(idioma, "Nada más en el grupo", "Nothing else in the group").to_owned()
+    }
+}
+
+/// Lo que queda de una lista recortada: «… y 4 500 más».
+pub fn cola_mas(mas: u64, idioma: Idioma) -> String {
+    let n = formato::entero(mas, idioma);
+    match idioma {
+        Idioma::Es => format!("… y {n} más"),
+        Idioma::En => format!("… and {n} more"),
+    }
+}
+
+/// La cola de grandes vacía.
+pub fn cola_vacia(idioma: Idioma) -> &'static str {
+    t(
+        idioma,
+        "No queda ningún fichero grande por empezar",
+        "No large files left to start",
+    )
+}
+
+/// Cabecera de los quitados: «Quitados de la copia: 3 · 12 MB».
+pub fn cola_apartados(n: u64, bytes: u64, idioma: Idioma) -> String {
+    let (c, b) = (formato::entero(n, idioma), formato::bytes(bytes, idioma));
+    match idioma {
+        Idioma::Es => format!("Quitados de la copia: {c} · {b}"),
+        Idioma::En => format!("Removed from the copy: {c} · {b}"),
+    }
+}
+
+/// Nombre accesible de la fila del fichero en curso.
+pub fn cola_activo(nombre: &str, avance: &str, idioma: Idioma) -> String {
+    match idioma {
+        Idioma::Es => format!("Copiando ahora: {nombre}, {avance}"),
+        Idioma::En => format!("Copying now: {nombre}, {avance}"),
+    }
+}
+// --- fin R4 ---
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1893,6 +2069,56 @@ mod tests {
         }
     }
     // --- fin R6 ---
+
+    // --- R4 ---
+    #[test]
+    fn textos_de_la_cola() {
+        assert_eq!(cola_posicion(0, Idioma::Es), "Siguiente");
+        assert_eq!(cola_posicion(2, Idioma::Es), "En cola · 3.º");
+        assert_eq!(cola_posicion(0, Idioma::En), "Next");
+        assert_eq!(cola_posicion(1, Idioma::En), "Queued · 2nd");
+        assert_eq!(cola_posicion(10, Idioma::En), "Queued · 11th");
+        assert_eq!(cola_posicion(20, Idioma::En), "Queued · 21st");
+        assert_eq!(cola_marcados(1, Idioma::Es), "1 marcado");
+        assert_eq!(cola_marcados(3, Idioma::En), "3 selected");
+        assert_eq!(cola_quitados(2, Idioma::Es), "2 quitados de la copia");
+        assert_eq!(
+            cola_grupo(869, 1_000_000, 2, Idioma::Es),
+            "869 ficheros de menos de 1,0\u{a0}MB y 2 que metiste tú · se copian a la vez que los grandes"
+        );
+        assert_eq!(
+            cola_grupo_pie(4500, false, Idioma::Es),
+            "… y 4\u{a0}500 más, ordenados por peso"
+        );
+        // Nada del inglés suena a español.
+        let ingles = [
+            cola_posicion(0, Idioma::En),
+            cola_posicion(4, Idioma::En),
+            cola_en_grupo(Idioma::En).to_owned(),
+            cola_quitado(Idioma::En).to_owned(),
+            cola_marcados(5, Idioma::En),
+            cola_quitados(1, Idioma::En),
+            cola_quitados(5, Idioma::En),
+            cola_orden(true, 0, Idioma::En),
+            cola_orden(false, 0, Idioma::En),
+            cola_orden(false, 1_000_000, Idioma::En),
+            cola_grupo(0, 1_000_000, 0, Idioma::En),
+            cola_grupo(1, 1_000_000, 0, Idioma::En),
+            cola_grupo(9, 1_000_000, 3, Idioma::En),
+            cola_grupo_accesible("a", "1 MB", "5%", Idioma::En),
+            cola_grupo_pie(3, false, Idioma::En),
+            cola_grupo_pie(0, true, Idioma::En),
+            cola_grupo_pie(0, false, Idioma::En),
+            cola_mas(7, Idioma::En),
+            cola_vacia(Idioma::En).to_owned(),
+            cola_apartados(2, 2000, Idioma::En),
+            cola_activo("a.bin", "1 MB / 2 MB", Idioma::En),
+        ];
+        for s in ingles {
+            assert_eq!(parece_espanol(&s), None, "«{s}»");
+        }
+    }
+    // --- fin R4 ---
 
     #[test]
     fn todo_tiene_texto_en_los_dos_idiomas() {

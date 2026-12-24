@@ -232,6 +232,14 @@ impl NucleoPuente {
         self.ritmo.cambio(c);
     }
 
+    // --- R4: la cola de la copia ---
+    /// Pide o deja de pedir la instantánea de la cola de una tarea.
+    pub fn mostrar_cola(&mut self, id: IdTarea, si: bool) {
+        let c = self.estado.mostrar_cola(id, si);
+        self.ritmo.cambio(c);
+    }
+    // --- fin R4 ---
+
     /// Pliega un evento.
     pub fn plegar(&mut self, id: IdTarea, evento: &Evento) -> Cambio {
         let c = self.estado.plegar(id, evento);
@@ -324,6 +332,9 @@ enum Orden {
     Quitar(IdTarea),
     Visible(bool),
     Grafico(IdTarea, bool),
+    // --- R4 ---
+    Cola(IdTarea, bool),
+    // --- fin R4 ---
     Exportar(IdTarea, Sender<Option<Vec<Evento>>>),
     Despertar,
     Terminar,
@@ -391,6 +402,13 @@ impl Puente {
         self.enviar(Orden::Grafico(id, si));
     }
 
+    // --- R4: la cola de la copia ---
+    /// Pide la instantánea de la cola de una tarea (su panel a la vista).
+    pub fn mostrar_cola(&self, id: IdTarea, si: bool) {
+        self.enviar(Orden::Cola(id, si));
+    }
+    // --- fin R4 ---
+
     /// Pide los últimos eventos guardados de una tarea («Exportar eventos»
     /// del nivel 3). La respuesta llega por el canal devuelto (`None` si la
     /// tarea no se sigue); esperarla desde el hilo de servicios, no desde el
@@ -452,6 +470,8 @@ fn bucle(ordenes: &Receiver<Orden>, buzon: &Buzon, entrega: &dyn Entrega, reloj:
             }
             Paso::Orden(Orden::Visible(si)) => nucleo.visible(si),
             Paso::Orden(Orden::Grafico(id, si)) => nucleo.mostrar_grafico(id, si),
+            // --- R4 ---
+            Paso::Orden(Orden::Cola(id, si)) => nucleo.mostrar_cola(id, si),
             Paso::Orden(Orden::Exportar(id, tx)) => {
                 let ev = nucleo.estado().eventos(id).map(|e| e.cloned().collect());
                 let _ = tx.try_send(ev);

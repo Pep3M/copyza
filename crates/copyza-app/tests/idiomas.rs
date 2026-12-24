@@ -481,6 +481,15 @@ fn la_ventana_en_ingles_no_tiene_espanol() {
     revisar(&ui, "detalle con los detalles técnicos", &mut vistas);
     pulsar(&ui, "Speed chart");
     revisar(&ui, "detalle sin la gráfica", &mut vistas);
+    // --- R4: el detalle con la cola ---
+    pulsar(&ui, "Queue of this copy");
+    assert!(
+        correr(&ui, |ui| copyza_app::ColaUi::get(ui).get_hay_datos()),
+        "la cola no llegó"
+    );
+    revisar(&ui, "detalle con la cola", &mut vistas);
+    pulsar(&ui, "Queue of this copy");
+    // --- fin R4 ---
     // La región viva dijo que hay conflictos.
     assert!(
         ui.get_anuncio().contains("conflicts await your decision"),
