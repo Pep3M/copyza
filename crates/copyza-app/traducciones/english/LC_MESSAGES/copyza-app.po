@@ -624,17 +624,11 @@ msgstr "Eject the disk"
 msgid "Al terminar cada copia: expulsar el disco"
 msgstr "When each copy finishes: eject the disk"
 
-msgid "El nivel y «al terminar» valen para las copias desde el próximo arranque; lo demás, ya."
-msgstr "The level and “when it finishes” apply to copies from the next start; everything else, right away."
-
 msgid "Perfiles de copia"
 msgstr "Copy profiles"
 
 msgid "Destinos favoritos"
 msgstr "Favorite destinations"
-
-msgid "Sin favoritos. Se añaden desde la nueva copia, con «Guardar como favorito»."
-msgstr "No favorites. Add them from the new copy, with “Save as favorite”."
 
 msgid "Copiar a «{}»"
 msgstr "Copy to “{}”"
@@ -1187,3 +1181,226 @@ msgid "Arrastra un fichero al grupo morado para meterlo, o fuera para sacarlo"
 msgstr "Drag a file onto the purple group to put it in, or out of it to take it out"
 
 #. --- fin R4 ---
+
+#. --- R7: pestaña Ajustes ---
+#: ui/ajustes.slint
+msgid "1 año"
+msgstr "1 year"
+
+#: ui/ajustes.slint
+msgid "30 días"
+msgstr "30 days"
+
+#: ui/ajustes.slint
+msgid "90 días"
+msgstr "90 days"
+
+#: ui/ajustes.slint
+msgid "Añadir carpeta…"
+msgstr "Add folder…"
+
+#: ui/ajustes.slint
+msgid "Añadir una carpeta a los favoritos"
+msgstr "Add a folder to the favorites"
+
+#: ui/ajustes.slint
+msgid "Cada copia se despliega o se pliega luego por separado."
+msgstr "Each copy can then be expanded or collapsed on its own."
+
+#: ui/ajustes.slint
+msgid "Cada tanda, cuando terminen todas: nada"
+msgstr "Each batch, when all finish: nothing"
+
+#: ui/ajustes.slint
+msgid "Cada tanda, cuando terminen todas: suspender el equipo"
+msgstr "Each batch, when all finish: put the computer to sleep"
+
+#: ui/ajustes.slint
+msgid "Cada tanda, cuando terminen todas: apagar el equipo"
+msgstr "Each batch, when all finish: shut down the computer"
+
+#: ui/ajustes.slint
+msgid "Como en el origen"
+msgstr "As in the source"
+
+#: ui/ajustes.slint
+msgid "Copia"
+msgstr "Copy"
+
+#: ui/ajustes.slint
+msgid "Cuenta como pequeño por debajo de"
+msgstr "Counts as small below"
+
+#: ui/ajustes.slint
+msgid "Cómo se ve Copyza."
+msgstr "How Copyza looks."
+
+#: ui/ajustes.slint
+msgid "De más pesado a más ligero da un tiempo restante fiable desde el principio. En la cola se puede reordenar a mano."
+msgstr "Heaviest to lightest gives a reliable time left from the start. The queue can be reordered by hand."
+
+#: ui/ajustes.slint
+msgid "Desde la copia siguiente."
+msgstr "From the next copy on."
+
+#: ui/ajustes.slint
+msgid "Desde la copia siguiente. Las que ya van se cambian en «Al terminar…»."
+msgstr "From the next copy on. Running ones are changed in “When done…”."
+
+#: ui/ajustes.slint
+msgid "Desde la próxima tanda de copias. Para la que va, en «Al terminar…»."
+msgstr "From the next batch of copies on. For the running one, in “When done…”."
+
+#: ui/ajustes.slint
+msgid "El del sistema sigue al modo claro u oscuro del escritorio."
+msgstr "The system one follows the light or dark mode of the desktop."
+
+#: ui/ajustes.slint
+msgid "Espera a que no quede ninguna copia, avisa 60 s antes y se puede cancelar. No ocurre si alguna termina con errores."
+msgstr "Waits until no copy is left, warns 60 s before and can be cancelled. It does not happen if any copy finishes with errors."
+
+#: ui/ajustes.slint
+msgid "Generar un manifiesto con las huellas"
+msgstr "Generate a manifest with the hashes"
+
+#: ui/ajustes.slint
+msgid "Guarda con cada copia un fichero con la huella de todo lo copiado, para comprobarla más adelante con cualquier herramienta. Cuesta algo de tiempo en copias con muchos ficheros."
+msgstr "Keeps with each copy a file with the hash of everything copied, to check it later with any tool. It costs some time in copies with many files."
+
+#: ui/ajustes.slint
+msgid "Guardar el registro: 1 año"
+msgstr "Keep the log: 1 year"
+
+#: ui/ajustes.slint
+msgid "Guardar el registro: 30 días"
+msgstr "Keep the log: 30 days"
+
+#: ui/ajustes.slint
+msgid "Guardar el registro: 90 días"
+msgstr "Keep the log: 90 days"
+
+#: ui/ajustes.slint
+msgid "Guardar el registro: siempre"
+msgstr "Keep the log: forever"
+
+#: ui/ajustes.slint
+msgid "Guardar las copias durante"
+msgstr "Keep copies for"
+
+#: ui/ajustes.slint
+msgid "Las más antiguas se borran solas. Al acortarlo, se borran ya las que sobran."
+msgstr "The oldest are removed by themselves. When shortened, the extra ones are removed right away."
+
+#: ui/ajustes.slint
+msgid "Lo que hace cada copia nueva. Un perfil puede cambiar la verificación, los conflictos, el límite, el manifiesto y «al terminar»."
+msgstr "What each new copy does. A profile can change the verification, the conflicts, the limit, the manifest and “when done”."
+
+#: ui/ajustes.slint
+msgid "Los cambios se guardan solos y valen desde ya"
+msgstr "Changes are saved by themselves and apply right away"
+
+#: ui/ajustes.slint
+msgid "Los ficheros pequeños cuestan más por lo que abren y cierran que por lo que pesan. Copyza los junta en un grupo y los copia por lotes, a la vez que los grandes."
+msgstr "Small files cost more for opening and closing than for their size. Copyza gathers them in a group and copies them in batches, alongside the large ones."
+
+#: ui/ajustes.slint
+msgid "Límite de velocidad"
+msgstr "Speed limit"
+
+#: ui/ajustes.slint
+msgid "Límite de velocidad de las copias, en MB/s"
+msgstr "Speed limit of the copies, in MB/s"
+
+#: ui/ajustes.slint
+msgid "Normal calcula la huella del origen al leerlo y relee el destino sin caché para compararla. Completa relee también los clonados. Ninguna no relee nada: más rápida."
+msgstr "Normal hashes the source while reading it and rereads the destination without cache to compare. Full also rereads cloned files. None rereads nothing: faster."
+
+#: ui/ajustes.slint
+msgid "Orden de la cola"
+msgstr "Queue order"
+
+#: ui/ajustes.slint
+msgid "Orden de la cola: como en el origen"
+msgstr "Queue order: as in the source"
+
+#: ui/ajustes.slint
+msgid "Orden de la cola: por peso, mayor primero"
+msgstr "Queue order: by size, largest first"
+
+#: ui/ajustes.slint
+msgid "Perfiles"
+msgstr "Profiles"
+
+#: ui/ajustes.slint
+msgid "Por debajo de este tamaño, el fichero va al grupo. Con 0, no hay grupo. En la cola se pueden meter o sacar ficheros a mano."
+msgstr "Below this size, the file goes to the group. With 0, there is no group. Files can be moved in or out of it by hand in the queue."
+
+#: ui/ajustes.slint
+msgid "Por peso, mayor primero"
+msgstr "By size, largest first"
+
+#: ui/ajustes.slint
+msgid "Quita las animaciones. Si el sistema lo pide, se quitan aunque esté apagado."
+msgstr "Removes the animations. If the system asks for it, they are removed even when off."
+
+#: ui/ajustes.slint
+msgid "Qué se guarda de cada copia para verla después en la pestaña Registro."
+msgstr "What is kept of each copy to see it later in the Log tab."
+
+#: ui/ajustes.slint
+msgid "Registro de copias"
+msgstr "Copy log"
+
+#: ui/ajustes.slint
+msgid "Salen arriba al elegir el destino de una copia nueva. También se añaden desde la nueva copia, con «Guardar como favorito»."
+msgstr "They show at the top when choosing the destination of a new copy. They can also be added from the new copy, with “Save as favorite”."
+
+#: ui/ajustes.slint
+msgid "Secciones de los ajustes"
+msgstr "Settings sections"
+
+#: ui/ajustes.slint
+msgid "Sección de los ajustes"
+msgstr "Settings section"
+
+#: ui/ajustes.slint
+msgid "Si es idéntico, se salta siempre sin preguntar."
+msgstr "If it is identical, it is always skipped without asking."
+
+#: ui/ajustes.slint
+msgid "Siempre"
+msgstr "Forever"
+
+#: ui/ajustes.slint
+msgid "Sin favoritos."
+msgstr "No favorites."
+
+#: ui/ajustes.slint
+msgid "Tamaño de los ficheros pequeños, en MiB"
+msgstr "Size of small files, in MiB"
+
+#: ui/ajustes.slint
+msgid "Un perfil guarda una forma de copiar para elegirla en la nueva copia. El marcado «por defecto» se usa si no se elige otro."
+msgstr "A profile keeps a way of copying to pick it in the new copy. The one marked “default” is used if no other is picked."
+
+#: ui/ajustes.slint
+msgid "Vacío: sin límite. Útil para no saturar la red o el disco."
+msgstr "Empty: no limit. Useful to avoid saturating the network or the disk."
+
+#: ui/ajustes.slint
+msgid "Vale ya, también para las copias en marcha (salvo las que llevan el límite de su perfil)."
+msgstr "Applies right away, also to running copies (except those with their own profile limit)."
+
+#: ui/ajustes.slint
+msgid "Verificación de las copias: completa"
+msgstr "Verification of the copies: full"
+
+#: ui/ajustes.slint
+msgid "Verificación de las copias: ninguna"
+msgstr "Verification of the copies: none"
+
+#: ui/ajustes.slint
+msgid "Verificación de las copias: normal"
+msgstr "Verification of the copies: normal"
+
+#. --- fin R7 ---

@@ -19,10 +19,19 @@
 //!   abrir la nueva copia, al cambiar la lista y cada 5 s mientras se ven.
 //!   Los recientes salen del historial al arrancar y al abrir la nueva copia.
 //!
+//! - **Pestaña Ajustes (R7, fase3-rediseno §1 y §2.7):** secciones General,
+//!   Copia, Ficheros pequeños, Perfiles, Destinos favoritos y Registro. Todo
+//!   se guarda solo y vale desde ya: tema, movimiento y «cada copia nueva se
+//!   abre», en el acto; lo de la copia (conflictos, verificación, orden,
+//!   umbral, manifiesto y «al terminar»), desde la copia siguiente; el límite
+//!   de velocidad, también en las copias en marcha (`Mando::fijar_limite`),
+//!   salvo las que llevan el suyo de un perfil; la retención del registro se
+//!   fija en el historial y poda ya. El idioma, desde el próximo arranque.
+//!
 //! Lo que toca Slint corre en el hilo de la interfaz y no hace E/S.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -35,7 +44,11 @@ use copyza_io::SistemaFicheros;
 use copyza_vista::destinos::{self, Disponibilidad, Favorito, MAX_RECIENTES, Sondeo};
 use copyza_vista::estado::Instantanea;
 use copyza_vista::perfiles::{self, Perfil, nombre_corto};
-use copyza_vista::{Ajustes, AlTerminar, Apertura, Idioma};
+use copyza_vista::{Ajustes, AlTerminar, AlTerminarTodas, Apertura, Idioma};
+// --- R7 ---
+use copyza_core::OrdenCola;
+use copyza_core::historial::RETENCIONES_DIAS;
+use copyza_vista::textos;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::app::App;
@@ -116,6 +129,10 @@ struct Estado {
     /// Un sondeo en marcha (no se encarga otro hasta que vuelva).
     sondeando: Cell<bool>,
     reloj: slint::Timer,
+    // --- R7 ---
+    /// Copias en marcha con un límite propio de su perfil: el de los Ajustes
+    /// no se lo cambia.
+    limite_propio: RefCell<HashSet<IdTarea>>,
 }
 
 thread_local! {
@@ -151,6 +168,7 @@ pub fn conectar(ui: &VentanaPrincipal, app: App) {
         al_terminar: RefCell::default(),
         sondeando: Cell::new(false),
         reloj: slint::Timer::default(),
+        limite_propio: RefCell::default(),
         app,
     });
     ESTADO.with(|e| *e.borrow_mut() = Rc::downgrade(&estado));
@@ -191,9 +209,18 @@ pub fn conectar(ui: &VentanaPrincipal, app: App) {
 fn conectar_ajustes(ui: &VentanaPrincipal, estado: &Rc<Estado>) {
     let e = Rc::clone(estado);
     ui.on_abrir_ajustes(move || e.abrir_ajustes());
+    let g = ui.global::<AjustesUi<'_>>();
     let e = Rc::clone(estado);
-    ui.global::<AjustesUi<'_>>()
-        .on_cambiado(move || e.generales_cambiados());
+    g.on_cambiado(move || e.generales_cambiados());
+    // --- R7 ---
+    let e = Rc::clone(estado);
+    g.on_editar_limite(move |t| e.editar_limite(&t));
+    let e = Rc::clone(estado);
+    g.on_editar_umbral(move |t| e.editar_umbral(&t));
+    let e = Rc::clone(estado);
+    g.on_cambiar_retencion(move |i| e.cambiar_retencion(i));
+    let e = Rc::clone(estado);
+    g.on_anadir_favorito(move || e.anadir_favorito());
 }
 
 fn conectar_perfiles(ui: &VentanaPrincipal, estado: &Rc<Estado>) {
@@ -256,28 +283,49 @@ fn conectar_destinos(ui: &VentanaPrincipal, estado: &Rc<Estado>) {
 // Lo que usan los demás módulos
 // ---------------------------------------------------------------------------
 
-/// Las opciones de una copia nueva: `base` con el perfil que toque encima.
+/// Las opciones de una copia nueva: `base` con los Ajustes de ahora y el
+/// perfil que toque encima.
 pub fn opciones(base: Opciones, cual: Cual) -> Opciones {
+    let base = generales(base);
     match actual().and_then(|e| e.perfil(cual)) {
         Some(p) => p.opciones(&base),
         None => base,
     }
 }
 
+// --- R7 ---
+/// `base` con los Ajustes de ahora encima, sin perfil (reintentar los
+/// fallidos). Sin el panel conectado, `base` tal cual.
+pub fn generales(base: Opciones) -> Opciones {
+    match actual() {
+        Some(e) => e.ajustes.borrow().opciones(&base),
+        None => base,
+    }
+}
+// --- fin R7 ---
+
 /// Lanza la tarea y, si su perfil dice qué hacer al terminar, se lo pasa al
 /// panel «Al terminar» en cuanto la tarea exista.
 pub(crate) fn iniciar(app: &App, peticion: Peticion, cual: Cual) {
-    let accion = actual()
-        .and_then(|e| e.perfil(cual))
-        .and_then(|p| p.al_terminar);
-    let Some(accion) = accion else {
+    let perfil = actual().and_then(|e| e.perfil(cual));
+    let accion = perfil.as_ref().and_then(|p| p.al_terminar);
+    // --- R7: su límite propio no lo pisa el de los Ajustes ---
+    let propio = perfil.is_some_and(|p| p.limite_bytes_s.is_some());
+    if accion.is_none() && !propio {
         app.iniciar(peticion);
         return;
-    };
+    }
     let ui = app.ventana().map(|v| v.as_weak());
     app.iniciar_y(peticion, move |id| {
         if let Some(ui) = ui {
-            let _ = ui.upgrade_in_event_loop(move |ui| anotar_al_terminar(&ui, id, accion));
+            let _ = ui.upgrade_in_event_loop(move |ui| {
+                if propio && let Some(e) = actual() {
+                    e.limite_propio.borrow_mut().insert(id);
+                }
+                if let Some(accion) = accion {
+                    anotar_al_terminar(&ui, id, accion);
+                }
+            });
         }
     });
 }
@@ -355,6 +403,49 @@ fn al_terminar_de(codigo: i32) -> Option<AlTerminar> {
         _ => None,
     }
 }
+
+// --- R7 ---
+fn codigo_al_terminar_todas(a: AlTerminarTodas) -> i32 {
+    match a {
+        AlTerminarTodas::Nada => 0,
+        AlTerminarTodas::Suspender => 1,
+        AlTerminarTodas::Apagar => 2,
+    }
+}
+
+fn al_terminar_todas_de(codigo: i32) -> AlTerminarTodas {
+    match codigo {
+        1 => AlTerminarTodas::Suspender,
+        2 => AlTerminarTodas::Apagar,
+        _ => AlTerminarTodas::Nada,
+    }
+}
+
+fn codigo_orden(o: OrdenCola) -> i32 {
+    match o {
+        OrdenCola::Origen => 1,
+        _ => 0,
+    }
+}
+
+fn orden_de(codigo: i32) -> OrdenCola {
+    if codigo == 1 {
+        OrdenCola::Origen
+    } else {
+        OrdenCola::Peso
+    }
+}
+
+/// Posición de `dias` en [`RETENCIONES_DIAS`]; -1 si es otra (puesta con
+/// `copyza historial --retener-dias`).
+fn codigo_retencion(dias: Option<u32>) -> i32 {
+    RETENCIONES_DIAS
+        .iter()
+        .position(|d| *d == dias)
+        .and_then(|i| i32::try_from(i).ok())
+        .unwrap_or(-1)
+}
+// --- fin R7 ---
 
 const RESOLUCIONES: [Resolucion; 5] = [
     Resolucion::Preguntar,
@@ -453,17 +544,21 @@ impl Estado {
                 f.perfiles = a.perfiles;
                 f.perfil_por_defecto = a.perfil_por_defecto;
                 f.favoritos = a.favoritos;
+                // --- R7 ---
+                f.verificacion = a.verificacion;
+                f.orden_cola = a.orden_cola;
+                f.umbral_pequeno = a.umbral_pequeno;
+                f.limite_bytes_s = a.limite_bytes_s;
+                f.manifiesto = a.manifiesto;
+                f.al_terminar_todas = a.al_terminar_todas;
                 // --- K: idioma ---
                 f.idioma = a.idioma;
                 copyza_vista::ajustes::guardar(&ruta, &f).map_err(|e| e.to_string())
             },
             move |e, r| {
-                let aviso = match (r, idioma) {
-                    (Ok(()), _) => SharedString::new(),
-                    (Err(m), Idioma::Es) => {
-                        format!("No se pudieron guardar los ajustes: {m}").into()
-                    }
-                    (Err(m), Idioma::En) => format!("The settings could not be saved: {m}").into(),
+                let aviso: SharedString = match r {
+                    Ok(()) => SharedString::new(),
+                    Err(m) => textos::ajustes_sin_guardar(&m, idioma).into(),
                 };
                 e.con_ui(|ui| ui.global::<AjustesUi<'_>>().set_aviso(aviso));
             },
@@ -596,6 +691,15 @@ impl Estado {
             g.set_apertura(a.apertura.codigo());
             g.set_conflictos(codigo_resolucion(conflictos));
             g.set_al_terminar(codigo_al_terminar(a.al_terminar));
+            // --- R7 ---
+            g.set_al_terminar_todas(codigo_al_terminar_todas(a.al_terminar_todas));
+            g.set_verificacion(codigo_verificacion(a.verificacion));
+            g.set_orden(codigo_orden(a.orden_cola));
+            g.set_manifiesto(a.manifiesto);
+            g.set_limite(perfiles::limite_mb_s(a.limite_bytes_s, self.idioma).into());
+            g.set_umbral(copyza_vista::ajustes::umbral_mib(a.umbral_pequeno, self.idioma).into());
+            g.set_aviso_limite(SharedString::new());
+            g.set_aviso_umbral(SharedString::new());
             // --- K: idioma ---
             g.set_idioma(match a.idioma {
                 None => 0,
@@ -616,6 +720,8 @@ impl Estado {
             ui.global::<PerfilesUi<'_>>().set_editando(-2);
         });
         self.refrescar(false);
+        // --- R7 ---
+        self.leer_retencion();
     }
 
     fn generales_cambiados(&self) {
@@ -633,6 +739,15 @@ impl Estado {
             // --- R3: vale para la siguiente copia que se abra ---
             a.apertura = Apertura::de_codigo(g.get_apertura());
             a.al_terminar = al_terminar_de(g.get_al_terminar()).unwrap_or_default();
+            // --- R7: desde la copia siguiente (y la tanda siguiente) ---
+            a.al_terminar_todas = al_terminar_todas_de(g.get_al_terminar_todas());
+            a.verificacion = verificacion_de(g.get_verificacion());
+            a.orden_cola = orden_de(g.get_orden());
+            a.manifiesto = g.get_manifiesto();
+            crate::al_terminar::fijar_por_defecto(
+                a.al_terminar,
+                crate::al_terminar::equipo_de(a.al_terminar_todas),
+            );
             if let Some(r) = conflictos {
                 a.conflictos = r;
             }
@@ -652,6 +767,114 @@ impl Estado {
         }
         self.guardar();
     }
+
+    // --- R7: límite, umbral, registro y favoritos ---
+
+    /// El límite escrito: se guarda y vale ya, también en las copias en
+    /// marcha (salvo las que llevan el de su perfil).
+    fn editar_limite(&self, texto: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let g = ui.global::<AjustesUi<'_>>();
+        let limite = match perfiles::leer_limite_mb_s(texto) {
+            Ok(l) => l,
+            Err(f) => {
+                g.set_aviso_limite(f.texto(self.idioma).into());
+                return;
+            }
+        };
+        g.set_aviso_limite(SharedString::new());
+        if std::mem::replace(&mut self.ajustes.borrow_mut().limite_bytes_s, limite) == limite {
+            return;
+        }
+        self.app
+            .fijar_limite_en_marcha(limite, &self.limite_propio.borrow());
+        self.guardar();
+    }
+
+    /// El umbral escrito, en MiB: desde la copia siguiente.
+    fn editar_umbral(&self, texto: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let g = ui.global::<AjustesUi<'_>>();
+        let Some(umbral) = copyza_vista::ajustes::leer_umbral_mib(texto) else {
+            g.set_aviso_umbral(textos::umbral_invalido(self.idioma).into());
+            return;
+        };
+        g.set_aviso_umbral(SharedString::new());
+        if std::mem::replace(&mut self.ajustes.borrow_mut().umbral_pequeno, umbral) != umbral {
+            self.guardar();
+        }
+    }
+
+    /// Lee del historial cuánto se guarda (en el hilo de servicios).
+    fn leer_retencion(&self) {
+        let diarios = self.app.config().carpeta_diarios.clone();
+        self.encargar(
+            move || Historial::para_diarios(diarios.as_deref()).and_then(|h| h.retencion_dias()),
+            |e, r| {
+                if let Ok(dias) = r {
+                    e.con_ui(|ui| {
+                        ui.global::<AjustesUi<'_>>()
+                            .set_retencion(codigo_retencion(dias));
+                    });
+                }
+            },
+        );
+    }
+
+    /// Fija cuánto se guarda el registro: poda ya lo que sobre.
+    fn cambiar_retencion(&self, codigo: i32) {
+        let Some(dias) = usize::try_from(codigo)
+            .ok()
+            .and_then(|i| RETENCIONES_DIAS.get(i).copied())
+        else {
+            return;
+        };
+        let diarios = self.app.config().carpeta_diarios.clone();
+        let idioma = self.idioma;
+        self.con_ui(|ui| ui.global::<AjustesUi<'_>>().set_retencion(codigo));
+        self.encargar(
+            move || {
+                Historial::para_diarios(diarios.as_deref())
+                    .and_then(|h| h.fijar_retencion_dias(dias))
+                    .map_err(|e| e.to_string())
+            },
+            move |e, r| {
+                let nota: SharedString = match &r {
+                    Ok(n) => textos::retencion_podadas(*n, idioma).into(),
+                    Err(m) => textos::retencion_fallo(m, idioma).into(),
+                };
+                e.con_ui(|ui| ui.global::<AjustesUi<'_>>().set_nota_registro(nota));
+                if r.is_err() {
+                    e.leer_retencion();
+                }
+            },
+        );
+    }
+
+    /// «Añadir carpeta…»: la elige con el diálogo y la hace favorita.
+    fn anadir_favorito(&self) {
+        let ui = self.ui.clone();
+        (self.elegir)(
+            Dialogo::Destino,
+            Box::new(move |rutas| {
+                let Some(d) = rutas.and_then(|r| r.into_iter().next()) else {
+                    return;
+                };
+                let anadir = move |_: VentanaPrincipal| {
+                    if let Some(e) = actual() {
+                        e.anadir_ruta_favorita(d);
+                    }
+                };
+                match ui.upgrade() {
+                    Some(v) => anadir(v),
+                    None => {
+                        let _ = ui.upgrade_in_event_loop(anadir);
+                    }
+                }
+            }),
+        );
+    }
+    // --- fin R7 ---
 
     // --- Perfiles ---
 
@@ -861,7 +1084,11 @@ impl Estado {
         if texto.is_empty() {
             return;
         }
-        let ruta = PathBuf::from(texto);
+        self.anadir_ruta_favorita(PathBuf::from(texto));
+    }
+
+    /// Añade `ruta` a los favoritos si no está (R7: también desde Ajustes).
+    fn anadir_ruta_favorita(&self, ruta: PathBuf) {
         if self
             .ajustes
             .borrow()

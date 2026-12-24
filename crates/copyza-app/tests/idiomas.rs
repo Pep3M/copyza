@@ -545,8 +545,22 @@ fn la_ventana_en_ingles_no_tiene_espanol() {
     ui.invoke_abrir_ajustes();
     comun::uno(&ui, "Settings", AccessibleRole::Groupbox);
     comun::uno(&ui, "Language: English", AccessibleRole::Button);
-    pulsar(&ui, "New profile");
-    revisar(&ui, "ajustes", &mut vistas);
+    // --- R7: cada sección de la pestaña Ajustes ---
+    for s in [
+        "General",
+        "Copy",
+        "Small files",
+        "Profiles",
+        "Favorite destinations",
+        "Copy log",
+    ] {
+        comun::uno(&ui, s, AccessibleRole::Tab).invoke_accessible_default_action();
+        if s == "Profiles" {
+            pulsar(&ui, "New profile");
+        }
+        revisar(&ui, &format!("ajustes: {s}"), &mut vistas);
+    }
+    // --- fin R7 ---
     pulsar(&ui, "Close the settings");
 
     // Registro: lista y detalle.

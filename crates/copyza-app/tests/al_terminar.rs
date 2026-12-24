@@ -552,3 +552,34 @@ fn con_nada_la_bandeja_no_notifica_el_fin_de_esa_copia() {
     assert_eq!(notificadas.len(), 1, "{notificadas:?}");
     assert!(notificadas[0].contains("destino2"), "{notificadas:?}");
 }
+
+// --- R7: «cuando terminen todas» de los Ajustes ---
+#[test]
+fn lo_de_los_ajustes_vale_en_cada_tanda_nueva_y_se_puede_cancelar() {
+    let mut g = gestor(AlTerminar::Notificar);
+    let mut c = Copias::nuevas();
+    // Con una copia en marcha, el cambio no toca la tanda que va.
+    c.interna(A).mirar(&mut g);
+    g.fijar_por_defecto(AlTerminar::Nada, AccionEquipo::Apagar);
+    assert_eq!(g.vista().equipo, AccionEquipo::Nada);
+    assert_eq!(g.accion(A), AlTerminar::Notificar);
+    c.bien(A).mirar(&mut g);
+    assert!(!g.contando());
+    // La tanda siguiente empieza con «apagar» y su cuenta atrás.
+    c.interna(B).mirar(&mut g);
+    assert_eq!(g.vista().equipo, AccionEquipo::Apagar);
+    assert_eq!(g.accion(B), AlTerminar::Nada);
+    let ordenes = c.bien(B).mirar(&mut g);
+    assert!(matches!(ordenes.as_slice(), [Orden::Notificar(n)]
+        if n.cuerpo.contains("se apagará en 60 s")));
+    g.cancelar_cuenta();
+    assert_eq!(segundos(&mut g, 200), []);
+    // Cancelada, la siguiente tanda vuelve a empezar con lo de los Ajustes,
+    // y elegir «Nada» en el panel la deja sin apagar.
+    c.interna(C).mirar(&mut g);
+    assert_eq!(g.vista().equipo, AccionEquipo::Apagar);
+    g.elegir_equipo(AccionEquipo::Nada);
+    c.bien(C).mirar(&mut g);
+    assert_eq!(segundos(&mut g, 200), []);
+}
+// --- fin R7 ---

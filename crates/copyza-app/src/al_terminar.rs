@@ -34,6 +34,9 @@
 //! - La elección vale **una vez** y no se guarda: tras hacerlo, cancelarlo o
 //!   descartarlo, vuelve a «Nada». Así una copia de otro día no apaga el equipo
 //!   por sorpresa.
+//! - **R7:** los Ajustes pueden fijar «cuando terminen todas» de partida: el
+//!   panel lo toma al empezar cada tanda de copias (cuando no queda ninguna
+//!   sin terminar y sale una nueva), con la misma cuenta atrás cancelable.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -172,6 +175,8 @@ pub struct Gestor {
     equipo: AccionEquipo,
     cuenta: Option<u32>,
     aviso: String,
+    // --- R7: lo de los Ajustes para cada tanda nueva ---
+    equipo_por_defecto: AccionEquipo,
 }
 
 impl Gestor {
@@ -186,15 +191,31 @@ impl Gestor {
             equipo: AccionEquipo::Nada,
             cuenta: None,
             aviso: String::new(),
+            equipo_por_defecto: AccionEquipo::Nada,
         }
     }
+
+    // --- R7: los Ajustes, en caliente ---
+    /// Cambia lo de los Ajustes: `accion`, para las copias que aún no ha
+    /// visto; `equipo`, para la próxima tanda (la que va sigue con lo suyo).
+    pub fn fijar_por_defecto(&mut self, accion: AlTerminar, equipo: AccionEquipo) {
+        self.por_defecto = accion;
+        self.equipo_por_defecto = equipo;
+    }
+    // --- fin R7 ---
 
     /// Mira una instantánea del puente y dice qué hay que hacer ya.
     pub fn observar(&mut self, inst: &Instantanea) -> Vec<Orden> {
         let mut ordenes = Vec::new();
         self.tareas.retain(|t| inst.tarea(t.id).is_some());
+        // --- R7 ---
+        let habia_activas = self.hay_activas();
         for t in &inst.tareas {
             self.seguir(t, &mut ordenes);
+        }
+        // --- R7: empieza una tanda: lo de los Ajustes, si no hay elección ---
+        if !habia_activas && self.hay_activas() && self.equipo == AccionEquipo::Nada {
+            self.equipo = self.equipo_por_defecto;
         }
         self.expulsar_libres(&mut ordenes);
         if self.hay_activas() {
@@ -538,6 +559,13 @@ pub fn conectar(
         pintada: RefCell::default(),
     });
     PANEL.with(|p| *p.borrow_mut() = Rc::downgrade(&panel));
+    // --- R7: lo de los Ajustes de partida (se conectan antes) ---
+    if let Some(a) = crate::ajustes::ajustes_actuales() {
+        panel
+            .gestor
+            .borrow_mut()
+            .fijar_por_defecto(por_defecto, equipo_de(a.al_terminar_todas));
+    }
 
     let p = Rc::clone(&panel);
     ui.on_al_terminar_tarea(move |id, opcion| {
@@ -585,6 +613,25 @@ pub fn observar(ui: &VentanaPrincipal, inst: &Instantanea) {
 pub fn accion(id: IdTarea) -> Option<AlTerminar> {
     panel().map(|p| p.gestor.borrow().accion(id))
 }
+
+// --- R7: los Ajustes, en caliente ---
+/// Lo que dicen los Ajustes de «al terminar»: vale para las copias nuevas y
+/// la próxima tanda. Sin el panel conectado no hace nada.
+pub fn fijar_por_defecto(accion: AlTerminar, equipo: AccionEquipo) {
+    if let Some(p) = panel() {
+        p.cambiar(|g| g.fijar_por_defecto(accion, equipo));
+    }
+}
+
+/// El de los Ajustes para «cuando terminen todas».
+pub fn equipo_de(a: copyza_vista::AlTerminarTodas) -> AccionEquipo {
+    match a {
+        copyza_vista::AlTerminarTodas::Nada => AccionEquipo::Nada,
+        copyza_vista::AlTerminarTodas::Suspender => AccionEquipo::Suspender,
+        copyza_vista::AlTerminarTodas::Apagar => AccionEquipo::Apagar,
+    }
+}
+// --- fin R7 ---
 
 fn panel() -> Option<Rc<Panel>> {
     PANEL.with(|p| p.borrow().upgrade())

@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Panel de ajustes (fase3 §7.J; se abre con Ctrl+, o con «Ajustes»): lo
-// general (tema, movimiento, cómo se abre cada copia, conflictos y «al terminar»),
-// los perfiles de copia (ui/perfiles.slint) y los destinos favoritos. Los
-// datos y las órdenes van por `AjustesUi`, `PerfilesUi` y `DestinosUi`, que
-// conecta src/ajustes.rs. Cada cambio se guarda en el acto en ajustes.json.
+// Pestaña Ajustes (fase3-rediseno §1 y §2.7, paquete R7; antes, el panel del
+// paquete J). Una columna de secciones y, a la derecha, filas «etiqueta y
+// ayuda | control». Solo salen las opciones que el programa cumple de
+// verdad; si una vale solo para las copias nuevas, su fila lo dice. Los datos
+// y las órdenes van por `AjustesUi`, `PerfilesUi` y `DestinosUi`, que conecta
+// src/ajustes.rs. Cada cambio se guarda solo en ajustes.json (la retención,
+// en el propio historial).
 //
-// Sin diálogos modales: el panel es parte de la ventana, como el historial.
+// Sin diálogos modales: la pestaña es parte de la ventana, como el registro.
 
 import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Ficha, DestinosUi } from "destinos.slint";
-import { EditorPerfiles, CasillaAjuste, CampoAjuste, Etiqueta } from "perfiles.slint";
+import { EditorPerfiles, CampoAjuste } from "perfiles.slint";
 
 export global AjustesUi {
     in-out property <bool> abierto: false;
@@ -31,18 +33,269 @@ export global AjustesUi {
     in-out property <int> idioma: 0;
     // Algo de lo general cambió: guardarlo y aplicarlo.
     callback cambiado();
+    // --- R7: pestaña Ajustes ---
+    // Sección a la vista: 0 General, 1 Copia, 2 Ficheros pequeños,
+    // 3 Perfiles, 4 Destinos favoritos, 5 Registro.
+    in-out property <int> seccion: 0;
+    // Cuando terminen todas: 0 nada, 1 suspender, 2 apagar.
+    in-out property <int> al-terminar-todas: 0;
+    // 0 ninguna, 1 normal, 2 completa.
+    in-out property <int> verificacion: 1;
+    // Orden de la cola: 0 por peso, 1 como en el origen.
+    in-out property <int> orden: 0;
+    in-out property <bool> manifiesto: false;
+    // Límite en MB/s (vacío: sin límite) y umbral de pequeños en MiB, tal
+    // como se escriben; los lee Rust.
+    in-out property <string> limite;
+    in-out property <string> umbral;
+    in property <string> aviso-limite;
+    in property <string> aviso-umbral;
+    // Cuánto se guarda el registro: 0 30 días, 1 90 días, 2 un año,
+    // 3 siempre; -1, otro valor o aún sin leer.
+    in-out property <int> retencion: -1;
+    in property <string> nota-registro;
+    callback editar-limite(string);
+    callback editar-umbral(string);
+    callback cambiar-retencion(int);
+    callback anadir-favorito();
+    // --- fin R7 ---
 }
 
-// Título de una sección del panel.
-component Seccion inherits Text {
-    color: Tema.texto;
+// --- R7: piezas de la pestaña ---
+
+// Texto pequeño de ayuda o de nota; vacío, no ocupa.
+component Ayuda inherits Text {
+    color: Tema.texto-secundario;
     font-family: Tema.familia;
-    font-size: Tema.texto-grande;
-    font-weight: Tema.peso-semi;
+    font-size: Tema.texto-pequeno;
+    wrap: word-wrap;
     accessible-role: none;
 }
 
-// Un favorito en el panel: su nombre se puede cambiar y se puede quitar.
+// Una fila: la etiqueta y su ayuda a la izquierda, el control a la derecha.
+// `nota` dice cuándo vale («Para las copias nuevas»).
+component Fila {
+    in property <string> etiqueta;
+    in property <string> ayuda;
+    in property <string> nota;
+
+    HorizontalLayout {
+        spacing: Tema.e4;
+        padding-top: Tema.e2;
+        padding-bottom: Tema.e2;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            spacing: 2px;
+            alignment: start;
+            Text {
+                text: root.etiqueta;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                font-weight: Tema.peso-semi;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            if root.ayuda != "": Ayuda { text: root.ayuda; }
+            if root.nota != "": Ayuda {
+                text: root.nota;
+                font-italic: true;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            alignment: center;
+            @children
+        }
+    }
+}
+
+// Interruptor de encendido y apagado, con su nombre (el de la fila).
+component Interruptor {
+    in property <string> nombre;
+    in property <string> descripcion;
+    in-out property <bool> encendido: false;
+    callback cambiado(bool);
+
+    width: 40px;
+    height: 24px;
+    accessible-role: switch;
+    accessible-label: nombre;
+    accessible-description: descripcion;
+    accessible-checkable: true;
+    accessible-checked: encendido;
+    accessible-action-default => {
+        encendido = !encendido;
+        cambiado(encendido);
+    }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.encendido = !root.encendido;
+                root.cambiado(root.encendido);
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: self.height / 2;
+            background: root.encendido ? Tema.acento : Tema.pista;
+            border-width: foco.has-focus ? 2px : 1px;
+            border-color: foco.has-focus ? Tema.foco : Tema.borde-control;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                x: root.encendido ? parent.width - self.width - 3px : 3px;
+                border-radius: 9px;
+                background: root.encendido ? Tema.sobre-acento : Tema.texto-secundario;
+                animate x { duration: Tema.rapido; }
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                foco.focus();
+                root.encendido = !root.encendido;
+                root.cambiado(root.encendido);
+            }
+        }
+    }
+}
+
+// Un número con su unidad («MB/s»), y su aviso si no se entiende.
+component Numero {
+    in property <string> nombre;
+    in property <string> indicacion;
+    in property <string> unidad;
+    in property <string> aviso;
+    in-out property <string> texto;
+    callback editado(string);
+
+    VerticalLayout {
+        spacing: Tema.e1;
+        HorizontalLayout {
+            spacing: Tema.e2;
+            CampoAjuste {
+                nombre: root.nombre;
+                indicacion: root.indicacion;
+                texto <=> root.texto;
+                max-width: 140px;
+                editado(t) => { root.editado(t); }
+            }
+            Text {
+                text: root.unidad;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+        if root.aviso != "": AvisoEnLinea {
+            tipo: TipoAvisoUi.aviso;
+            texto: root.aviso;
+        }
+    }
+}
+
+// Una sección de la columna izquierda.
+component BotonSeccion {
+    in property <string> texto;
+    in property <int> indice;
+    in property <int> cuenta;
+    in property <bool> activa;
+    callback pulsada();
+    callback vecina(int);
+
+    height: 32px;
+    accessible-role: tab;
+    accessible-label: texto;
+    accessible-item-selectable: true;
+    accessible-item-selected: activa;
+    accessible-item-index: indice;
+    accessible-item-count: cuenta;
+    accessible-action-default => { root.pulsada(); }
+    forward-focus: foco;
+
+    foco := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.pulsada();
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                root.vecina(-1);
+                return accept;
+            }
+            if (e.text == Key.DownArrow) {
+                root.vecina(1);
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tema.radio-pequeno + 2px;
+            background: root.activa || area.has-hover ? Tema.superficie-encima : transparent;
+            border-width: foco.has-focus ? 2px : 0px;
+            border-color: Tema.foco;
+            HorizontalLayout {
+                padding-left: Tema.e3;
+                padding-right: Tema.e2;
+                Text {
+                    text: root.texto;
+                    color: root.activa ? Tema.texto : Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    font-weight: root.activa ? Tema.peso-semi : Tema.peso-normal;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { foco.focus(); root.pulsada(); }
+        }
+    }
+}
+
+// Cabecera de la sección de la derecha: el nombre y la introducción.
+component CabeceraSeccion {
+    in property <string> titulo;
+    in property <string> intro;
+
+    VerticalLayout {
+        spacing: Tema.e1;
+        padding-bottom: Tema.e2;
+        Text {
+            text: root.titulo;
+            color: Tema.texto;
+            font-family: Tema.familia;
+            font-size: Tema.texto-grande;
+            font-weight: Tema.peso-semi;
+            accessible-role: none;
+        }
+        if root.intro != "": Text {
+            text: root.intro;
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+    }
+}
+// --- fin R7 ---
+
+// Un favorito en los ajustes: su nombre se puede cambiar y se puede quitar.
 component FilaFavoritoAjustes {
     in property <string> nombre;
     in property <string> ruta;
@@ -99,6 +352,12 @@ export component PanelAjustes {
     accessible-role: groupbox;
     accessible-label: @tr("Ajustes");
 
+    // --- R7 ---
+    property <int> secciones: 6;
+    function ir-a(n: int) {
+        AjustesUi.seccion = Math.mod(n + root.secciones, root.secciones);
+    }
+
     Rectangle {
         background: Tema.superficie;
         border-radius: Tema.radio-grande;
@@ -118,8 +377,21 @@ export component PanelAjustes {
                     font-size: Tema.texto-grande;
                     font-weight: Tema.peso-semi;
                     vertical-alignment: center;
-                    horizontal-stretch: 1;
                     accessible-role: none;
+                }
+                // --- R7 ---
+                Text {
+                    text: @tr("Los cambios se guardan solos y valen desde ya");
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    accessible-role: text;
+                    accessible-label: self.text;
                 }
                 BotonIcono {
                     icono: "✕";
@@ -133,190 +405,441 @@ export component PanelAjustes {
                 texto: AjustesUi.aviso;
             }
 
-            ScrollView {
+            HorizontalLayout {
                 vertical-stretch: 1;
-                content-width: self.visible-width;
+                spacing: Tema.e4;
+
+                // --- R7: la columna de secciones ---
                 VerticalLayout {
-                    width: parent.width;
-                    spacing: Tema.e2;
+                    width: 168px;
+                    spacing: 2px;
                     alignment: start;
+                    accessible-role: tab-list;
+                    accessible-label: @tr("Secciones de los ajustes");
+                    BotonSeccion {
+                        texto: @tr("General");
+                        indice: 0;
+                        cuenta: root.secciones;
+                        activa: AjustesUi.seccion == 0;
+                        pulsada => { root.ir-a(0); }
+                        vecina(p) => { root.ir-a(0 + p); }
+                    }
+                    BotonSeccion {
+                        texto: @tr("Copia");
+                        indice: 1;
+                        cuenta: root.secciones;
+                        activa: AjustesUi.seccion == 1;
+                        pulsada => { root.ir-a(1); }
+                        vecina(p) => { root.ir-a(1 + p); }
+                    }
+                    BotonSeccion {
+                        texto: @tr("Ficheros pequeños");
+                        indice: 2;
+                        cuenta: root.secciones;
+                        activa: AjustesUi.seccion == 2;
+                        pulsada => { root.ir-a(2); }
+                        vecina(p) => { root.ir-a(2 + p); }
+                    }
+                    BotonSeccion {
+                        texto: @tr("Perfiles");
+                        indice: 3;
+                        cuenta: root.secciones;
+                        activa: AjustesUi.seccion == 3;
+                        pulsada => { root.ir-a(3); }
+                        vecina(p) => { root.ir-a(3 + p); }
+                    }
+                    BotonSeccion {
+                        texto: @tr("Destinos favoritos");
+                        indice: 4;
+                        cuenta: root.secciones;
+                        activa: AjustesUi.seccion == 4;
+                        pulsada => { root.ir-a(4); }
+                        vecina(p) => { root.ir-a(4 + p); }
+                    }
+                    // «Registro de copias» y no «Registro»: así no se confunde
+                    // con la pestaña Registro de arriba.
+                    BotonSeccion {
+                        texto: @tr("Registro de copias");
+                        indice: 5;
+                        cuenta: root.secciones;
+                        activa: AjustesUi.seccion == 5;
+                        pulsada => { root.ir-a(5); }
+                        vecina(p) => { root.ir-a(5 + p); }
+                    }
+                }
 
-                    // --- General ---
-                    Seccion { text: @tr("General"); }
-                    Etiqueta { text: @tr("Tema"); }
-                    FlexboxLayout {
-                        spacing: Tema.e1;
-                        Ficha {
-                            texto: @tr("El del sistema");
-                            nombre: @tr("Tema: el del sistema");
-                            elegida: AjustesUi.tema == 0;
-                            pulsado => { AjustesUi.tema = 0; AjustesUi.cambiado(); }
-                        }
-                        Ficha {
-                            texto: @tr("Claro");
-                            nombre: @tr("Tema: claro");
-                            elegida: AjustesUi.tema == 1;
-                            pulsado => { AjustesUi.tema = 1; AjustesUi.cambiado(); }
-                        }
-                        Ficha {
-                            texto: @tr("Oscuro");
-                            nombre: @tr("Tema: oscuro");
-                            elegida: AjustesUi.tema == 2;
-                            pulsado => { AjustesUi.tema = 2; AjustesUi.cambiado(); }
-                        }
-                    }
-                    // --- K: idioma ---
-                    Etiqueta { text: @tr("Idioma"); }
-                    FlexboxLayout {
-                        spacing: Tema.e1;
-                        Ficha {
-                            texto: @tr("El del sistema");
-                            nombre: @tr("Idioma: el del sistema");
-                            elegida: AjustesUi.idioma == 0;
-                            pulsado => { AjustesUi.idioma = 0; AjustesUi.cambiado(); }
-                        }
-                        Ficha {
-                            texto: @tr("Español");
-                            nombre: @tr("Idioma: español");
-                            elegida: AjustesUi.idioma == 1;
-                            pulsado => { AjustesUi.idioma = 1; AjustesUi.cambiado(); }
-                        }
-                        Ficha {
-                            texto: @tr("Inglés");
-                            nombre: @tr("Idioma: inglés");
-                            elegida: AjustesUi.idioma == 2;
-                            pulsado => { AjustesUi.idioma = 2; AjustesUi.cambiado(); }
-                        }
-                    }
-                    Text {
-                        text: @tr("El idioma cambia desde el próximo arranque.");
-                        color: Tema.texto-secundario;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-pequeno;
-                        wrap: word-wrap;
-                        accessible-role: text;
-                        accessible-label: self.text;
-                    }
-                    // --- fin K ---
-                    CasillaAjuste {
-                        texto: @tr("Reducir el movimiento");
-                        marcada <=> AjustesUi.reducir-movimiento;
-                        cambiada => { AjustesUi.cambiado(); }
-                    }
+                ScrollView {
+                    horizontal-stretch: 1;
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        width: parent.width;
+                        alignment: start;
+                        accessible-role: tab-panel;
+                        accessible-label: @tr("Sección de los ajustes");
 
-                    // --- R3: «Cada copia nueva se abre» ---
-                    Etiqueta { text: @tr("Cada copia nueva se abre"); }
-                    FlexboxLayout {
-                        spacing: Tema.e1;
-                        Ficha {
-                            texto: @tr("Simple");
-                            nombre: @tr("Se abre: simple");
-                            elegida: AjustesUi.apertura == 0;
-                            pulsado => { AjustesUi.apertura = 0; AjustesUi.cambiado(); }
+                        // --- General ---
+                        if AjustesUi.seccion == 0: VerticalLayout {
+                            CabeceraSeccion {
+                                titulo: @tr("General");
+                                intro: @tr("Cómo se ve Copyza.");
+                            }
+                            Fila {
+                                etiqueta: @tr("Tema");
+                                ayuda: @tr("El del sistema sigue al modo claro u oscuro del escritorio.");
+                                FlexboxLayout {
+                                    spacing: Tema.e1;
+                                    Ficha {
+                                        texto: @tr("El del sistema");
+                                        nombre: @tr("Tema: el del sistema");
+                                        elegida: AjustesUi.tema == 0;
+                                        pulsado => { AjustesUi.tema = 0; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Claro");
+                                        nombre: @tr("Tema: claro");
+                                        elegida: AjustesUi.tema == 1;
+                                        pulsado => { AjustesUi.tema = 1; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Oscuro");
+                                        nombre: @tr("Tema: oscuro");
+                                        elegida: AjustesUi.tema == 2;
+                                        pulsado => { AjustesUi.tema = 2; AjustesUi.cambiado(); }
+                                    }
+                                }
+                            }
+                            // --- K: idioma ---
+                            Fila {
+                                etiqueta: @tr("Idioma");
+                                nota: @tr("El idioma cambia desde el próximo arranque.");
+                                FlexboxLayout {
+                                    spacing: Tema.e1;
+                                    Ficha {
+                                        texto: @tr("El del sistema");
+                                        nombre: @tr("Idioma: el del sistema");
+                                        elegida: AjustesUi.idioma == 0;
+                                        pulsado => { AjustesUi.idioma = 0; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Español");
+                                        nombre: @tr("Idioma: español");
+                                        elegida: AjustesUi.idioma == 1;
+                                        pulsado => { AjustesUi.idioma = 1; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Inglés");
+                                        nombre: @tr("Idioma: inglés");
+                                        elegida: AjustesUi.idioma == 2;
+                                        pulsado => { AjustesUi.idioma = 2; AjustesUi.cambiado(); }
+                                    }
+                                }
+                            }
+                            // --- R3: «Cada copia nueva se abre» ---
+                            Fila {
+                                etiqueta: @tr("Cada copia nueva se abre");
+                                ayuda: @tr("Cada copia se despliega o se pliega luego por separado.");
+                                FlexboxLayout {
+                                    spacing: Tema.e1;
+                                    Ficha {
+                                        texto: @tr("Simple");
+                                        nombre: @tr("Se abre: simple");
+                                        elegida: AjustesUi.apertura == 0;
+                                        pulsado => { AjustesUi.apertura = 0; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Con gráfica");
+                                        nombre: @tr("Se abre: con gráfica");
+                                        elegida: AjustesUi.apertura == 1;
+                                        pulsado => { AjustesUi.apertura = 1; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Con gráfica y cola");
+                                        nombre: @tr("Se abre: con gráfica y cola");
+                                        elegida: AjustesUi.apertura == 2;
+                                        pulsado => { AjustesUi.apertura = 2; AjustesUi.cambiado(); }
+                                    }
+                                }
+                            }
+                            Fila {
+                                etiqueta: @tr("Reducir el movimiento");
+                                ayuda: @tr("Quita las animaciones. Si el sistema lo pide, se quitan aunque esté apagado.");
+                                Interruptor {
+                                    nombre: @tr("Reducir el movimiento");
+                                    encendido <=> AjustesUi.reducir-movimiento;
+                                    cambiado => { AjustesUi.cambiado(); }
+                                }
+                            }
                         }
-                        Ficha {
-                            texto: @tr("Con gráfica");
-                            nombre: @tr("Se abre: con gráfica");
-                            elegida: AjustesUi.apertura == 1;
-                            pulsado => { AjustesUi.apertura = 1; AjustesUi.cambiado(); }
-                        }
-                        Ficha {
-                            texto: @tr("Con gráfica y cola");
-                            nombre: @tr("Se abre: con gráfica y cola");
-                            elegida: AjustesUi.apertura == 2;
-                            pulsado => { AjustesUi.apertura = 2; AjustesUi.cambiado(); }
-                        }
-                    }
-                    // --- fin R3 ---
 
-                    Etiqueta { text: @tr("Si el destino existe y es distinto"); }
-                    FlexboxLayout {
-                        spacing: Tema.e1;
-                        Ficha {
-                            texto: @tr("Preguntar");
-                            nombre: @tr("Conflictos: preguntar");
-                            elegida: AjustesUi.conflictos == 0;
-                            pulsado => { AjustesUi.conflictos = 0; AjustesUi.cambiado(); }
+                        // --- Copia ---
+                        if AjustesUi.seccion == 1: VerticalLayout {
+                            CabeceraSeccion {
+                                titulo: @tr("Copia");
+                                intro: @tr("Lo que hace cada copia nueva. Un perfil puede cambiar la verificación, los conflictos, el límite, el manifiesto y «al terminar».");
+                            }
+                            Fila {
+                                etiqueta: @tr("Si el destino existe y es distinto");
+                                ayuda: @tr("Si es idéntico, se salta siempre sin preguntar.");
+                                nota: @tr("Desde la copia siguiente.");
+                                FlexboxLayout {
+                                    spacing: Tema.e1;
+                                    Ficha {
+                                        texto: @tr("Preguntar");
+                                        nombre: @tr("Conflictos: preguntar");
+                                        elegida: AjustesUi.conflictos == 0;
+                                        pulsado => { AjustesUi.conflictos = 0; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Saltar");
+                                        nombre: @tr("Conflictos: saltar");
+                                        elegida: AjustesUi.conflictos == 1;
+                                        pulsado => { AjustesUi.conflictos = 1; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Reemplazar");
+                                        nombre: @tr("Conflictos: reemplazar");
+                                        elegida: AjustesUi.conflictos == 2;
+                                        pulsado => { AjustesUi.conflictos = 2; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Si es más nuevo");
+                                        nombre: @tr("Conflictos: reemplazar si es más nuevo");
+                                        elegida: AjustesUi.conflictos == 3;
+                                        pulsado => { AjustesUi.conflictos = 3; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Conservar ambos");
+                                        nombre: @tr("Conflictos: conservar ambos");
+                                        elegida: AjustesUi.conflictos == 4;
+                                        pulsado => { AjustesUi.conflictos = 4; AjustesUi.cambiado(); }
+                                    }
+                                }
+                            }
+                            Fila {
+                                etiqueta: @tr("Verificación");
+                                ayuda: @tr("Normal calcula la huella del origen al leerlo y relee el destino sin caché para compararla. Completa relee también los clonados. Ninguna no relee nada: más rápida.");
+                                nota: @tr("Desde la copia siguiente.");
+                                FlexboxLayout {
+                                    spacing: Tema.e1;
+                                    Ficha {
+                                        texto: @tr("Ninguna");
+                                        nombre: @tr("Verificación de las copias: ninguna");
+                                        elegida: AjustesUi.verificacion == 0;
+                                        pulsado => { AjustesUi.verificacion = 0; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Normal");
+                                        nombre: @tr("Verificación de las copias: normal");
+                                        elegida: AjustesUi.verificacion == 1;
+                                        pulsado => { AjustesUi.verificacion = 1; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Completa");
+                                        nombre: @tr("Verificación de las copias: completa");
+                                        elegida: AjustesUi.verificacion == 2;
+                                        pulsado => { AjustesUi.verificacion = 2; AjustesUi.cambiado(); }
+                                    }
+                                }
+                            }
+                            Fila {
+                                etiqueta: @tr("Orden de la cola");
+                                ayuda: @tr("De más pesado a más ligero da un tiempo restante fiable desde el principio. En la cola se puede reordenar a mano.");
+                                nota: @tr("Desde la copia siguiente.");
+                                FlexboxLayout {
+                                    spacing: Tema.e1;
+                                    Ficha {
+                                        texto: @tr("Por peso, mayor primero");
+                                        nombre: @tr("Orden de la cola: por peso, mayor primero");
+                                        elegida: AjustesUi.orden == 0;
+                                        pulsado => { AjustesUi.orden = 0; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Como en el origen");
+                                        nombre: @tr("Orden de la cola: como en el origen");
+                                        elegida: AjustesUi.orden == 1;
+                                        pulsado => { AjustesUi.orden = 1; AjustesUi.cambiado(); }
+                                    }
+                                }
+                            }
+                            Fila {
+                                etiqueta: @tr("Límite de velocidad");
+                                ayuda: @tr("Vacío: sin límite. Útil para no saturar la red o el disco.");
+                                nota: @tr("Vale ya, también para las copias en marcha (salvo las que llevan el límite de su perfil).");
+                                Numero {
+                                    nombre: @tr("Límite de velocidad de las copias, en MB/s");
+                                    indicacion: @tr("Sin límite");
+                                    unidad: "MB/s";
+                                    aviso: AjustesUi.aviso-limite;
+                                    texto <=> AjustesUi.limite;
+                                    editado(t) => { AjustesUi.editar-limite(t); }
+                                }
+                            }
+                            Fila {
+                                etiqueta: @tr("Al terminar cada copia");
+                                nota: @tr("Desde la copia siguiente. Las que ya van se cambian en «Al terminar…».");
+                                FlexboxLayout {
+                                    spacing: Tema.e1;
+                                    Ficha {
+                                        texto: @tr("Nada");
+                                        nombre: @tr("Al terminar cada copia: nada");
+                                        elegida: AjustesUi.al-terminar == 0;
+                                        pulsado => { AjustesUi.al-terminar = 0; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Notificar");
+                                        nombre: @tr("Al terminar cada copia: notificar");
+                                        elegida: AjustesUi.al-terminar == 1;
+                                        pulsado => { AjustesUi.al-terminar = 1; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Expulsar el disco");
+                                        nombre: @tr("Al terminar cada copia: expulsar el disco");
+                                        elegida: AjustesUi.al-terminar == 2;
+                                        pulsado => { AjustesUi.al-terminar = 2; AjustesUi.cambiado(); }
+                                    }
+                                }
+                            }
+                            Fila {
+                                etiqueta: @tr("Cuando terminen todas");
+                                ayuda: @tr("Espera a que no quede ninguna copia, avisa 60 s antes y se puede cancelar. No ocurre si alguna termina con errores.");
+                                nota: @tr("Desde la próxima tanda de copias. Para la que va, en «Al terminar…».");
+                                FlexboxLayout {
+                                    spacing: Tema.e1;
+                                    Ficha {
+                                        texto: @tr("Nada");
+                                        nombre: @tr("Cada tanda, cuando terminen todas: nada");
+                                        elegida: AjustesUi.al-terminar-todas == 0;
+                                        pulsado => { AjustesUi.al-terminar-todas = 0; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Suspender");
+                                        nombre: @tr("Cada tanda, cuando terminen todas: suspender el equipo");
+                                        elegida: AjustesUi.al-terminar-todas == 1;
+                                        pulsado => { AjustesUi.al-terminar-todas = 1; AjustesUi.cambiado(); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Apagar");
+                                        nombre: @tr("Cada tanda, cuando terminen todas: apagar el equipo");
+                                        elegida: AjustesUi.al-terminar-todas == 2;
+                                        pulsado => { AjustesUi.al-terminar-todas = 2; AjustesUi.cambiado(); }
+                                    }
+                                }
+                            }
                         }
-                        Ficha {
-                            texto: @tr("Saltar");
-                            nombre: @tr("Conflictos: saltar");
-                            elegida: AjustesUi.conflictos == 1;
-                            pulsado => { AjustesUi.conflictos = 1; AjustesUi.cambiado(); }
-                        }
-                        Ficha {
-                            texto: @tr("Reemplazar");
-                            nombre: @tr("Conflictos: reemplazar");
-                            elegida: AjustesUi.conflictos == 2;
-                            pulsado => { AjustesUi.conflictos = 2; AjustesUi.cambiado(); }
-                        }
-                        Ficha {
-                            texto: @tr("Si es más nuevo");
-                            nombre: @tr("Conflictos: reemplazar si es más nuevo");
-                            elegida: AjustesUi.conflictos == 3;
-                            pulsado => { AjustesUi.conflictos = 3; AjustesUi.cambiado(); }
-                        }
-                        Ficha {
-                            texto: @tr("Conservar ambos");
-                            nombre: @tr("Conflictos: conservar ambos");
-                            elegida: AjustesUi.conflictos == 4;
-                            pulsado => { AjustesUi.conflictos = 4; AjustesUi.cambiado(); }
-                        }
-                    }
 
-                    Etiqueta { text: @tr("Al terminar cada copia"); }
-                    FlexboxLayout {
-                        spacing: Tema.e1;
-                        Ficha {
-                            texto: @tr("Nada");
-                            nombre: @tr("Al terminar cada copia: nada");
-                            elegida: AjustesUi.al-terminar == 0;
-                            pulsado => { AjustesUi.al-terminar = 0; AjustesUi.cambiado(); }
+                        // --- Ficheros pequeños ---
+                        if AjustesUi.seccion == 2: VerticalLayout {
+                            CabeceraSeccion {
+                                titulo: @tr("Ficheros pequeños");
+                                intro: @tr("Los ficheros pequeños cuestan más por lo que abren y cierran que por lo que pesan. Copyza los junta en un grupo y los copia por lotes, a la vez que los grandes.");
+                            }
+                            Fila {
+                                etiqueta: @tr("Cuenta como pequeño por debajo de");
+                                ayuda: @tr("Por debajo de este tamaño, el fichero va al grupo. Con 0, no hay grupo. En la cola se pueden meter o sacar ficheros a mano.");
+                                nota: @tr("Desde la copia siguiente.");
+                                Numero {
+                                    nombre: @tr("Tamaño de los ficheros pequeños, en MiB");
+                                    indicacion: "1";
+                                    unidad: "MiB";
+                                    aviso: AjustesUi.aviso-umbral;
+                                    texto <=> AjustesUi.umbral;
+                                    editado(t) => { AjustesUi.editar-umbral(t); }
+                                }
+                            }
                         }
-                        Ficha {
-                            texto: @tr("Notificar");
-                            nombre: @tr("Al terminar cada copia: notificar");
-                            elegida: AjustesUi.al-terminar == 1;
-                            pulsado => { AjustesUi.al-terminar = 1; AjustesUi.cambiado(); }
-                        }
-                        Ficha {
-                            texto: @tr("Expulsar el disco");
-                            nombre: @tr("Al terminar cada copia: expulsar el disco");
-                            elegida: AjustesUi.al-terminar == 2;
-                            pulsado => { AjustesUi.al-terminar = 2; AjustesUi.cambiado(); }
-                        }
-                    }
-                    Text {
-                        text: @tr("El nivel y «al terminar» valen para las copias desde el próximo arranque; lo demás, ya.");
-                        color: Tema.texto-secundario;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-pequeno;
-                        wrap: word-wrap;
-                        accessible-role: text;
-                        accessible-label: self.text;
-                    }
 
-                    // --- Perfiles ---
-                    Seccion { text: @tr("Perfiles de copia"); }
-                    EditorPerfiles { }
+                        // --- Perfiles ---
+                        if AjustesUi.seccion == 3: VerticalLayout {
+                            spacing: Tema.e2;
+                            CabeceraSeccion {
+                                titulo: @tr("Perfiles");
+                                intro: @tr("Un perfil guarda una forma de copiar para elegirla en la nueva copia. El marcado «por defecto» se usa si no se elige otro.");
+                            }
+                            EditorPerfiles { }
+                        }
 
-                    // --- Favoritos ---
-                    Seccion { text: @tr("Destinos favoritos"); }
-                    if DestinosUi.favoritos.length == 0: Text {
-                        text: @tr("Sin favoritos. Se añaden desde la nueva copia, con «Guardar como favorito».");
-                        color: Tema.texto-secundario;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-normal;
-                        wrap: word-wrap;
-                        accessible-role: text;
-                        accessible-label: self.text;
-                    }
-                    for f[i] in DestinosUi.favoritos: FilaFavoritoAjustes {
-                        nombre: f.nombre;
-                        ruta: f.ruta;
-                        explicacion: f.explicacion;
-                        renombrar(t) => { DestinosUi.renombrar-favorito(i, t); }
-                        quitar => { DestinosUi.quitar-favorito(i); }
+                        // --- Destinos favoritos ---
+                        if AjustesUi.seccion == 4: VerticalLayout {
+                            spacing: Tema.e2;
+                            CabeceraSeccion {
+                                titulo: @tr("Destinos favoritos");
+                                intro: @tr("Salen arriba al elegir el destino de una copia nueva. También se añaden desde la nueva copia, con «Guardar como favorito».");
+                            }
+                            if DestinosUi.favoritos.length == 0: Text {
+                                text: @tr("Sin favoritos.");
+                                color: Tema.texto-secundario;
+                                font-family: Tema.familia;
+                                font-size: Tema.texto-normal;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            for f[i] in DestinosUi.favoritos: FilaFavoritoAjustes {
+                                nombre: f.nombre;
+                                ruta: f.ruta;
+                                explicacion: f.explicacion;
+                                renombrar(t) => { DestinosUi.renombrar-favorito(i, t); }
+                                quitar => { DestinosUi.quitar-favorito(i); }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                Boton {
+                                    texto: @tr("Añadir carpeta…");
+                                    nombre: @tr("Añadir una carpeta a los favoritos");
+                                    pulsado => { AjustesUi.anadir-favorito(); }
+                                }
+                            }
+                        }
+
+                        // --- Registro ---
+                        if AjustesUi.seccion == 5: VerticalLayout {
+                            CabeceraSeccion {
+                                titulo: @tr("Registro de copias");
+                                intro: @tr("Qué se guarda de cada copia para verla después en la pestaña Registro.");
+                            }
+                            Fila {
+                                etiqueta: @tr("Guardar las copias durante");
+                                ayuda: @tr("Las más antiguas se borran solas. Al acortarlo, se borran ya las que sobran.");
+                                nota: AjustesUi.nota-registro;
+                                FlexboxLayout {
+                                    spacing: Tema.e1;
+                                    Ficha {
+                                        texto: @tr("30 días");
+                                        nombre: @tr("Guardar el registro: 30 días");
+                                        elegida: AjustesUi.retencion == 0;
+                                        pulsado => { AjustesUi.cambiar-retencion(0); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("90 días");
+                                        nombre: @tr("Guardar el registro: 90 días");
+                                        elegida: AjustesUi.retencion == 1;
+                                        pulsado => { AjustesUi.cambiar-retencion(1); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("1 año");
+                                        nombre: @tr("Guardar el registro: 1 año");
+                                        elegida: AjustesUi.retencion == 2;
+                                        pulsado => { AjustesUi.cambiar-retencion(2); }
+                                    }
+                                    Ficha {
+                                        texto: @tr("Siempre");
+                                        nombre: @tr("Guardar el registro: siempre");
+                                        elegida: AjustesUi.retencion == 3;
+                                        pulsado => { AjustesUi.cambiar-retencion(3); }
+                                    }
+                                }
+                            }
+                            Fila {
+                                etiqueta: @tr("Generar un manifiesto con las huellas");
+                                ayuda: @tr("Guarda con cada copia un fichero con la huella de todo lo copiado, para comprobarla más adelante con cualquier herramienta. Cuesta algo de tiempo en copias con muchos ficheros.");
+                                nota: @tr("Desde la copia siguiente.");
+                                Interruptor {
+                                    nombre: @tr("Generar un manifiesto con las huellas");
+                                    encendido <=> AjustesUi.manifiesto;
+                                    cambiado => { AjustesUi.cambiado(); }
+                                }
+                            }
+                        }
                     }
                 }
             }

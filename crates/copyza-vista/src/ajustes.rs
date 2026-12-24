@@ -24,6 +24,8 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use copyza_core::Resolucion;
+// --- R7: opciones de copia de los ajustes ---
+use copyza_core::{Opciones, OrdenCola, Verificacion};
 use serde::{Deserialize, Serialize};
 
 use crate::formato::Idioma;
@@ -162,6 +164,23 @@ pub enum AlTerminar {
     Expulsar,
 }
 
+// --- R7: «Cuando terminen todas» (fase3-rediseno §2.7) ---
+/// Qué hacer con el equipo cuando terminen todas las copias de una tanda.
+/// Lo hace el panel «Al terminar» con su cuenta atrás cancelable; aquí solo
+/// se guarda la elección de partida de cada tanda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlTerminarTodas {
+    /// Nada.
+    #[default]
+    Nada,
+    /// Suspender el equipo.
+    Suspender,
+    /// Apagar el equipo.
+    Apagar,
+}
+// --- fin R7 ---
+
 /// Ajustes de la interfaz.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -198,6 +217,22 @@ pub struct Ajustes {
     #[serde(deserialize_with = "lista_tolerante")]
     pub favoritos: Vec<Favorito>,
     // --- fin J ---
+    // --- R7: opciones de cada copia nueva y «cuando terminen todas» ---
+    /// Qué verificar en cada copia nueva (un perfil lo cambia).
+    pub verificacion: Verificacion,
+    /// Orden de la cola de grandes.
+    pub orden_cola: OrdenCola,
+    /// Tamaño, en bytes, por debajo del cual un fichero va al grupo de
+    /// pequeños; 0, sin grupo.
+    pub umbral_pequeno: u64,
+    /// Límite de velocidad, en bytes por segundo; `None`, sin límite. Vale
+    /// también para las copias en marcha.
+    pub limite_bytes_s: Option<u64>,
+    /// Generar el manifiesto con las huellas de cada copia.
+    pub manifiesto: bool,
+    /// Qué hacer con el equipo cuando termine cada tanda de copias.
+    pub al_terminar_todas: AlTerminarTodas,
+    // --- fin R7 ---
 }
 
 impl Default for Ajustes {
@@ -216,9 +251,71 @@ impl Default for Ajustes {
             perfiles: Vec::new(),
             perfil_por_defecto: None,
             favoritos: Vec::new(),
+            // --- R7 ---
+            verificacion: Verificacion::default(),
+            orden_cola: OrdenCola::default(),
+            umbral_pequeno: Opciones::default().umbral_pequeno,
+            limite_bytes_s: None,
+            manifiesto: false,
+            al_terminar_todas: AlTerminarTodas::default(),
         }
     }
 }
+
+// --- R7: las opciones de una copia nueva ---
+impl Ajustes {
+    /// Las opciones de una copia nueva: `base` con lo de los ajustes encima
+    /// (antes del perfil, que puede cambiarlo todo). Un límite que ya trae
+    /// `base` (`COPYZA_LIMITE`) manda sobre el de los ajustes.
+    pub fn opciones(&self, base: &Opciones) -> Opciones {
+        let mut o = base.clone();
+        o.verificacion = self.verificacion;
+        o.orden_cola = self.orden_cola;
+        o.umbral_pequeno = self.umbral_pequeno;
+        if o.limite_bytes_s.is_none() {
+            o.limite_bytes_s = self.limite_bytes_s;
+        }
+        if self.manifiesto {
+            o.eventos_por_fichero = true;
+            o.calcular_huellas = true;
+        }
+        o
+    }
+}
+
+/// El umbral de pequeños para la interfaz, en MiB («1», «0,5»).
+pub fn umbral_mib(bytes: u64, idioma: Idioma) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    let mib = bytes as f64 / 1_048_576.0;
+    let mut t = format!("{mib:.3}");
+    while t.ends_with('0') {
+        t.pop();
+    }
+    if t.ends_with('.') {
+        t.pop();
+    }
+    if idioma == Idioma::Es {
+        t = t.replace('.', ",");
+    }
+    t
+}
+
+/// Lee el umbral de pequeños en MiB (decimales con coma o punto; vacío o 0,
+/// sin grupo). `None` si no es un número entre 0 y 1024.
+pub fn leer_umbral_mib(texto: &str) -> Option<u64> {
+    let t = texto.trim();
+    if t.is_empty() {
+        return Some(0);
+    }
+    let n: f64 = t.replace(',', ".").parse().ok()?;
+    if !n.is_finite() || !(0.0..=1024.0).contains(&n) {
+        return None;
+    }
+    // Acotado arriba: no se desborda.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some((n * 1_048_576.0).round() as u64)
+}
+// --- fin R7 ---
 
 // --- J: perfiles y favoritos ---
 /// Lee una lista quedándose con los elementos que se entienden: un perfil
@@ -510,6 +607,87 @@ mod tests {
         assert!(!escrito.contains("nivel_por_defecto"), "{escrito}");
         assert!(escrito.contains(r#""apertura":"con_grafica""#), "{escrito}");
     }
+
+    // --- R7: un fichero de la versión anterior se sigue leyendo ---
+    #[test]
+    fn un_fichero_de_antes_de_r7_se_lee_con_lo_nuevo_por_defecto() {
+        let viejo = br#"{
+            "version": 1,
+            "idioma": "en",
+            "tema": "oscuro",
+            "apertura": "simple",
+            "conflictos": "saltar",
+            "al_terminar": "expulsar",
+            "reducir_movimiento": true,
+            "perfiles": [{"nombre": "Fotos", "verificacion": "completa"}],
+            "perfil_por_defecto": "Fotos",
+            "favoritos": []
+        }"#;
+        let a = leer(viejo).ok().expect("se lee");
+        assert_eq!(a.tema, Tema::Oscuro);
+        assert_eq!(a.conflictos, Resolucion::Saltar);
+        assert_eq!(a.al_terminar, AlTerminar::Expulsar);
+        assert_eq!(a.perfil_por_defecto.as_deref(), Some("Fotos"));
+        assert_eq!(a.verificacion, Verificacion::Normal);
+        assert_eq!(a.orden_cola, OrdenCola::Peso);
+        assert_eq!(a.umbral_pequeno, 1 << 20);
+        assert_eq!(a.limite_bytes_s, None);
+        assert!(!a.manifiesto);
+        assert_eq!(a.al_terminar_todas, AlTerminarTodas::Nada);
+        // Y lo nuevo se guarda y se vuelve a leer.
+        let nuevo = Ajustes {
+            verificacion: Verificacion::Completa,
+            orden_cola: OrdenCola::Origen,
+            umbral_pequeno: 0,
+            limite_bytes_s: Some(5_000_000),
+            manifiesto: true,
+            al_terminar_todas: AlTerminarTodas::Apagar,
+            ..a
+        };
+        let texto = serde_json::to_vec(&nuevo).unwrap_or_default();
+        assert_eq!(leer(&texto).ok(), Some(nuevo));
+    }
+
+    #[test]
+    fn los_ajustes_van_a_las_opciones_y_el_limite_de_base_manda() {
+        let a = Ajustes {
+            verificacion: Verificacion::Ninguna,
+            orden_cola: OrdenCola::Origen,
+            umbral_pequeno: 4096,
+            limite_bytes_s: Some(10),
+            manifiesto: true,
+            ..Ajustes::default()
+        };
+        let o = a.opciones(&Opciones::default());
+        assert_eq!(o.verificacion, Verificacion::Ninguna);
+        assert_eq!(o.orden_cola, OrdenCola::Origen);
+        assert_eq!(o.umbral_pequeno, 4096);
+        assert_eq!(o.limite_bytes_s, Some(10));
+        assert!(o.eventos_por_fichero && o.calcular_huellas);
+        let base = Opciones {
+            limite_bytes_s: Some(99),
+            ..Opciones::default()
+        };
+        assert_eq!(a.opciones(&base).limite_bytes_s, Some(99));
+        assert_eq!(
+            Ajustes::default().opciones(&Opciones::default()),
+            Opciones::default()
+        );
+    }
+
+    #[test]
+    fn umbral_en_mib() {
+        assert_eq!(umbral_mib(1 << 20, Idioma::Es), "1");
+        assert_eq!(umbral_mib(1 << 19, Idioma::Es), "0,5");
+        assert_eq!(umbral_mib(1 << 19, Idioma::En), "0.5");
+        assert_eq!(leer_umbral_mib("0,5"), Some(1 << 19));
+        assert_eq!(leer_umbral_mib(" 2 "), Some(2 << 20));
+        assert_eq!(leer_umbral_mib(""), Some(0));
+        assert_eq!(leer_umbral_mib("-1"), None);
+        assert_eq!(leer_umbral_mib("mucho"), None);
+        assert_eq!(leer_umbral_mib("5000"), None);
+    }
+    // --- fin R7 ---
 
     #[test]
     fn faltan_campos_y_sobran_otros() {

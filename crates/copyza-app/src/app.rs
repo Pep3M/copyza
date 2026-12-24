@@ -138,7 +138,7 @@ impl Config {
 
     /// Opciones del motor para una copia nueva desde la interfaz.
     fn opciones(&self) -> Opciones {
-        Opciones {
+        let o = Opciones {
             limite_bytes_s: self.limite_bytes_s,
             conflictos: PoliticaConflictos {
                 saltar_identicos: true,
@@ -147,7 +147,10 @@ impl Config {
             },
             carpeta_diarios: self.carpeta_diarios.clone(),
             ..Opciones::default()
-        }
+        };
+        // --- R7: los de los Ajustes del arranque (src/ajustes.rs pone
+        // encima los de ahora) ---
+        self.ajustes.opciones(&o)
     }
 }
 
@@ -483,7 +486,8 @@ impl App {
                 operacion: r.operacion,
                 origenes: r.origenes,
                 destino: r.destino,
-                opciones: app.compartido().config.opciones(),
+                // --- R7: con los Ajustes de ahora ---
+                opciones: crate::ajustes::generales(app.compartido().config.opciones()),
             });
         });
         crate::conflictos::conectar(
@@ -507,6 +511,26 @@ impl App {
             crate::ajustes::Cual::Elegido,
         )
     }
+
+    // --- R7: el límite de los Ajustes, en las copias en marcha ---
+    /// Cambia el límite de velocidad de las copias en marcha, salvo las de
+    /// `salvo` (su perfil trae uno propio). Con `COPYZA_LIMITE` no se toca.
+    pub(crate) fn fijar_limite_en_marcha(
+        &self,
+        limite: Option<u64>,
+        salvo: &std::collections::HashSet<IdTarea>,
+    ) {
+        if self.compartido().config.limite_bytes_s.is_some() {
+            return;
+        }
+        for (id, m) in bloquear(&self.compartido().mandos).iter() {
+            if !salvo.contains(id) {
+                // Una copia que ya terminó dice que no: no importa.
+                let _ = m.fijar_limite(limite);
+            }
+        }
+    }
+    // --- fin R7 ---
 
     /// La fábrica de motores (la vista previa crea el suyo).
     pub(crate) fn fabrica_motor(&self) -> FabricaMotor {

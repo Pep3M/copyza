@@ -1820,6 +1820,48 @@ pub fn cola_activo(nombre: &str, avance: &str, idioma: Idioma) -> String {
 }
 // --- fin R4 ---
 
+// --- R7: pestaña Ajustes (fase3-rediseno §1 y §2.7) ---
+
+/// El umbral de ficheros pequeños escrito no se entiende.
+pub fn umbral_invalido(idioma: Idioma) -> &'static str {
+    t(
+        idioma,
+        "El tamaño tiene que ser un número de MiB entre 0 y 1024.",
+        "The size has to be a number of MiB between 0 and 1024.",
+    )
+}
+
+/// Tras cambiar cuánto se guarda el registro: cuántas copias viejas se
+/// borraron. Vacío si ninguna.
+pub fn retencion_podadas(n: usize, idioma: Idioma) -> String {
+    let cifra = crate::formato::entero(n as u64, idioma);
+    match (n, idioma) {
+        (0, _) => String::new(),
+        (1, Idioma::Es) => "Se borró del registro 1 copia antigua.".to_owned(),
+        (1, Idioma::En) => "1 old copy was removed from the log.".to_owned(),
+        (_, Idioma::Es) => format!("Se borraron del registro {cifra} copias antiguas."),
+        (_, Idioma::En) => format!("{cifra} old copies were removed from the log."),
+    }
+}
+
+/// No se pudo leer o cambiar cuánto se guarda el registro.
+pub fn retencion_fallo(motivo: &str, idioma: Idioma) -> String {
+    match idioma {
+        Idioma::Es => format!("No se pudo cambiar cuánto se guarda el registro: {motivo}"),
+        Idioma::En => format!("Could not change how long the log is kept: {motivo}"),
+    }
+}
+
+/// No se pudieron guardar los ajustes.
+pub fn ajustes_sin_guardar(motivo: &str, idioma: Idioma) -> String {
+    match idioma {
+        Idioma::Es => format!("No se pudieron guardar los ajustes: {motivo}"),
+        Idioma::En => format!("The settings could not be saved: {motivo}"),
+    }
+}
+
+// --- fin R7 ---
+
 #[cfg(test)]
 mod tests {
     use super::*;

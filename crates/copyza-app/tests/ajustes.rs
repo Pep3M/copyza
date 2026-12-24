@@ -112,6 +112,21 @@ fn marcar(v: &VentanaPrincipal, casilla: &str, marcada: bool) {
     assert_eq!(c.accessible_checked(), Some(marcada), "«{casilla}»");
 }
 
+// --- R7: secciones e interruptores de la pestaña Ajustes ---
+/// Pulsa una sección de la columna de los ajustes.
+fn seccion(v: &VentanaPrincipal, nombre: &str) {
+    comun::uno(v, nombre, AccessibleRole::Tab).invoke_accessible_default_action();
+}
+
+fn interruptor(v: &VentanaPrincipal, nombre: &str, encendido: bool) {
+    let c = comun::uno(v, nombre, AccessibleRole::Switch);
+    if c.accessible_checked() != Some(encendido) {
+        c.invoke_accessible_default_action();
+    }
+    assert_eq!(c.accessible_checked(), Some(encendido), "«{nombre}»");
+}
+// --- fin R7 ---
+
 fn leer_guardados(t: &Path) -> Ajustes {
     let c = copyza_vista::ajustes::cargar(&ruta_ajustes(t));
     assert_eq!(c.problema, None);
@@ -162,9 +177,10 @@ fn los_ajustes_generales_se_aplican_y_se_guardan() {
         copyza_app::Tema::get(&v).get_esquema(),
         copyza_app::Esquema::Oscuro
     );
-    marcar(&v, "Reducir el movimiento", true);
+    interruptor(&v, "Reducir el movimiento", true);
     assert!(copyza_app::Tema::get(&v).get_reducir_movimiento());
     pulsar(&v, "Se abre: con gráfica y cola");
+    seccion(&v, "Copia");
     pulsar(&v, "Conflictos: conservar ambos");
     pulsar(&v, "Al terminar cada copia: nada");
     let g = leer_guardados(t.path());
@@ -224,6 +240,7 @@ fn un_perfil_creado_en_el_editor_llega_entero_a_la_copia() {
     let (v, app) = ventana(t.path(), Ajustes::default(), sondeo(true));
 
     pestana(&v, "Ajustes");
+    seccion(&v, "Perfiles");
     crear_perfil(&v, "Backup de fotos", &destino);
     let esperado = Perfil {
         nombre: "Backup de fotos".to_owned(),
@@ -300,6 +317,7 @@ fn el_editor_valida_y_borrar_quita_el_perfil_por_defecto() {
     };
     let (v, app) = ventana(t.path(), a, sondeo(true));
     pestana(&v, "Ajustes");
+    seccion(&v, "Perfiles");
     // Sin nombre, repetido o con un límite que no es un número: no se guarda.
     pulsar(&v, "Nuevo perfil");
     pulsar(&v, "Guardar el perfil");
@@ -437,6 +455,7 @@ fn guardar_renombrar_y_quitar_favoritos() {
     NuevaUi::get(&v).invoke_cerrar();
 
     pestana(&v, "Ajustes");
+    seccion(&v, "Destinos favoritos");
     escribir(
         &v,
         &format!("Nombre del favorito {}", d.display()),
@@ -460,21 +479,39 @@ fn todo_lo_interactivo_de_los_ajustes_tiene_nombre() {
     let (v, app) = ventana(t.path(), a, sondeo(false));
     v.window().set_size(slint::LogicalSize::new(520.0, 2400.0));
     pestana(&v, "Ajustes");
-    pulsar(&v, "Nuevo perfil");
-    comun::avanzar(16);
-    let interactivos = comun::interactivos(&v);
-    assert!(
-        interactivos.len() > 30,
-        "solo {} elementos",
-        interactivos.len()
-    );
-    for e in interactivos {
-        let nombre = e.accessible_label().unwrap_or_default();
+    // --- R7: sección a sección, con nombre y sin nombres repetidos ---
+    for s in [
+        "General",
+        "Copia",
+        "Ficheros pequeños",
+        "Perfiles",
+        "Destinos favoritos",
+        "Registro de copias",
+    ] {
+        seccion(&v, s);
+        if s == "Perfiles" {
+            pulsar(&v, "Nuevo perfil");
+        }
+        comun::avanzar(16);
+        let interactivos = comun::interactivos(&v);
         assert!(
-            !nombre.trim().is_empty(),
-            "un elemento {:?} sin nombre",
-            e.accessible_role()
+            interactivos.len() > 8,
+            "{s}: solo {} elementos",
+            interactivos.len()
         );
+        let mut vistos = std::collections::HashSet::new();
+        for e in interactivos {
+            let nombre = e.accessible_label().unwrap_or_default();
+            assert!(
+                !nombre.trim().is_empty(),
+                "{s}: un elemento {:?} sin nombre",
+                e.accessible_role()
+            );
+            assert!(
+                vistos.insert(nombre.to_string()),
+                "{s}: «{nombre}» está repetido"
+            );
+        }
     }
     app.cerrar();
 }
@@ -539,3 +576,73 @@ fn el_idioma_elegido_en_los_ajustes_se_guarda() {
     assert_eq!(AjustesUi::get(&v).get_idioma(), 2);
     app.cerrar();
 }
+
+// --- R7: opciones reales de la pestaña Ajustes ---
+#[test]
+fn las_opciones_de_copia_se_guardan_y_van_a_la_copia_siguiente() {
+    use copyza_core::OrdenCola;
+    use copyza_vista::AlTerminarTodas;
+    let t = tempfile::tempdir().expect("tmp");
+    let (v, app) = ventana(t.path(), Ajustes::default(), sondeo(true));
+    pestana(&v, "Ajustes");
+    seccion(&v, "Copia");
+    pulsar(&v, "Verificación de las copias: completa");
+    pulsar(&v, "Orden de la cola: como en el origen");
+    escribir(&v, "Límite de velocidad de las copias, en MB/s", "rápido");
+    assert_ne!(AjustesUi::get(&v).get_aviso_limite(), "");
+    assert_eq!(leer_guardados(t.path()).limite_bytes_s, None);
+    escribir(&v, "Límite de velocidad de las copias, en MB/s", "2,5");
+    assert_eq!(AjustesUi::get(&v).get_aviso_limite(), "");
+    pulsar(&v, "Cada tanda, cuando terminen todas: apagar el equipo");
+    seccion(&v, "Ficheros pequeños");
+    escribir(&v, "Tamaño de los ficheros pequeños, en MiB", "0,5");
+    seccion(&v, "Registro de copias");
+    interruptor(&v, "Generar un manifiesto con las huellas", true);
+
+    let g = leer_guardados(t.path());
+    assert_eq!(g.verificacion, Verificacion::Completa);
+    assert_eq!(g.orden_cola, OrdenCola::Origen);
+    assert_eq!(g.limite_bytes_s, Some(2_500_000));
+    assert_eq!(g.umbral_pequeno, 1 << 19);
+    assert!(g.manifiesto);
+    assert_eq!(g.al_terminar_todas, AlTerminarTodas::Apagar);
+
+    // La copia siguiente ya las lleva; un perfil manda sobre ellas.
+    let o = j::opciones(Opciones::default(), Cual::PorDefecto);
+    assert_eq!(o.verificacion, Verificacion::Completa);
+    assert_eq!(o.orden_cola, OrdenCola::Origen);
+    assert_eq!(o.limite_bytes_s, Some(2_500_000));
+    assert_eq!(o.umbral_pequeno, 1 << 19);
+    assert!(o.eventos_por_fichero && o.calcular_huellas);
+    app.cerrar();
+
+    // Al volver a abrir, la pestaña enseña lo guardado.
+    let (v, app) = ventana(t.path(), g, sondeo(true));
+    pestana(&v, "Ajustes");
+    let a = AjustesUi::get(&v);
+    assert_eq!(a.get_verificacion(), 2);
+    assert_eq!(a.get_orden(), 1);
+    assert_eq!(a.get_limite(), "2,5");
+    assert_eq!(a.get_umbral(), "0,5");
+    assert_eq!(a.get_al_terminar_todas(), 2);
+    assert!(a.get_manifiesto());
+    app.cerrar();
+}
+
+#[test]
+fn la_retencion_del_registro_se_fija_en_el_historial() {
+    let t = tempfile::tempdir().expect("tmp");
+    let (v, app) = ventana(t.path(), Ajustes::default(), sondeo(true));
+    pestana(&v, "Ajustes");
+    seccion(&v, "Registro de copias");
+    // Por defecto, 90 días.
+    assert_eq!(AjustesUi::get(&v).get_retencion(), 1);
+    pulsar(&v, "Guardar el registro: 30 días");
+    let h = Historial::para_diarios(Some(&t.path().join("diarios"))).expect("historial");
+    assert_eq!(h.retencion_dias().ok(), Some(Some(30)));
+    pulsar(&v, "Guardar el registro: siempre");
+    assert_eq!(h.retencion_dias().ok(), Some(None));
+    assert_eq!(AjustesUi::get(&v).get_retencion(), 3);
+    app.cerrar();
+}
+// --- fin R7 ---

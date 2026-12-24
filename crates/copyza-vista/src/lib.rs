@@ -47,7 +47,9 @@ pub mod puente;
 pub mod restante;
 pub mod textos;
 
-pub use ajustes::{Ajustes, AlTerminar, Apertura, Carga, Nivel, ProblemaAjustes, Tema};
+pub use ajustes::{
+    Ajustes, AlTerminar, AlTerminarTodas, Apertura, Carga, Nivel, ProblemaAjustes, Tema,
+};
 pub use estado::{Cambio, EstadoTareas, Instantanea, InstantaneaTarea};
 pub use formato::Idioma;
 pub use grafico::{HistoriaVelocidad, Trazo};
