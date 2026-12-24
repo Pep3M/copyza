@@ -102,7 +102,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Rediseño R5: pestaña Registro.
 - [x] Rediseño R6: turnos entre copias con prioridad y «Empezar ya».
 - [x] Rediseño R7: pestaña Ajustes con las opciones reales, aplicadas en caliente.
-- [ ] Rediseño R8: humo, medidas sin empeorar y protocolo a mano al día.
+- [x] Rediseño R8: humo, medidas sin empeorar y protocolo a mano al día.
 
 ### Fase 4: integración con el sistema (3 semanas)
 - [ ] Windows: menú contextual y sustitución opcional de la copia del Explorador (Ctrl+C / Ctrl+V).
