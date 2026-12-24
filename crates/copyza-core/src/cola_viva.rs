@@ -14,8 +14,11 @@
 //! - **Grupo de pequeños**, que se copia por lotes (hasta
 //!   [`MAX_LOTE_FICHEROS`] o [`MAX_LOTE_BYTES`]) formados **al pedir
 //!   trabajo**: un fichero que ya está en el grupo todavía se puede sacar de
-//!   él. En orden de llegada si el origen sale en orden físico (HDD) o con
-//!   `OrdenCola::Origen`; si no, por peso.
+//!   él. Siempre en orden de llegada, que es el del escaneo (y el físico en
+//!   HDD): el diseño pedía «por peso» fuera de los HDD, pero así los lotes
+//!   mezclan ficheros de muchas carpetas y en `pequenos` (100 000 ficheros,
+//!   Btrfs) la copia tardaba hasta 3× más (33 s frente a 8-11 s). Entre
+//!   pequeños el peso no le importa a nadie; la cercanía en el disco, sí.
 //!
 //! Los `P` ejecutores de un grupo se reparten en dos **carriles**
 //! ([`carril_grandes`]): grandes, 1 si `P ≤ 4` y `P/4` redondeado hacia
@@ -153,8 +156,6 @@ struct Elemento {
     pieza: Pieza,
     /// Orden de llegada a la cola.
     seq: u64,
-    /// Su origen sale en orden físico: en el grupo va por llegada.
-    fisico: bool,
 }
 
 impl Elemento {
@@ -234,7 +235,7 @@ impl Interno {
     }
 
     fn clave_natural(&self, lista: Lista, e: &Elemento) -> Vec<u8> {
-        let por_llegada = self.orden == OrdenCola::Origen || (lista == Lista::Pequenos && e.fisico);
+        let por_llegada = self.orden == OrdenCola::Origen || lista == Lista::Pequenos;
         if por_llegada {
             clave_llegada(e.seq)
         } else {
@@ -463,16 +464,16 @@ impl ColaViva {
         }
     }
 
-    /// Mete piezas planificadas (`true`: su origen sale en orden físico).
-    /// Cada una va a la cola de grandes o al grupo según el umbral.
-    pub(crate) fn meter(&self, piezas: Vec<(Pieza, bool)>) {
+    /// Mete piezas planificadas. Cada una va a la cola de grandes o al grupo
+    /// según el umbral.
+    pub(crate) fn meter(&self, piezas: Vec<Pieza>) {
         let mut i = self.cerrojo();
         let mut avisos: HashMap<usize, (usize, usize)> = HashMap::new();
-        for (pieza, fisico) in piezas {
+        for pieza in piezas {
             let g = pieza.grupo;
             let seq = i.seq;
             i.seq += 1;
-            let e = Elemento { pieza, seq, fisico };
+            let e = Elemento { pieza, seq };
             let lista = i.lista_natural(&e);
             let clave = i.clave_natural(lista, &e);
             i.insertar(g, lista, clave, e);
@@ -812,8 +813,7 @@ impl ColaViva {
             } else {
                 Lista::Pequenos
             };
-            let por_llegada =
-                orden == OrdenCola::Origen || (a.lista == Lista::Pequenos && a.elemento.fisico);
+            let por_llegada = orden == OrdenCola::Origen || a.lista == Lista::Pequenos;
             a.clave = if por_llegada {
                 clave_llegada(a.elemento.seq)
             } else {
@@ -992,15 +992,10 @@ mod tests {
     }
 
     /// Cola con los ficheros `(id, tamaño)` en el grupo 0.
-    fn cola(ficheros: &[(u64, u64)], orden: OrdenCola, fisico: bool) -> ColaViva {
+    fn cola(ficheros: &[(u64, u64)], orden: OrdenCola) -> ColaViva {
         let c = ColaViva::default();
         c.configurar(MIB, orden);
-        c.meter(
-            ficheros
-                .iter()
-                .map(|&(id, t)| (pieza(id, t, 0), fisico))
-                .collect(),
-        );
+        c.meter(ficheros.iter().map(|&(id, t)| pieza(id, t, 0)).collect());
         c
     }
 
@@ -1031,12 +1026,14 @@ mod tests {
                 (5, 8 * MIB),
             ],
             OrdenCola::Peso,
-            false,
         );
         let e = c.instantanea();
         assert_eq!(ids(&e.grandes), [2, 5, 3, 0]);
         assert_eq!((e.grandes_total, e.grandes_bytes), (4, 23 * MIB));
+        // La instantánea enseña los mayores del grupo, pero el grupo se copia
+        // por llegada.
         assert_eq!(ids(&e.pequenos), [4, 1]);
+        assert_eq!(tomar(&c, 0, 1), Some((vec![1, 4], true)));
         assert_eq!((e.pequenos_total, e.pequenos_bytes), (2, 400));
         assert!(!e.orden_manual);
         assert_eq!(e.umbral_pequeno, MIB);
@@ -1044,7 +1041,6 @@ mod tests {
         let c = cola(
             &[(0, 2 * MIB), (1, 8 * MIB), (2, 5 * MIB)],
             OrdenCola::Origen,
-            false,
         );
         assert_eq!(ids(&c.instantanea().grandes), [0, 1, 2]);
     }
@@ -1056,7 +1052,7 @@ mod tests {
             .chain((10..80).map(|i| (i, 1000)))
             .collect();
         // P = 1: primero el grupo entero, luego los grandes.
-        let c = cola(&ficheros, OrdenCola::Peso, true);
+        let c = cola(&ficheros, OrdenCola::Peso);
         let (l, g) = tomar(&c, 0, 1).expect("lote");
         assert!(g, "con un ejecutor, primero los pequeños");
         assert_eq!(l, (10..42).collect::<Vec<_>>(), "por llegada, de 32 en 32");
@@ -1068,7 +1064,7 @@ mod tests {
             "luego el grande mayor"
         );
         // P = 8: los ejecutores 0 y 1 son del carril de grandes.
-        let c = cola(&ficheros, OrdenCola::Peso, true);
+        let c = cola(&ficheros, OrdenCola::Peso);
         assert_eq!(tomar(&c, 0, 8), Some((vec![3], false)));
         assert_eq!(tomar(&c, 1, 8), Some((vec![2], false)));
         assert_eq!(tomar(&c, 2, 8).map(|x| x.1), Some(true));
@@ -1079,7 +1075,7 @@ mod tests {
         // Préstamo: sin pequeños, el carril de pequeños toma grandes…
         assert_eq!(tomar(&c, 5, 8), Some((vec![0], false)));
         // …y sin grandes, el de grandes toma pequeños.
-        c.meter(vec![(pieza(90, 100, 0), true)]);
+        c.meter(vec![pieza(90, 100, 0)]);
         assert_eq!(tomar(&c, 0, 8), Some((vec![90], true)));
         assert_eq!(tomar(&c, 0, 8), None);
         assert!(matches!(c.tomar(0, 0, 8, Duration::ZERO), Tomado::Nada));
@@ -1091,7 +1087,7 @@ mod tests {
     fn lotes_de_pequenos_hasta_8_mib() {
         // 20 de 512 KiB con umbral 1 MiB: lotes de 16 (8 MiB).
         let ficheros: Vec<(u64, u64)> = (0..20).map(|i| (i, MIB / 2)).collect();
-        let c = cola(&ficheros, OrdenCola::Peso, false);
+        let c = cola(&ficheros, OrdenCola::Peso);
         assert_eq!(tomar(&c, 0, 1).map(|x| x.0.len()), Some(16));
         assert_eq!(tomar(&c, 0, 1).map(|x| x.0.len()), Some(4));
     }
@@ -1107,7 +1103,6 @@ mod tests {
                 (4, 100),
             ],
             OrdenCola::Peso,
-            false,
         );
         // [3, 2, 1, 0]: el 0 delante del 2, y un pequeño al final.
         c.mover(&[IdFichero(0)], Some(IdFichero(2)));
@@ -1126,7 +1121,7 @@ mod tests {
         assert_eq!(ids(&c.instantanea().grandes), [1, 2, 4, 3]);
         // Los que llegan después van por su peso entre los que no se movieron
         // (el 1, puesto a mano al principio, sigue ahí).
-        c.meter(vec![(pieza(5, 10 * MIB, 0), false)]);
+        c.meter(vec![pieza(5, 10 * MIB, 0)]);
         assert_eq!(ids(&c.instantanea().grandes), [1, 5, 2, 4, 3]);
         c.orden_automatico();
         let e = c.instantanea();
@@ -1138,7 +1133,7 @@ mod tests {
     #[test]
     fn muchos_movimientos_al_mismo_sitio() {
         let ficheros: Vec<(u64, u64)> = (0..200).map(|i| (i, 2 * MIB + i)).collect();
-        let c = cola(&ficheros, OrdenCola::Peso, false);
+        let c = cola(&ficheros, OrdenCola::Peso);
         // Una y otra vez, el último delante del primero.
         for _ in 0..500 {
             let g = ids(&c.instantanea().grandes);
@@ -1163,12 +1158,11 @@ mod tests {
         let c = cola(
             &[(0, 2 * MIB), (1, 3 * MIB), (2, 100), (3, 200)],
             OrdenCola::Peso,
-            false,
         );
         c.al_grupo(&[IdFichero(1), IdFichero(2)]);
         let e = c.instantanea();
         assert_eq!(ids(&e.grandes), [0]);
-        assert_eq!(ids(&e.pequenos), [1, 3, 2]);
+        assert_eq!(ids(&e.pequenos), [1, 3, 2], "la instantánea, por peso");
         c.fuera_del_grupo(&[IdFichero(2), IdFichero(0)]);
         let e = c.instantanea();
         assert_eq!(
@@ -1178,6 +1172,7 @@ mod tests {
         );
         assert_eq!(ids(&e.pequenos), [1, 3]);
         assert!(e.orden_manual);
+        assert_eq!(tomar(&c, 0, 1), Some((vec![1, 3], true)));
     }
 
     #[test]
@@ -1185,7 +1180,6 @@ mod tests {
         let c = cola(
             &[(0, 2 * MIB), (1, 3 * MIB), (2, 4 * MIB), (3, 100)],
             OrdenCola::Peso,
-            false,
         );
         c.mover(&[IdFichero(0)], Some(IdFichero(2)));
         c.quitar(&[IdFichero(0), IdFichero(3), IdFichero(42)]);

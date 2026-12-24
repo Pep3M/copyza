@@ -83,7 +83,7 @@ pub(crate) struct Planificador<'a> {
     aviso_espacio: bool,
     /// Piezas planificadas camino de la cola viva, con `true` si su origen
     /// sale en orden físico (rediseño §2.1-§2.2).
-    por_meter: Vec<(Pieza, bool)>,
+    por_meter: Vec<Pieza>,
     /// Lanza los ejecutores de cada grupo (`None` al simular).
     colas: Option<Lanzadera>,
     /// Discos físicos de la tarea (fase2 §3.5).
@@ -443,8 +443,7 @@ impl<'a> Planificador<'a> {
 
     /// Una pieza para copiar: se junta con otras y va a la cola viva.
     fn enviar_pieza(&mut self, pieza: Pieza) {
-        let fisico = self.orden.ordenado(pieza.entrada.estado.volumen);
-        self.por_meter.push((pieza, fisico));
+        self.por_meter.push(pieza);
         if self.por_meter.len() >= MAX_POR_METER {
             self.vaciar_lote();
         }
@@ -461,7 +460,7 @@ impl<'a> Planificador<'a> {
         let ctx = self.ctx;
         let c = &ctx.c;
         if let Some(colas) = &mut self.colas {
-            piezas.retain(|(p, _)| {
+            piezas.retain(|p| {
                 let ok = colas.preparar(ctx, p.grupo);
                 if !ok {
                     c.en_vuelo.fetch_sub(1, Ordering::SeqCst);
@@ -479,7 +478,7 @@ impl<'a> Planificador<'a> {
         let umbral = ctx.peticion.opciones.umbral_pequeno;
         let grandes = piezas
             .iter()
-            .filter(|(p, _)| p.entrada.estado.tamano >= umbral)
+            .filter(|p| p.entrada.estado.tamano >= umbral)
             .count();
         let cola = &ctx.mando.cola;
         cola.esperar_sitio(&ctx.mando, grandes, piezas.len() - grandes);
