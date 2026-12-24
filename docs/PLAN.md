@@ -97,7 +97,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Bocetos del rediseño de la interfaz aprobados: pestañas Copias, Registro y Ajustes; columna de copias con detalle; cola ordenable; gráfica con ejes y cuello de botella ([fase3-rediseno](diseno/fase3-rediseno.md), [bocetos](https://claude.ai/artifact/Mb8KrSJnby1KzGBeNKajcY)).
 - [ ] Rediseño R1: cola viva del motor (orden por peso, grupo de pequeños en paralelo, mover, quitar y meter en el grupo con la copia en marcha, progreso del fichero en curso, capacidad del origen y del destino).
 - [x] Rediseño R2: registro completo (decisiones, eventos, gráfica de toda la copia, tramos y reparto del cuello, retención por días).
-- [ ] Rediseño R3: ventana nueva con pestañas, columna de copias, detalle y gráfica con ejes.
+- [x] Rediseño R3: ventana nueva con pestañas, columna de copias, detalle y gráfica con ejes.
 - [ ] Rediseño R4: cola en la ventana con arrastrar y soltar, marcar varios, grupo de pequeños plegable y deshacer.
 - [ ] Rediseño R5: pestaña Registro.
 - [ ] Rediseño R6: turnos entre copias con prioridad y «Empezar ya».
