@@ -35,7 +35,9 @@ use copyza_io::{
     ClaseError, Control, ErrorIo, Estrategia, Hecho, IdTrabajo, InformeMetadatos, Observador,
     PoolDeBuffers, Trabajo, Via,
 };
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use crossbeam_channel::{Receiver, Sender};
+
+use crate::cola_viva::{Activo, Tomado};
 
 use crate::contexto::{
     BorrarOrigen, Confirmacion, Contexto, Cuenta, Entrada, Escrito, Lote, Pieza, punto_de_fallo,
@@ -223,6 +225,13 @@ fn emitir_espacio_si_toca(ctx: &Contexto) {
 
 struct ObsCopia<'a> {
     ctx: &'a Contexto,
+    /// Lo que este ejecutor copia ahora, para el evento `cola`.
+    activo: &'a Activo,
+    /// El lote salió del grupo de pequeños.
+    en_grupo: bool,
+    /// Fichero del lote que se muestra como activo (el último empezado).
+    actual: usize,
+    ids: Vec<crate::IdFichero>,
     origenes: Vec<PathBuf>,
     tamanos: Vec<u64>,
     hashes: Vec<Option<HashEnFlujo>>,
@@ -237,6 +246,13 @@ impl ObsCopia<'_> {
         if self.primero.get(i).copied().unwrap_or(false) {
             self.primero[i] = false;
             *bloquear(&self.ctx.fichero_actual) = Some(self.origenes[i].clone());
+            self.actual = i;
+            self.activo.empezar(
+                self.ids[i],
+                &self.origenes[i],
+                self.tamanos[i],
+                self.en_grupo,
+            );
             punto_de_fallo!(self.ctx, MitadDeEscritura);
         }
     }
@@ -265,6 +281,9 @@ impl Observador for ObsCopia<'_> {
             h.actualizar(datos);
         }
         self.contados[i] += datos.len() as u64;
+        if i == self.actual {
+            self.activo.avanzar(self.contados[i]);
+        }
         sumar(&self.ctx.c.bytes_hechos, datos.len() as u64);
         sumar(&self.ctx.c.bytes_copiados, datos.len() as u64);
         let tamano = self.tamanos.get(i).copied().unwrap_or(0);
@@ -284,6 +303,9 @@ impl Observador for ObsCopia<'_> {
             h.actualizar_ceros(longitud);
         }
         self.contados[i] += longitud;
+        if i == self.actual {
+            self.activo.avanzar(self.contados[i]);
+        }
         sumar(&self.ctx.c.bytes_hechos, longitud);
         sumar(&self.ctx.c.bytes_copiados, longitud);
         self.control()
@@ -308,22 +330,24 @@ impl Observador for ObsCopia<'_> {
     }
 }
 
-pub(crate) fn ejecutor(
-    ctx: &Contexto,
-    rx: Receiver<Lote>,
-    tx_verificar: Sender<Escrito>,
-    s: Salidas,
-) {
+/// Un ejecutor: el número `numero` de su grupo (el del hilo,
+/// [`crate::cola_discos::con_grupo`]). Pide el trabajo a la cola viva de la
+/// tarea, de su carril (rediseño §2.2).
+pub(crate) fn ejecutor(ctx: &Contexto, numero: usize, tx_verificar: Sender<Escrito>, s: Salidas) {
     let mut buffers = PoolDeBuffers::default();
+    let cola = &ctx.mando.cola;
+    let grupo = crate::cola_discos::grupo_actual();
+    let indice = grupo.as_ref().map_or(0, |g| g.indice);
+    let activo = cola.nuevo_activo();
     loop {
         if ctx.cancelado() {
-            // Cancelar: las colas se vacían sin ejecutar.
+            // Cancelar: las colas se vacían sin ejecutar (lo que quede al
+            // cerrarse lo vacía el planificador).
             let pendientes: Vec<_> = std::mem::take(&mut *bloquear(&ctx.reintentos));
             for (_, l) in pendientes {
                 ctx.c.en_vuelo.fetch_sub(l.len() as i64, Ordering::SeqCst);
             }
-            for l in rx.iter() {
-                ctx.c.cola_ejecucion.fetch_sub(1, Ordering::Relaxed);
+            for l in cola.vaciar_grupo(indice) {
                 ctx.c.en_vuelo.fetch_sub(l.len() as i64, Ordering::SeqCst);
             }
             return;
@@ -332,24 +356,24 @@ pub(crate) fn ejecutor(
         if !ctx.mando.esperar_si_pausa() {
             continue;
         }
-        let lote = match ctx.reintento_vencido() {
-            Some(l) => l,
-            None => match crate::limitante::cronometrar(&ctx.tiempos.esperando_trabajo, || {
-                rx.recv_timeout(Duration::from_millis(20))
-            }) {
-                Ok(l) => {
-                    ctx.c.cola_ejecucion.fetch_sub(1, Ordering::Relaxed);
-                    l
-                }
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => {
-                    if ctx.hay_reintentos() {
-                        std::thread::sleep(Duration::from_millis(10));
-                        continue;
+        let (lote, en_grupo) = match ctx.reintento_vencido() {
+            Some(l) => (l, false),
+            None => {
+                let hilos = grupo.as_ref().map_or(1, |g| g.hilos());
+                match crate::limitante::cronometrar(&ctx.tiempos.esperando_trabajo, || {
+                    cola.tomar(indice, numero, hilos, Duration::from_millis(20))
+                }) {
+                    Tomado::Lote(l, en_grupo) => (l, en_grupo),
+                    Tomado::Nada => continue,
+                    Tomado::Cerrada => {
+                        if ctx.hay_reintentos() {
+                            std::thread::sleep(Duration::from_millis(10));
+                            continue;
+                        }
+                        return;
                     }
-                    return;
                 }
-            },
+            }
         };
         // Primero se apunta como activo y después mira el estado: si otro
         // hilo acaba de pasar a `sin_espacio` y ve 0 activos, este ve ya
@@ -362,9 +386,17 @@ pub(crate) fn ejecutor(
             continue;
         }
         crate::limitante::lote(&ctx.tiempos, || match lote {
-            Lote::Copia(piezas) => copiar(ctx, piezas, &mut buffers, &tx_verificar, &s),
+            Lote::Copia(piezas) => copiar(
+                ctx,
+                piezas,
+                (&activo, en_grupo),
+                &mut buffers,
+                &tx_verificar,
+                &s,
+            ),
             Lote::Comparar(p) => comparar_pieza(ctx, *p, &mut buffers, &s),
         });
+        activo.terminar();
         ctx.c.ejecutores_activos.fetch_sub(1, Ordering::SeqCst);
         emitir_espacio_si_toca(ctx);
     }
@@ -373,6 +405,7 @@ pub(crate) fn ejecutor(
 fn copiar(
     ctx: &Contexto,
     piezas: Vec<Pieza>,
+    (activo, en_grupo): (&Activo, bool),
     buffers: &mut PoolDeBuffers,
     tx_verificar: &Sender<Escrito>,
     s: &Salidas,
@@ -430,6 +463,10 @@ fn copiar(
     let n = piezas.len();
     let mut obs = ObsCopia {
         ctx,
+        activo,
+        en_grupo,
+        actual: usize::MAX,
+        ids: piezas.iter().map(|p| p.entrada.id).collect(),
         origenes: piezas.iter().map(|p| p.entrada.origen.clone()).collect(),
         tamanos: piezas.iter().map(|p| p.entrada.estado.tamano).collect(),
         // Sin verificación ni manifiesto nadie usa la huella: no se calcula

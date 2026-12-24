@@ -46,7 +46,20 @@ pub struct ResumenAcciones {
     pub saltados_existentes: u64,
     /// Entradas especiales saltadas.
     pub saltados_especiales: u64,
+    // --- R1: cola viva (rediseño §2.3) ---
+    /// Ficheros que el usuario quitó de la cola («saltados por ti»). No
+    /// cambian el resultado: fue decisión suya. Ausente en el JSON si es 0.
+    #[serde(skip_serializing_if = "es_cero")]
+    pub saltados_por_usuario: u64,
+    // --- fin R1 ---
 }
+
+// --- R1 ---
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "firma de serde")]
+fn es_cero(n: &u64) -> bool {
+    *n == 0
+}
+// --- fin R1 ---
 
 /// Informe final. Va en el evento `fin` y lo devuelve `Tarea::esperar`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

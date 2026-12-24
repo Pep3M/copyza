@@ -1084,3 +1084,63 @@ fn limite_no_valido_es_error_de_uso() {
     assert!(!e.ruta("destino").exists());
     assert!(e.ruta("origen/hola.txt").exists());
 }
+
+// ---- cola viva (rediseño §2.1-§2.4, R1) ----
+
+/// `--orden`, `--umbral-pequeno` y `--cola` (con `--json`, el evento `cola`).
+#[test]
+fn orden_umbral_y_evento_cola() {
+    let e = Entorno::nuevo();
+    e.arbol("origen");
+    let out = copyza(&["cp", "--help"]);
+    let t = texto(&out.stdout);
+    for clave in ["--orden <ORDEN>", "--umbral-pequeno <TAMAÑO>", "--cola"] {
+        assert!(t.contains(clave), "falta «{clave}» en la ayuda de cp:\n{t}");
+    }
+    let (diarios, origen) = (e.diarios(), e.s("origen"));
+    let destino = e.s("copia");
+    let out = copyza(&[
+        "cp",
+        "--json",
+        "--cola",
+        "--orden",
+        "origen",
+        "--umbral-pequeno",
+        "4K",
+        "--diarios",
+        &diarios,
+        &origen,
+        &destino,
+    ]);
+    esperar_codigo(&out, EXITO);
+    assert_eq!(contenido(&e.ruta("origen")), contenido(&e.ruta("copia")));
+    let ev = eventos(&out);
+    let colas: Vec<&serde_json::Value> = ev.iter().filter(|v| v["tipo"] == "cola").collect();
+    assert!(!colas.is_empty(), "sin evento cola");
+    assert!(colas.iter().all(|c| c["umbral_pequeno"] == 4000));
+    // Sin --cola, no sale.
+    let out = copyza(&[
+        "cp",
+        "--json",
+        "--diarios",
+        &diarios,
+        &origen,
+        &e.s("copia2"),
+    ]);
+    esperar_codigo(&out, EXITO);
+    assert!(!eventos(&out).iter().any(|v| v["tipo"] == "cola"));
+    // Valores no válidos y --cola sin --json: errores de uso.
+    for args in [
+        &["--orden", "alfabetico"][..],
+        &["--umbral-pequeno", "mucho"],
+        &["--umbral-pequeno", "1M/s"],
+        &["--cola"],
+    ] {
+        let mut v = vec!["cp", "--diarios", &diarios];
+        v.extend_from_slice(args);
+        let d = e.s("copia3");
+        v.extend([origen.as_str(), d.as_str()]);
+        esperar_codigo(&copyza(&v), USO);
+    }
+    assert!(!e.ruta("copia3").exists());
+}

@@ -133,7 +133,7 @@ pub(crate) struct Contadores {
     /// Ocupación de las colas (aproximada: se suma al enviar y se resta al
     /// recibir).
     pub cola_escaneo: AtomicI64,
-    pub cola_ejecucion: AtomicI64,
+    // La de ejecución la lleva la cola viva (`ColaViva::lotes_pendientes`).
     pub cola_verificacion: AtomicI64,
     /// Ficheros escritos en el sincronizador (sincronización agrupada).
     pub cola_sincronizacion: AtomicI64,
@@ -181,6 +181,8 @@ pub(crate) struct Entrada {
     pub replanificada: u8,
     /// Ya se comparó con el destino existente y no son idénticos.
     pub sabido_distinto: bool,
+    /// Identificador para las órdenes de cola (lo asigna el escáner).
+    pub id: crate::IdFichero,
 }
 
 impl Entrada {
@@ -322,6 +324,7 @@ impl DatosInforme {
             Accion::SaltarIdentico => a.saltados_identicos += 1,
             Accion::SaltarExistente => a.saltados_existentes += 1,
             Accion::SaltarEspecial => a.saltados_especiales += 1,
+            Accion::SaltarPorUsuario => a.saltados_por_usuario += 1,
             Accion::Comparar => {}
         }
     }

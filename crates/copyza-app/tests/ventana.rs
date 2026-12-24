@@ -94,6 +94,10 @@ fn inicio() -> CuerpoEvento {
 
 fn progreso(hechos: u64, total: u64) -> CuerpoEvento {
     CuerpoEvento::Progreso(Progreso {
+        capacidad_lectura: None,
+        capacidad_escritura: None,
+        coste_por_fichero: None,
+        reparto: Vec::new(),
         fase: Fase::Copiando,
         bytes_hechos: hechos,
         bytes_total: total,

@@ -104,6 +104,10 @@ fn plan() {
 fn progreso() {
     assert_eq!(
         linea(CuerpoEvento::Progreso(Progreso {
+            capacidad_lectura: None,
+            capacidad_escritura: None,
+            coste_por_fichero: None,
+            reparto: Vec::new(),
             fase: Fase::Copiando,
             bytes_hechos: 1,
             bytes_total: 2,
@@ -320,6 +324,10 @@ fn ida_y_vuelta(json: &str) -> Evento {
 #[test]
 fn progreso_con_campos_de_la_fase_3() {
     let json = linea(CuerpoEvento::Progreso(Progreso {
+        capacidad_lectura: None,
+        capacidad_escritura: None,
+        coste_por_fichero: None,
+        reparto: Vec::new(),
         fase: Fase::Copiando,
         bytes_hechos: 1,
         bytes_total: 2,

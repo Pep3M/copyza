@@ -113,6 +113,27 @@ impl std::error::Error for ValorNoValido {}
 /// `T`, en unidades del SI como el resto de la salida (`50M` = 50 000 000
 /// bytes/s), o binarias con `i` (`50Mi` = 50 × 1 048 576). Admite `B` y `/s`
 /// detrás (`50MB/s`) y mayúsculas o minúsculas. Tiene que ser mayor que cero.
+// --- R1 ---
+/// Un tamaño como los de [`velocidad_desde_texto`] (`256K`, `1Mi`, `4M`),
+/// sin `/s`.
+pub fn tamano_desde_texto(texto: &str) -> Result<u64, ValorNoValido> {
+    if texto.trim().ends_with("/s") {
+        return Err(ValorNoValido(
+            "no es un tamaño: escribe un número con un sufijo opcional K, M, G o T (por \
+             ejemplo 256K, 1Mi o 4M)"
+                .to_owned(),
+        ));
+    }
+    velocidad_desde_texto(texto).map_err(|_| {
+        ValorNoValido(
+            "no es un tamaño: escribe un número con un sufijo opcional K, M, G o T (por \
+             ejemplo 256K, 1Mi o 4M)"
+                .to_owned(),
+        )
+    })
+}
+// --- fin R1 ---
+
 pub fn velocidad_desde_texto(texto: &str) -> Result<u64, ValorNoValido> {
     let mal = || {
         ValorNoValido(

@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::util::bloquear;
-use crate::{Decision, ErrorMotor, EstadoTarea, IdConflicto};
+use crate::{Decision, ErrorMotor, EstadoTarea, IdConflicto, IdFichero};
 
 /// Mando de una tarea: pausa, reanudación, cancelación y respuestas a
 /// conflictos. Se puede clonar y usar desde cualquier hilo (el de la interfaz,
@@ -34,6 +34,10 @@ pub(crate) struct EstadoMando {
     despertar: Condvar,
     cancelado: AtomicBool,
     terminada: AtomicBool,
+    // --- R1: cola ---
+    /// Cola viva de la tarea: las órdenes de cola se aplican en ella.
+    pub(crate) cola: crate::cola_viva::ColaViva,
+    // --- fin R1 ---
 }
 
 #[derive(Debug, Default)]
@@ -50,6 +54,11 @@ struct Interno {
     /// dos ocurran entre dos de sus vueltas (p. ej. `reanudar` y el siguiente
     /// ENOSPC en menos de un milisegundo).
     transiciones: Vec<EstadoTarea>,
+    // --- R1: cola ---
+    /// Límite de velocidad pedido con [`Mando::fijar_limite`] y aún sin
+    /// aplicar (`Some(None)`: quitarlo).
+    limite_pedido: Option<Option<u64>>,
+    // --- fin R1 ---
 }
 
 impl Interno {
@@ -137,6 +146,80 @@ impl Mando {
         Ok(())
     }
 }
+
+// --- R1: cola (rediseño §2.3 y §2.7) ---
+/// Órdenes de cola. Valen sobre los ficheros que aún no han empezado: los
+/// que ya empezaron o terminaron (o que no existen) se ignoran sin error, y
+/// la siguiente instantánea `cola` muestra el resultado. Se aplican enseguida
+/// sobre la cola, también con la tarea en pausa. Tras terminar la tarea
+/// devuelven [`ErrorMotor::TareaTerminada`].
+impl Mando {
+    /// Pone `ids` en la cola de grandes, en ese orden, delante de
+    /// `antes_de` (o al final con `None`), sacándolos del grupo de pequeños
+    /// si estaban en él. Si `antes_de` ya empezó (o no está en la cola de
+    /// grandes), van al principio.
+    pub fn mover(&self, ids: &[IdFichero], antes_de: Option<IdFichero>) -> Result<(), ErrorMotor> {
+        self.comprobar_viva()?;
+        self.interno.cola.mover(ids, antes_de);
+        Ok(())
+    }
+
+    /// Mete `ids` en el grupo de pequeños.
+    pub fn al_grupo(&self, ids: &[IdFichero]) -> Result<(), ErrorMotor> {
+        self.comprobar_viva()?;
+        self.interno.cola.al_grupo(ids);
+        Ok(())
+    }
+
+    /// Saca `ids` del grupo de pequeños: van al final de la cola de grandes.
+    pub fn fuera_del_grupo(&self, ids: &[IdFichero]) -> Result<(), ErrorMotor> {
+        self.comprobar_viva()?;
+        self.interno.cola.fuera_del_grupo(ids);
+        Ok(())
+    }
+
+    /// Aparta `ids` de la copia. Se pueden devolver con [`Self::devolver`]
+    /// mientras la copia no termine; al terminar (o al cancelar) cuentan
+    /// como saltados por el usuario (`Accion::SaltarPorUsuario`) y no se
+    /// copian al reanudar.
+    pub fn quitar(&self, ids: &[IdFichero]) -> Result<(), ErrorMotor> {
+        self.comprobar_viva()?;
+        self.interno.cola.quitar(ids);
+        Ok(())
+    }
+
+    /// Devuelve a su sitio ficheros quitados (deshacer).
+    pub fn devolver(&self, ids: &[IdFichero]) -> Result<(), ErrorMotor> {
+        self.comprobar_viva()?;
+        self.interno.cola.devolver(ids);
+        Ok(())
+    }
+
+    /// Vuelve al orden automático: por peso (u `OrdenCola`) y repartido por
+    /// el umbral de pequeños, deshaciendo lo manual.
+    pub fn orden_automatico(&self) -> Result<(), ErrorMotor> {
+        self.comprobar_viva()?;
+        self.interno.cola.orden_automatico();
+        Ok(())
+    }
+
+    /// Cambia el límite de velocidad con la copia en marcha (`None`: sin
+    /// límite). Lo aplica el coordinador en su siguiente vuelta (≤ 5 ms).
+    pub fn fijar_limite(&self, limite_bytes_s: Option<u64>) -> Result<(), ErrorMotor> {
+        self.comprobar_viva()?;
+        bloquear(&self.interno.estado).limite_pedido = Some(limite_bytes_s.filter(|l| *l > 0));
+        self.interno.despertar.notify_all();
+        Ok(())
+    }
+}
+
+impl EstadoMando {
+    /// El límite pedido con [`Mando::fijar_limite`] desde la última llamada.
+    pub(crate) fn tomar_limite(&self) -> Option<Option<u64>> {
+        bloquear(&self.estado).limite_pedido.take()
+    }
+}
+// --- fin R1 ---
 
 impl EstadoMando {
     pub(crate) fn cancelar(&self) {

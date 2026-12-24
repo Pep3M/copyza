@@ -150,6 +150,17 @@ impl Freno {
         }
     }
 
+    // --- R1: límite en caliente (rediseño §2.7) ---
+    /// Cambia el límite de las opciones con la tarea en marcha
+    /// (`Mando::fijar_limite`). Quien espera con la tasa anterior deja de
+    /// esperar y vuelve a pagar con la nueva.
+    pub(crate) fn fijar_fijo(&self, limite: Option<u64>) {
+        self.preparado.store(true, Ordering::Release);
+        self.fijo.store(limite.unwrap_or(0), Ordering::Relaxed);
+        *bloquear(&self.siguiente) = None;
+    }
+    // --- fin R1 ---
+
     /// Tasa del limitador con competencia (`None` = quitarla).
     fn fijar_dinamico(&self, tasa: Option<u64>) {
         self.dinamico
@@ -226,7 +237,9 @@ impl Freno {
             *s = Some(fin);
             fin
         };
-        while !mando.cancelado() && self.tasa_para(uso).is_some() {
+        // Si la tasa sube o se quita (`Mando::fijar_limite`, el limitador),
+        // deja de esperar: lo siguiente se paga ya con la nueva.
+        while !mando.cancelado() && self.tasa_para(uso).is_some_and(|t| t <= tasa) {
             let ahora = Instant::now();
             if ahora >= fin {
                 break;
@@ -487,6 +500,14 @@ impl Limitador {
             discos: HashMap::new(),
         }
     }
+
+    // --- R1: límite en caliente ---
+    /// El límite de la tarea cambió (`Mando::fijar_limite`): es también la
+    /// tasa con competencia del modo discreto.
+    pub(crate) fn fijar_limite(&mut self, limite: Option<u64>) {
+        self.limite = limite;
+    }
+    // --- fin R1 ---
 
     /// En cada vuelta del coordinador; trabaja cada [`PERIODO`].
     pub(crate) fn muestrear(&mut self, ctx: &Contexto) {

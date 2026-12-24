@@ -185,6 +185,27 @@ pub struct Progreso {
     pub conflictos_pendientes: u64,
     /// Nivel 3.
     pub motor: MetricasMotor,
+    // --- R1: capacidades y reparto (rediseño §2.4) ---
+    /// Lo que daría el origen si nada más frenara, en bytes/s: los bytes
+    /// copiados en la ventana de «qué limita» divididos por el tiempo que los
+    /// ejecutores pasaron leyendo (repartido entre los que trabajan a la
+    /// vez). Ausente mientras no hay datos (o si no se leyó nada: clonados,
+    /// copia en el núcleo).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacidad_lectura: Option<u64>,
+    /// Lo mismo para la escritura en el destino, en bytes/s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacidad_escritura: Option<u64>,
+    /// Tiempo de un ejecutor por fichero que no es leer, escribir, hashear
+    /// ni esperar (crear, sincronizar, renombrar, cerrar), en microsegundos.
+    /// Ausente si en la ventana no terminó ningún fichero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coste_por_fichero: Option<u64>,
+    /// Fracción del tiempo de los ejecutores en la ventana que se lleva cada
+    /// [`Limitante`], de mayor a menor (suman 1). Vacío sin datos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reparto: Vec<FraccionLimitante>,
+    // --- fin R1 ---
 }
 
 /// Datos de un lado de un conflicto.
@@ -584,7 +605,100 @@ pub enum CuerpoEvento {
     VistaPrevia(ResumenVistaPrevia),
     /// Último evento de toda tarea.
     Fin(Informe),
+    // --- R1: cola viva (rediseño §2.4) ---
+    /// Instantánea de la cola de la copia: solo con
+    /// `Opciones::eventos_cola`, cuando cambia y como mucho cada 250 ms.
+    Cola(EstadoCola),
+    // --- fin R1 ---
 }
+
+// --- R1: cola viva (rediseño §2.1-§2.4) ---
+
+/// Identificador de un fichero dentro de una tarea, para las órdenes de cola
+/// del [`crate::Mando`]. Lo asigna el escáner, de 0 en adelante. En JSON es
+/// un número.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct IdFichero(pub u64);
+
+/// Un fichero que espera en la cola.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FicheroCola {
+    /// Para las órdenes del mando.
+    pub id: IdFichero,
+    /// Ruta en el origen.
+    pub ruta: RutaEvento,
+    /// Tamaño.
+    pub tamano: u64,
+}
+
+/// Un fichero que un ejecutor está copiando.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FicheroActivo {
+    /// Para identificarlo en la cola.
+    pub id: IdFichero,
+    /// Ruta en el origen.
+    pub ruta: RutaEvento,
+    /// Tamaño.
+    pub tamano: u64,
+    /// Bytes ya copiados de este fichero (progreso del fichero en curso). Lo
+    /// que se copia sin pasar por el motor (clonado, copia en el núcleo) no
+    /// avanza hasta el final.
+    pub hechos: u64,
+    /// `true` si salió del grupo de pequeños.
+    pub en_grupo: bool,
+}
+
+/// Instantánea de la cola de una tarea (evento `cola`). Las listas están
+/// recortadas; los totales cuentan todo.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EstadoCola {
+    /// Ficheros grandes pendientes, en el orden en que se copiarán: los
+    /// primeros 500.
+    pub grandes: Vec<FicheroCola>,
+    /// Todos los grandes pendientes.
+    pub grandes_total: u64,
+    /// Sus bytes.
+    pub grandes_bytes: u64,
+    /// Grupo de ficheros pequeños (se copian en paralelo, por lotes): los
+    /// primeros 200 por peso, de mayor a menor.
+    pub pequenos: Vec<FicheroCola>,
+    /// Todos los del grupo.
+    pub pequenos_total: u64,
+    /// Sus bytes.
+    pub pequenos_bytes: u64,
+    /// Lo que se está copiando ahora, con lo que lleva cada uno.
+    pub activos: Vec<FicheroActivo>,
+    /// Ficheros que el usuario quitó de la copia (`Mando::quitar`): los
+    /// primeros 500. Se pueden devolver hasta que la copia termine; al
+    /// terminar cuentan como saltados por el usuario.
+    pub apartados: Vec<FicheroCola>,
+    /// Todos los apartados.
+    pub apartados_total: u64,
+    /// Sus bytes.
+    pub apartados_bytes: u64,
+    /// `true` si el orden lo cambió el usuario (`Mando::orden_automatico`
+    /// lo deshace).
+    pub orden_manual: bool,
+    /// Tamaño desde el que un fichero va a la cola de grandes
+    /// (`Opciones::umbral_pequeno`).
+    pub umbral_pequeno: u64,
+}
+
+/// Parte del tiempo de los ejecutores que se lleva un [`Limitante`]
+/// (`Progreso::reparto`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FraccionLimitante {
+    /// Qué.
+    pub limitante: Limitante,
+    /// Fracción, de 0 a 1.
+    pub fraccion: f32,
+}
+
+// --- fin R1 ---
 
 // --- Discos físicos (Fase 2, §3.4) ---
 

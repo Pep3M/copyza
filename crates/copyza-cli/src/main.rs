@@ -256,6 +256,25 @@ impl From<OrdenFisicoCli> for OrdenFisico {
     }
 }
 
+// --- R1: orden de la cola (rediseño §2.1) ---
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum OrdenColaCli {
+    /// De mayor a menor tamaño (por defecto)
+    Peso,
+    /// En el orden en que se listan
+    Origen,
+}
+
+impl From<OrdenColaCli> for copyza_core::OrdenCola {
+    fn from(o: OrdenColaCli) -> Self {
+        match o {
+            OrdenColaCli::Peso => Self::Peso,
+            OrdenColaCli::Origen => Self::Origen,
+        }
+    }
+}
+// --- fin R1 ---
+
 impl From<AlgoritmoCli> for Algoritmo {
     fn from(a: AlgoritmoCli) -> Self {
         match a {
@@ -273,6 +292,16 @@ struct ArgsSalida {
     #[arg(long)]
     json: bool,
 }
+
+// --- R1: evento `cola` en --json ---
+#[derive(Args, Debug)]
+struct ArgsCola {
+    /// Con --json, emite también el evento cola: lo que falta por copiar, en orden, y lo
+    /// que se copia ahora con su progreso (cuando cambia, como mucho cada 250 ms)
+    #[arg(long, requires = "json")]
+    cola: bool,
+}
+// --- fin R1 ---
 
 #[derive(Args, Debug)]
 #[command(next_help_heading = "Opciones")]
@@ -374,6 +403,11 @@ struct ArgsCopia {
 
     #[command(flatten)]
     salida: ArgsSalida,
+
+    // --- R1 ---
+    #[command(flatten)]
+    cola: ArgsCola,
+    // --- fin R1 ---
 }
 
 /// Opciones avanzadas de copia: sobre todo para medir y comparar. Sin ellas,
@@ -415,6 +449,26 @@ struct ArgsAvanzadas {
     /// Prioridad baja de disco y CPU para no molestar a otros programas
     #[arg(long)]
     discreto: bool,
+
+    // --- R1: cola viva (rediseño §2.1-§2.2) ---
+    /// Orden de los ficheros grandes: peso (por defecto, de mayor a menor) u origen (en
+    /// el orden en que se listan)
+    #[arg(
+        long,
+        value_enum,
+        value_name = "ORDEN",
+        default_value = "peso",
+        hide_possible_values = true,
+        hide_default_value = true
+    )]
+    orden: OrdenColaCli,
+
+    /// Tamaño por debajo del cual un fichero va al grupo de pequeños, que se copia por
+    /// lotes en paralelo con los grandes: 1Mi (por defecto), 256K, 4M… (sufijos como en
+    /// --limite)
+    #[arg(long, value_name = "TAMAÑO", value_parser = formato::tamano_desde_texto)]
+    umbral_pequeno: Option<u64>,
+    // --- fin R1 ---
 }
 
 #[derive(Args, Debug)]
@@ -656,6 +710,14 @@ fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
         orden_fisico: a.avanzadas.orden_fisico.into(),
         discreto: a.avanzadas.discreto,
         limite_bytes_s: a.limite,
+        // --- R1 ---
+        orden_cola: a.avanzadas.orden.into(),
+        umbral_pequeno: a
+            .avanzadas
+            .umbral_pequeno
+            .unwrap_or(copyza_core::Opciones::default().umbral_pequeno),
+        eventos_cola: a.cola.cola,
+        // --- fin R1 ---
         ..copyza_core::Opciones::default()
     };
     if let Some(s) = a.avanzadas.sincronizacion {

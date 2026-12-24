@@ -231,6 +231,7 @@ mod tests {
             profundidad: 1,
             replanificada: 0,
             sabido_distinto: false,
+            id: crate::IdFichero(0),
         }
     }
 

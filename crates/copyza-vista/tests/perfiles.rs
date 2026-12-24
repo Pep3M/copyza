@@ -68,6 +68,9 @@ fn un_perfil_da_exactamente_las_opciones_que_dice() {
         simular: false,
         comparar_en_vista_previa: false,
         carpeta_diarios: Some(PathBuf::from("/tmp/diarios")),
+        orden_cola: Opciones::default().orden_cola,
+        umbral_pequeno: Opciones::default().umbral_pequeno,
+        eventos_cola: false,
     };
     assert_eq!(o, esperadas);
     assert_eq!(

@@ -28,6 +28,9 @@ pub enum Accion {
     SaltarExistente,
     /// Saltado: FIFO, socket o dispositivo.
     SaltarEspecial,
+    /// Saltado porque el usuario lo quitó de la cola (`Mando::quitar`).
+    /// Rediseño §2.3.
+    SaltarPorUsuario,
 }
 
 /// Por qué se eligió una estrategia (nivel 2: «clonado instantáneo»…).

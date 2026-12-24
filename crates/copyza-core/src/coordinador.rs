@@ -16,7 +16,7 @@ use copyza_io::{
 };
 use crossbeam_channel::{bounded, unbounded};
 
-use crate::cola_discos::{BackendEnCola, Colas, Discos, con_grupo};
+use crate::cola_discos::{BackendEnCola, Discos, con_grupo};
 use crate::contexto::{
     Confirmacion, Contadores, Contexto, Emisor, Entrada, Escrito, lanzar as lanzar_hilo,
 };
@@ -510,10 +510,19 @@ impl Muestreo {
             self.ultimo_t = ahora;
             self.ultimo_bytes = bytes;
         }
-        let total = c.bytes_total.load(Ordering::Relaxed);
+        // --- R1: lo apartado por el usuario no cuenta en los totales ---
+        let (ficheros_apartados, bytes_apartados) = ctx.mando.cola.apartados();
+        let total = c
+            .bytes_total
+            .load(Ordering::Relaxed)
+            .saturating_sub(bytes_apartados);
         let definitivo = c.escaneo_terminado.load(Ordering::Relaxed);
         let ficheros_hechos = c.ficheros_hechos.load(Ordering::Relaxed);
-        let ficheros_total = c.ficheros_total.load(Ordering::Relaxed);
+        let ficheros_total = c
+            .ficheros_total
+            .load(Ordering::Relaxed)
+            .saturating_sub(ficheros_apartados);
+        // --- fin R1 ---
         let t = self.inicio.elapsed();
         let estado = efectivo(ctx, ctx.mando.estado());
         let trabajo = trabajo_pendiente(ctx);
@@ -555,6 +564,9 @@ impl Muestreo {
         acumulado.escaneo_terminado = definitivo;
         acumulado.en_cola = estado == EstadoTarea::EnCola;
         acumulado.capacidad_verificacion = u64::from(verificadores_n);
+        // --- R1 ---
+        acumulado.bytes_copiados = c.bytes_copiados.load(Ordering::Relaxed);
+        // --- fin R1 ---
         let (reparto, ventana) = self.muestras.muestra(t, acumulado);
         let decidido = (reparto.en_cola || ventana >= crate::limitante::VENTANA_MINIMA)
             .then(|| crate::decidir_limitante(&reparto))
@@ -563,6 +575,20 @@ impl Muestreo {
             EstadoTarea::EnCurso | EstadoTarea::EnCola => self.histeresis.muestra(t, decidido),
             _ => None,
         };
+        // --- R1: capacidades y reparto (rediseño §2.4) ---
+        let activa = matches!(estado, EstadoTarea::EnCurso | EstadoTarea::EnCola);
+        let con_datos = activa && (reparto.en_cola || ventana >= crate::limitante::VENTANA_MINIMA);
+        let capacidades = if con_datos {
+            crate::limitante::capacidades(&reparto, ventana)
+        } else {
+            crate::limitante::Capacidades::default()
+        };
+        let reparto_limitantes = if con_datos {
+            crate::limitante::repartir(&reparto)
+        } else {
+            Vec::new()
+        };
+        // --- fin R1 ---
         Progreso {
             fase,
             bytes_hechos: bytes,
@@ -580,7 +606,10 @@ impl Muestreo {
             conflictos_pendientes: c.conflictos_pendientes.load(Ordering::Relaxed),
             motor: MetricasMotor {
                 cola_escaneo: cola(&c.cola_escaneo),
-                cola_ejecucion: cola(&c.cola_ejecucion),
+                // --- R1: lotes en la cola viva ---
+                cola_ejecucion: u32::try_from(ctx.mando.cola.lotes_pendientes().max(0))
+                    .unwrap_or(u32::MAX),
+                // --- fin R1 ---
                 cola_verificacion: cola(&c.cola_verificacion),
                 cola_diario: cola(&c.cola_diario),
                 ejecutores_activos: n(&c.ejecutores_activos),
@@ -593,9 +622,55 @@ impl Muestreo {
                 bytes_por_verificar: trabajo.map(|x| x.por_verificar),
                 bytes_por_volcar: trabajo.and_then(|x| x.por_volcar),
             },
+            // --- R1 ---
+            capacidad_lectura: capacidades.lectura,
+            capacidad_escritura: capacidades.escritura,
+            coste_por_fichero: capacidades.coste_por_fichero,
+            reparto: reparto_limitantes,
+            // --- fin R1 ---
         }
     }
 }
+
+// --- R1: evento `cola` (rediseño §2.4) ---
+
+/// Lo que dura como mínimo entre dos eventos `cola`.
+const INTERVALO_COLA: Duration = Duration::from_millis(250);
+
+/// Emite la instantánea de la cola cuando cambia, como mucho cada
+/// [`INTERVALO_COLA`].
+struct EventoCola {
+    activo: bool,
+    ultimo: Option<crate::EstadoCola>,
+    proximo: Instant,
+}
+
+impl EventoCola {
+    fn nuevo(activo: bool) -> Self {
+        Self {
+            activo,
+            ultimo: None,
+            proximo: Instant::now(),
+        }
+    }
+
+    /// `ya`: sin esperar al intervalo (la última, al terminar).
+    fn muestrear(&mut self, ctx: &Contexto, ya: bool) {
+        if !self.activo || (!ya && Instant::now() < self.proximo) {
+            return;
+        }
+        self.proximo = Instant::now() + INTERVALO_COLA;
+        let estado = ctx.mando.cola.instantanea();
+        if self.ultimo.as_ref() != Some(&estado) {
+            self.ultimo = Some(estado.clone());
+            // Discreto (bloqueante): sin huecos en `seq`. Como mucho 4 por
+            // segundo.
+            ctx.emitir(CuerpoEvento::Cola(estado));
+        }
+    }
+}
+
+// --- fin R1 ---
 
 /// Trabajo por hacer de lo ya copiado (ver [`crate::EntradaEstimador`]).
 #[derive(Debug, Clone, Copy)]
@@ -653,7 +728,7 @@ fn verificadores(op: &crate::Opciones, agrupada: bool, ejecutores: u32) -> u32 {
 fn fase_actual(ctx: &Contexto) -> Fase {
     let c = &ctx.c;
     if c.escaneo_terminado.load(Ordering::Relaxed)
-        && c.cola_ejecucion.load(Ordering::Relaxed) <= 0
+        && ctx.mando.cola.lotes_pendientes() <= 0
         && c.ejecutores_activos.load(Ordering::Relaxed) == 0
         && (c.verificadores_activos.load(Ordering::Relaxed) > 0
             || c.cola_verificacion.load(Ordering::Relaxed) > 0)
@@ -749,7 +824,7 @@ fn coordinar(
     // Ejecutores previstos: los de cada clave de cola de las raíces de los
     // orígenes (los grupos se crean al planificar el primer lote de cada
     // clave; un punto de montaje dentro de un origen puede añadir otro).
-    let (n, varias_claves) = {
+    let (n, _varias_claves) = {
         let mut claves = Vec::new();
         let mut n = 0;
         for o in &discos.origenes {
@@ -878,31 +953,33 @@ fn coordinar(
         } else {
             tx_ver.clone()
         };
-        // Los ejecutores de cada grupo se lanzan con su primer lote (los
-        // lanza el planificador a través de `Colas`).
+        // --- R1: cola viva (rediseño §2.1-§2.2) ---
+        // Los ejecutores de cada grupo se lanzan con su primer trabajo (los
+        // lanza el planificador a través de la `Lanzadera`) y lo piden a la
+        // cola viva.
+        ctx.mando.cola.configurar(op.umbral_pequeno, op.orden_cola);
         let ctx_l = Arc::clone(&ctx);
         let din = Arc::clone(&dinamicos);
-        Some(Colas::nuevas(
-            Box::new(move |g, rx, numeros| {
+        Some(crate::cola_viva::Lanzadera::nueva(Box::new(
+            move |g, numeros| {
                 for i in numeros {
-                    let (c, rx, tv, s, g) = (
+                    let (c, tv, s, g) = (
                         Arc::clone(&ctx_l),
-                        rx.clone(),
                         tx_escritos.clone(),
                         salidas.clone(),
                         Arc::clone(&g),
                     );
                     let nombre = format!("ejecutor-{}-{i}", g.indice);
                     if let Ok(h) = lanzar_hilo(&nombre, &ctx_l, move || {
-                        con_grupo(g, || ejecutor(&c, rx, tv, s));
+                        con_grupo(g, || ejecutor(&c, i, tv, s));
                     }) {
                         ctx_l.discos.ejecutores.fetch_add(1, Ordering::Relaxed);
                         bloquear(&din).push(h);
                     }
                 }
-            }),
-            varias_claves,
-        ))
+            },
+        )))
+        // --- fin R1 ---
     };
     drop((rx_ver, tx_rei, tx_ver));
     let mut planificador = Vec::new();
@@ -937,6 +1014,9 @@ fn coordinar(
     let mut limitador = crate::limitador::Limitador::nuevo(&ctx);
     let intervalo = Duration::from_millis(op.intervalo_progreso_ms.max(10));
     let mut proximo = Instant::now() + intervalo;
+    // --- R1: evento `cola` ---
+    let mut cola_evento = EventoCola::nuevo(op.eventos_cola && !simular);
+    // --- fin R1 ---
     loop {
         // Los ejecutores solo los lanza el planificador: cuando él termina,
         // la lista ya no crece.
@@ -948,6 +1028,13 @@ fn coordinar(
             break;
         }
         ritmo.muestrear(&ctx);
+        // --- R1: límite en caliente y evento `cola` ---
+        if let Some(limite) = ctx.mando.tomar_limite() {
+            ctx.discos.freno.fijar_fijo(limite);
+            limitador.fijar_limite(limite);
+        }
+        cola_evento.muestrear(&ctx, false);
+        // --- fin R1 ---
         limitador.muestrear(&ctx);
         if Instant::now() >= proximo {
             proximo = Instant::now() + intervalo;
@@ -958,6 +1045,9 @@ fn coordinar(
         std::thread::sleep(Duration::from_millis(5));
     }
 
+    // --- R1: la última instantánea (la cola vacía) ---
+    cola_evento.muestrear(&ctx, true);
+    // --- fin R1 ---
     let mut carpetas: Vec<CarpetaPlan> = Vec::new();
     for h in planificador {
         match h.join() {

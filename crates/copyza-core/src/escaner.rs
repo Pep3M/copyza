@@ -78,6 +78,8 @@ pub(crate) fn escanear(
         bytes: 0,
         ultimo: Instant::now(),
     };
+    // Identificador de cada entrada para las órdenes de cola (rediseño §2.3).
+    let mut siguiente_id = 0u64;
     let enviar_error = |err: ErrorCopia| {
         let conf = ctx.fallo(err, None);
         if let Some(t) = &tx_diario {
@@ -176,7 +178,9 @@ pub(crate) fn escanear(
                 profundidad: p.profundidad,
                 replanificada: 0,
                 sabido_distinto: false,
+                id: crate::IdFichero(siguiente_id),
             };
+            siguiente_id += 1;
             // Pausa: el escáner se para antes de cada envío.
             if !ctx.mando.esperar_si_pausa() {
                 return;

@@ -29,6 +29,10 @@ pub fn r(s: &str) -> RutaEvento {
 
 pub fn progreso(bytes_hechos: u64, bytes_total: u64, velocidad: u64) -> CuerpoEvento {
     CuerpoEvento::Progreso(Progreso {
+        capacidad_lectura: None,
+        capacidad_escritura: None,
+        coste_por_fichero: None,
+        reparto: Vec::new(),
         fase: Fase::Copiando,
         bytes_hechos,
         bytes_total,

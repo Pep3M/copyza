@@ -18,6 +18,7 @@
 //! `docs/diseno/fase1.md`.
 
 mod cola_discos;
+mod cola_viva;
 mod conflicto;
 mod contexto;
 mod coordinador;
@@ -74,6 +75,11 @@ pub use opciones::{
 };
 pub use plan::{Accion, MotivoEstrategia};
 pub use ruta::RutaEvento;
+
+// --- R1: cola viva (rediseño §2.1-§2.4) ---
+pub use evento::{EstadoCola, FicheroActivo, FicheroCola, FraccionLimitante, IdFichero};
+pub use opciones::OrdenCola;
+// --- fin R1 ---
 
 // --- I: historial (fase3 §3.4) ---
 pub use historial::{

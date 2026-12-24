@@ -110,6 +110,27 @@ pub enum OrdenFisico {
     No,
 }
 
+// --- R1: cola viva (rediseño §2.1) ---
+
+/// En qué orden salen los ficheros grandes de la cola (`--orden`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum OrdenCola {
+    /// Por defecto: de mayor a menor tamaño. Cada ejecutor toma el mayor de
+    /// lo que haya en la cola en ese momento (no espera al fin del escaneo).
+    #[default]
+    Peso,
+    /// En el orden en que los ve el escáner (el de antes del rediseño; en un
+    /// HDD, el orden físico).
+    Origen,
+}
+
+/// Tamaño por defecto desde el que un fichero va a la cola de grandes.
+pub const UMBRAL_PEQUENO: u64 = 1 << 20;
+
+// --- fin R1 ---
+
 /// Qué hacer con los enlaces simbólicos del origen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -206,6 +227,17 @@ pub struct Opciones {
     /// No se guarda en el diario.
     #[serde(skip)]
     pub carpeta_diarios: Option<PathBuf>,
+    // --- R1: cola viva (rediseño §2.1-§2.4) ---
+    /// Orden de la cola de grandes.
+    pub orden_cola: OrdenCola,
+    /// Los ficheros de menos de este tamaño forman el grupo de pequeños, que
+    /// se copia por lotes en paralelo con los grandes (por defecto 1 MiB).
+    /// Con 0, todos van a la cola de grandes.
+    pub umbral_pequeno: u64,
+    /// Emitir el evento `cola` (instantánea de la cola, cuando cambia y como
+    /// mucho cada 250 ms). La GUI lo pide siempre; la CLI, con `--cola`.
+    pub eventos_cola: bool,
+    // --- fin R1 ---
 }
 
 impl Default for Opciones {
@@ -230,6 +262,11 @@ impl Default for Opciones {
             simular: false,
             comparar_en_vista_previa: false,
             carpeta_diarios: None,
+            // --- R1 ---
+            orden_cola: OrdenCola::default(),
+            umbral_pequeno: UMBRAL_PEQUENO,
+            eventos_cola: false,
+            // --- fin R1 ---
         }
     }
 }

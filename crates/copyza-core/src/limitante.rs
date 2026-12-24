@@ -139,6 +139,9 @@ pub struct Reparto {
     pub ficheros: u64,
     /// Bytes hechos en la ventana.
     pub bytes: u64,
+    /// Bytes copiados de verdad (flujo propio) en la ventana: los que pasan
+    /// por leer y escribir (rediseño §2.4).
+    pub bytes_copiados: u64,
     /// Tamaño medio de los ficheros conocidos (los escaneados); 0 si no se
     /// sabe, y entonces se usa el de la ventana.
     pub tamano_medio: u64,
@@ -173,6 +176,17 @@ fn parte(a: u64, total: u64) -> f64 {
     }
 }
 
+/// Tamaño medio de lo hecho en la ventana por debajo de [`PEQUENO`]. Sin
+/// ficheros terminados (se cuentan al confirmarse, por grupos), por lo que
+/// se lee.
+fn son_pequenos(r: &Reparto) -> bool {
+    match (r.tamano_medio, r.ficheros) {
+        (0, 0) => false,
+        (0, n) => r.bytes / n < PEQUENO,
+        (m, _) => m < PEQUENO,
+    }
+}
+
 /// Qué limita la copia según el reparto del tiempo de una ventana. Pura;
 /// `None` si no hay datos para decir nada.
 pub fn decidir(r: &Reparto) -> Option<Limitante> {
@@ -203,13 +217,7 @@ pub fn decidir(r: &Reparto) -> Option<Limitante> {
             Limitante::Limite
         });
     }
-    // Tamaño medio de lo hecho en la ventana. Sin ficheros terminados (se
-    // cuentan al confirmarse, por grupos), por lo que se lee.
-    let pequenos = match (r.tamano_medio, r.ficheros) {
-        (0, 0) => false,
-        (0, n) => r.bytes / n < PEQUENO,
-        (m, _) => m < PEQUENO,
-    };
+    let pequenos = son_pequenos(r);
     if parte(r.esperando_salida, r.ocupado) >= UMBRAL_SALIDA {
         // La cola siguiente (sincronizador o verificadores) va llena: la
         // verificación si los verificadores no dan más; si no, sincronizar
@@ -246,6 +254,119 @@ pub fn decidir(r: &Reparto) -> Option<Limitante> {
         .filter(|(t, _)| *t > 0)
         .map(|(_, l)| l)
 }
+
+// --- R1: capacidades y reparto (rediseño §2.4) ---
+
+/// Capacidades estimadas de una ventana (campos de `Progreso`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Capacidades {
+    /// Bytes/s que daría el origen.
+    pub lectura: Option<u64>,
+    /// Bytes/s que daría el destino.
+    pub escritura: Option<u64>,
+    /// Microsegundos de un ejecutor por fichero en metadatos.
+    pub coste_por_fichero: Option<u64>,
+}
+
+/// Capacidades de lectura y escritura y coste por fichero de una ventana
+/// de `ventana`. El tiempo de cada etapa es la suma de los ejecutores: se
+/// divide entre los que trabajaron a la vez (al menos uno) para tenerlo en
+/// tiempo de reloj. Pura.
+pub(crate) fn capacidades(r: &Reparto, ventana: Duration) -> Capacidades {
+    let ns = u64::try_from(ventana.as_nanos()).unwrap_or(u64::MAX);
+    if ns == 0 || r.ocupado < MINIMO_NS {
+        return Capacidades::default();
+    }
+    #[allow(clippy::cast_precision_loss, reason = "proporciones")]
+    let a_la_vez = (r.ocupado as f64 / ns as f64).max(1.0);
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "estimaciones positivas, muy por debajo de u64::MAX"
+    )]
+    let tasa = |etapa: u64| {
+        (etapa >= MINIMO_NS && r.bytes_copiados > 0)
+            .then(|| (r.bytes_copiados as f64 * 1e9 * a_la_vez / etapa as f64) as u64)
+    };
+    let freno = r.limite + r.discreto;
+    let resto = r
+        .ocupado
+        .saturating_sub(freno + r.esperando_salida + r.leyendo + r.escribiendo + r.hasheando);
+    Capacidades {
+        lectura: tasa(r.leyendo),
+        escritura: tasa(r.escribiendo),
+        coste_por_fichero: (r.ficheros > 0).then(|| resto / r.ficheros / 1000),
+    }
+}
+
+/// Fracción del tiempo de los ejecutores en la ventana que se lleva cada
+/// [`Limitante`], con los mismos criterios que [`decidir`]: leer es el
+/// origen; escribir, el destino; hashear, la CPU; esperar al freno, el
+/// límite o el modo discreto; esperar trabajo con el escaneo en marcha, el
+/// escaneo; esperar a la cola siguiente, la verificación (o el destino); y
+/// el resto, el coste por fichero (o el destino con ficheros grandes). De
+/// mayor a menor, sin los ceros. Pura.
+pub(crate) fn repartir(r: &Reparto) -> Vec<crate::FraccionLimitante> {
+    if r.en_cola {
+        return vec![crate::FraccionLimitante {
+            limitante: Limitante::EnCola,
+            fraccion: 1.0,
+        }];
+    }
+    let pequenos = son_pequenos(r);
+    let verificadores_llenos =
+        parte(r.verificando, r.capacidad_verificacion) >= UMBRAL_VERIFICADORES;
+    let freno = r.limite + r.discreto;
+    let resto = r
+        .ocupado
+        .saturating_sub(freno + r.esperando_salida + r.leyendo + r.escribiendo + r.hasheando);
+    let resto_es = if pequenos {
+        Limitante::PorFichero
+    } else {
+        Limitante::DiscoDestino
+    };
+    let salida_es = if verificadores_llenos {
+        Limitante::Verificacion
+    } else {
+        resto_es
+    };
+    let mut partes: Vec<(Limitante, u64)> = Vec::with_capacity(8);
+    let mut sumar = |l: Limitante, t: u64| {
+        if t == 0 {
+            return;
+        }
+        match partes.iter_mut().find(|(x, _)| *x == l) {
+            Some((_, v)) => *v += t,
+            None => partes.push((l, t)),
+        }
+    };
+    sumar(Limitante::DiscoOrigen, r.leyendo);
+    sumar(Limitante::DiscoDestino, r.escribiendo);
+    sumar(Limitante::Cpu, r.hasheando);
+    sumar(Limitante::Limite, r.limite);
+    sumar(Limitante::Discreto, r.discreto);
+    sumar(salida_es, r.esperando_salida);
+    sumar(resto_es, resto);
+    if !r.escaneo_terminado {
+        sumar(Limitante::Escaneo, r.esperando_trabajo);
+    }
+    let total: u64 = partes.iter().map(|(_, t)| *t).sum();
+    if total < MINIMO_NS {
+        return Vec::new();
+    }
+    partes.sort_by_key(|a| std::cmp::Reverse(a.1));
+    partes
+        .into_iter()
+        .map(|(limitante, t)| crate::FraccionLimitante {
+            limitante,
+            #[allow(clippy::cast_possible_truncation, reason = "fracción entre 0 y 1")]
+            fraccion: parte(t, total) as f32,
+        })
+        .collect()
+}
+
+// --- fin R1 ---
 
 /// Histéresis de 3 s: un valor nuevo se publica cuando lleva 3 s siendo el
 /// que sale. El primero sale enseguida y `en_cola` también (es un estado).
@@ -353,6 +474,7 @@ impl Muestras {
             capacidad_verificacion: a.capacidad_verificacion.saturating_mul(ns),
             ficheros: d(a.ficheros, b.ficheros),
             bytes: d(a.bytes, b.bytes),
+            bytes_copiados: d(a.bytes_copiados, b.bytes_copiados),
             tamano_medio: a.tamano_medio,
             escaneo_terminado: a.escaneo_terminado,
             en_cola: a.en_cola,

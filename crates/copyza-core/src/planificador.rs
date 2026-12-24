@@ -18,7 +18,8 @@ use copyza_io::{
 };
 use crossbeam_channel::{Receiver, Sender, TryRecvError, never, select};
 
-use crate::cola_discos::{Colas, Grupo};
+use crate::cola_discos::Grupo;
+use crate::cola_viva::{CerrarAlSalir, Lanzadera};
 use crate::orden::Orden;
 
 use crate::contexto::{
@@ -33,10 +34,10 @@ use crate::{
     RutaEvento, TipoAviso, TipoError, Verificacion, nombre_alternativo, nombre_temporal,
 };
 
-/// Ficheros de menos de 1 MiB van en lotes; los demás, de uno en uno.
-const UMBRAL_GRANDE: u64 = 1 << 20;
-const MAX_LOTE_FICHEROS: usize = 32;
-const MAX_LOTE_BYTES: u64 = 8 << 20;
+/// Piezas que el planificador junta antes de meterlas en la cola viva (y
+/// también las mete cada vez que no tiene nada a la vista): así los
+/// ejecutores que esperan se encuentran lotes enteros y no de un fichero.
+const MAX_POR_METER: usize = 32;
 /// Veces que una entrada puede volver al planificador por `ya_existe`.
 const MAX_REPLANIFICAR: u8 = 3;
 
@@ -80,11 +81,11 @@ pub(crate) struct Planificador<'a> {
     decisiones: HashMap<ClaveRuta, Decision>,
     bytes_a_escribir: u64,
     aviso_espacio: bool,
-    /// Lotes abiertos de ficheros pequeños, uno por grupo de ejecutores:
-    /// `(grupo, piezas, bytes)`.
-    lotes: Vec<(usize, Vec<Pieza>, u64)>,
-    /// Canales de los grupos de ejecutores (`None` al simular).
-    colas: Option<Colas>,
+    /// Piezas planificadas camino de la cola viva, con `true` si su origen
+    /// sale en orden físico (rediseño §2.1-§2.2).
+    por_meter: Vec<(Pieza, bool)>,
+    /// Lanza los ejecutores de cada grupo (`None` al simular).
+    colas: Option<Lanzadera>,
     /// Discos físicos de la tarea (fase2 §3.5).
     discos: DiscosTarea,
     /// Discos de cada volumen de origen, por `(índice de origen, volumen)`.
@@ -164,7 +165,7 @@ impl<'a> Planificador<'a> {
         ctx: &'a Contexto,
         raices_destino: Vec<PathBuf>,
         info_destino: InfoVolumen,
-        colas: Option<Colas>,
+        colas: Option<Lanzadera>,
         discos: DiscosTarea,
         tx_diario: Option<Sender<Confirmacion>>,
     ) -> Self {
@@ -187,7 +188,7 @@ impl<'a> Planificador<'a> {
             decisiones,
             bytes_a_escribir: 0,
             aviso_espacio: false,
-            lotes: Vec::new(),
+            por_meter: Vec::new(),
             colas,
             discos,
             discos_origen: HashMap::new(),
@@ -210,7 +211,12 @@ impl<'a> Planificador<'a> {
         rx: Receiver<Entrada>,
         rx_reiny: Receiver<Entrada>,
     ) -> Vec<CarpetaPlan> {
-        let c = &self.ctx.c;
+        let ctx = self.ctx;
+        let c = &ctx.c;
+        let cola = &ctx.mando.cola;
+        // Si el planificador sale (también por un pánico), los ejecutores
+        // dejan de esperar trabajo.
+        let _cierre = CerrarAlSalir(cola);
         let mut escaneo_abierto = true;
         loop {
             if self.ctx.cancelado() {
@@ -239,17 +245,17 @@ impl<'a> Planificador<'a> {
                 self.planificar(e);
             }
             self.vaciar_lote();
-            if let Some(colas) = &mut self.colas {
-                colas.repartir(self.ctx);
+            // Todo hecho salvo lo apartado por el usuario (que sigue en
+            // `en_vuelo` hasta el final, por si lo devuelve).
+            let apartados = i64::try_from(cola.apartados().0).unwrap_or(i64::MAX);
+            let hecho = !escaneo_abierto
+                && rx_reiny.is_empty()
+                && c.en_vuelo.load(Ordering::SeqCst) <= apartados;
+            if hecho && self.aparcados.is_empty() && cola.cerrar_si_solo_apartados(&c.en_vuelo) {
+                break;
             }
-            if !escaneo_abierto && c.en_vuelo.load(Ordering::SeqCst) <= 0 && rx_reiny.is_empty() {
-                if self.aparcados.is_empty() {
-                    break;
-                }
-                c.esperando_decisiones.store(true, Ordering::SeqCst);
-            } else {
-                c.esperando_decisiones.store(false, Ordering::SeqCst);
-            }
+            c.esperando_decisiones
+                .store(hecho && !self.aparcados.is_empty(), Ordering::SeqCst);
             let rx_esc = if escaneo_abierto { rx.clone() } else { never() };
             select! {
                 recv(rx_esc) -> m => {
@@ -272,6 +278,18 @@ impl<'a> Planificador<'a> {
         }
         if !self.ctx.cancelado() {
             self.vaciar_lote();
+        }
+        cola.cerrar();
+        // Al cancelar: lo que no llegó a empezar se descarta.
+        for l in cola.vaciar_todo() {
+            c.en_vuelo.fetch_sub(l.len() as i64, Ordering::SeqCst);
+        }
+        for p in std::mem::take(&mut self.por_meter) {
+            drop(p);
+            c.en_vuelo.fetch_sub(1, Ordering::SeqCst);
+        }
+        if !self.ctx.abortado() {
+            self.confirmar_apartados();
         }
         c.esperando_decisiones.store(false, Ordering::SeqCst);
         self.cerrar_vista_previa();
@@ -408,27 +426,88 @@ impl<'a> Planificador<'a> {
         });
     }
 
-    fn enviar(&mut self, lote: Lote) {
+    /// Una comparación con el destino existente: a la cola viva enseguida.
+    fn enviar_comparacion(&mut self, lote: Lote) {
         let n = lote.len() as i64;
-        let Some(colas) = &mut self.colas else {
-            self.ctx.c.en_vuelo.fetch_sub(n, Ordering::SeqCst);
-            return;
+        let grupo = lote.grupo();
+        let preparado = match &mut self.colas {
+            Some(colas) => colas.preparar(self.ctx, grupo),
+            None => false,
         };
-        if !self.ctx.mando.esperar_si_pausa() {
+        if !preparado || !self.ctx.mando.esperar_si_pausa() {
             self.ctx.c.en_vuelo.fetch_sub(n, Ordering::SeqCst);
             return;
         }
-        colas.enviar(self.ctx, lote);
+        self.ctx.mando.cola.meter_otro(lote);
     }
 
+    /// Una pieza para copiar: se junta con otras y va a la cola viva.
+    fn enviar_pieza(&mut self, pieza: Pieza) {
+        let fisico = self.orden.ordenado(pieza.entrada.estado.volumen);
+        self.por_meter.push((pieza, fisico));
+        if self.por_meter.len() >= MAX_POR_METER {
+            self.vaciar_lote();
+        }
+    }
+
+    /// Mete en la cola viva lo que se ha ido juntando (lanzando los
+    /// ejecutores de cada grupo nuevo). Espera mientras la tarea esté en
+    /// pausa o la cola, llena.
     fn vaciar_lote(&mut self) {
-        if self.lotes.is_empty() {
+        if self.por_meter.is_empty() {
             return;
         }
-        for (_, piezas, _) in std::mem::take(&mut self.lotes) {
-            if !piezas.is_empty() {
-                self.enviar(Lote::Copia(piezas));
-            }
+        let mut piezas = std::mem::take(&mut self.por_meter);
+        let ctx = self.ctx;
+        let c = &ctx.c;
+        if let Some(colas) = &mut self.colas {
+            piezas.retain(|(p, _)| {
+                let ok = colas.preparar(ctx, p.grupo);
+                if !ok {
+                    c.en_vuelo.fetch_sub(1, Ordering::SeqCst);
+                }
+                ok
+            });
+        } else {
+            c.en_vuelo.fetch_sub(piezas.len() as i64, Ordering::SeqCst);
+            return;
+        }
+        if !ctx.mando.esperar_si_pausa() {
+            c.en_vuelo.fetch_sub(piezas.len() as i64, Ordering::SeqCst);
+            return;
+        }
+        let umbral = ctx.peticion.opciones.umbral_pequeno;
+        let grandes = piezas
+            .iter()
+            .filter(|(p, _)| p.entrada.estado.tamano >= umbral)
+            .count();
+        let cola = &ctx.mando.cola;
+        cola.esperar_sitio(&ctx.mando, grandes, piezas.len() - grandes);
+        cola.meter(piezas);
+    }
+
+    /// Los ficheros que el usuario quitó de la cola, ya cerrada: se anotan
+    /// como saltados por el usuario (en el diario, para no copiarlos al
+    /// reanudar) y salen de los totales.
+    fn confirmar_apartados(&self) {
+        let c = &self.ctx.c;
+        for p in self.ctx.mando.cola.tomar_apartados() {
+            restar(&c.bytes_total, p.entrada.estado.tamano);
+            restar(&c.ficheros_total, 1);
+            c.en_vuelo.fetch_sub(1, Ordering::SeqCst);
+            self.confirmar(Confirmacion {
+                registros: vec![Registro::Fichero {
+                    clave: p.clave,
+                    estado: EstadoFichero::Saltado {
+                        accion: Accion::SaltarPorUsuario,
+                    },
+                }],
+                cuenta: Cuenta {
+                    accion: Some(Accion::SaltarPorUsuario),
+                    ..Cuenta::default()
+                },
+                ..Confirmacion::default()
+            });
         }
     }
 
@@ -1280,7 +1359,7 @@ impl<'a> Planificador<'a> {
             grupo,
         };
         self.ctx.c.en_vuelo.fetch_add(1, Ordering::SeqCst);
-        self.enviar(Lote::Comparar(Box::new(pieza)));
+        self.enviar_comparacion(Lote::Comparar(Box::new(pieza)));
     }
 
     /// Destino existente y distinto: política de conflictos o decisión.
@@ -1743,23 +1822,6 @@ impl<'a> Planificador<'a> {
             reanudacion: false,
         };
         self.ctx.c.en_vuelo.fetch_add(1, Ordering::SeqCst);
-        if tamano >= UMBRAL_GRANDE {
-            self.enviar(Lote::Copia(vec![pieza]));
-            return;
-        }
-        let i = match self.lotes.iter().position(|(g, _, _)| *g == grupo) {
-            Some(i) => i,
-            None => {
-                self.lotes.push((grupo, Vec::new(), 0));
-                self.lotes.len() - 1
-            }
-        };
-        let (_, piezas, bytes) = &mut self.lotes[i];
-        piezas.push(pieza);
-        *bytes += tamano;
-        if piezas.len() >= MAX_LOTE_FICHEROS || *bytes >= MAX_LOTE_BYTES {
-            let (_, piezas, _) = self.lotes.swap_remove(i);
-            self.enviar(Lote::Copia(piezas));
-        }
+        self.enviar_pieza(pieza);
     }
 }

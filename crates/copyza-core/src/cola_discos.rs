@@ -28,9 +28,8 @@
 //! la CI que se detectan como HDD).
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions, TryLockError};
-use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -41,9 +40,6 @@ use copyza_io::{
     Observador, PoolDeBuffers, Trabajo,
 };
 
-use crossbeam_channel::{Receiver, Select, Sender, TrySendError, bounded};
-
-use crate::contexto::{Contexto, Lote};
 use crate::mando::EstadoMando;
 use crate::util::bloquear;
 
@@ -458,179 +454,10 @@ impl Backend for BackendEnCola {
 }
 
 // ---- canales de lotes por grupo ----
-
-/// Lanza los ejecutores de un grupo, que leen de `rx`: los números del
-/// rango (todos al crear el grupo; los que falten si luego sube,
-/// [`Colas::completar`]).
-pub(crate) type Lanzador = Box<dyn FnMut(Arc<Grupo>, Receiver<Lote>, Range<usize>) + Send>;
-
-/// Piezas que el planificador puede tener esperando a que la cola de su
-/// grupo tenga sitio. Con un solo grupo no se usa (se envía bloqueando, como
-/// en la Fase 1); con varios, deja que el planificador siga con los demás
-/// discos mientras uno lento va lleno.
-const MAX_PENDIENTES: usize = 16_384;
-
-/// Canales de lotes del planificador, uno por grupo; crea cada grupo de
-/// ejecutores al enviarle su primer lote.
-pub(crate) struct Colas {
-    canales: Vec<Option<Sender<Lote>>>,
-    /// Por grupo, el otro extremo de su canal (para lanzar más ejecutores)
-    /// y cuántos se han lanzado.
-    receptores: Vec<Option<(Receiver<Lote>, usize)>>,
-    pendientes: Vec<VecDeque<Lote>>,
-    /// Piezas en `pendientes`.
-    n_pendientes: usize,
-    /// Se prevén varias claves de cola (varios orígenes en discos
-    /// distintos): nunca se envía bloqueando, o el planificador se quedaría
-    /// parado en la cola llena del primer disco sin llegar a los demás.
-    varias: bool,
-    lanzar: Lanzador,
-}
-
-impl Colas {
-    /// `varias`: la tarea empieza con más de una clave de cola.
-    pub(crate) fn nuevas(lanzar: Lanzador, varias: bool) -> Self {
-        Self {
-            canales: Vec::new(),
-            receptores: Vec::new(),
-            pendientes: Vec::new(),
-            n_pendientes: 0,
-            varias,
-            lanzar,
-        }
-    }
-
-    /// `true` si el grupo `i` tiene canal (lo crea si hace falta).
-    fn preparar(&mut self, ctx: &Contexto, i: usize) -> bool {
-        if self.canales.len() <= i {
-            self.canales.resize_with(i + 1, || None);
-            self.receptores.resize_with(i + 1, || None);
-            self.pendientes.resize_with(i + 1, VecDeque::new);
-        }
-        if self.canales[i].is_none() {
-            let Some(g) = ctx.discos.grupo_numero(i) else {
-                return false;
-            };
-            let hilos = g.hilos();
-            let (tx, rx) = bounded(4 * hilos.max(1));
-            (self.lanzar)(g, rx.clone(), 0..hilos);
-            self.canales[i] = Some(tx);
-            self.receptores[i] = Some((rx, hilos));
-        }
-        true
-    }
-
-    /// Lanza los ejecutores que le falten al grupo `i` si ya tiene canal (si
-    /// no, se lanzan todos con su primer lote).
-    pub(crate) fn completar(&mut self, ctx: &Contexto, i: usize) {
-        let (Some(Some((rx, lanzados))), Some(g)) =
-            (self.receptores.get_mut(i), ctx.discos.grupo_numero(i))
-        else {
-            return;
-        };
-        let hilos = g.hilos();
-        if *lanzados < hilos {
-            let rango = *lanzados..hilos;
-            *lanzados = hilos;
-            (self.lanzar)(g, rx.clone(), rango);
-        }
-    }
-
-    fn descartar(ctx: &Contexto, lote: &Lote) {
-        ctx.c
-            .en_vuelo
-            .fetch_sub(lote.len() as i64, Ordering::SeqCst);
-    }
-
-    /// Envía un lote a los ejecutores de su grupo.
-    pub(crate) fn enviar(&mut self, ctx: &Contexto, lote: Lote) {
-        let i = lote.grupo();
-        if !self.preparar(ctx, i) {
-            Self::descartar(ctx, &lote);
-            return;
-        }
-        let un_grupo =
-            !self.varias && self.n_pendientes == 0 && self.canales.iter().flatten().count() == 1;
-        if un_grupo {
-            let Some(tx) = &self.canales[i] else {
-                return;
-            };
-            ctx.c.cola_ejecucion.fetch_add(1, Ordering::Relaxed);
-            if let Err(e) = tx.send(lote) {
-                ctx.c.cola_ejecucion.fetch_sub(1, Ordering::Relaxed);
-                Self::descartar(ctx, &e.0);
-            }
-            return;
-        }
-        self.n_pendientes += lote.len();
-        self.pendientes[i].push_back(lote);
-        self.repartir(ctx);
-        while self.n_pendientes > MAX_PENDIENTES && !ctx.cancelado() {
-            self.esperar_sitio(ctx, Duration::from_millis(100));
-        }
-    }
-
-    /// Pasa a sus canales todo lo pendiente que quepa, sin esperar.
-    pub(crate) fn repartir(&mut self, ctx: &Contexto) {
-        if self.n_pendientes == 0 {
-            return;
-        }
-        for (i, cola) in self.pendientes.iter_mut().enumerate() {
-            let Some(tx) = &self.canales[i] else {
-                continue;
-            };
-            while let Some(lote) = cola.pop_front() {
-                let n = lote.len();
-                ctx.c.cola_ejecucion.fetch_add(1, Ordering::Relaxed);
-                match tx.try_send(lote) {
-                    Ok(()) => self.n_pendientes -= n,
-                    Err(TrySendError::Full(l)) => {
-                        ctx.c.cola_ejecucion.fetch_sub(1, Ordering::Relaxed);
-                        cola.push_front(l);
-                        break;
-                    }
-                    Err(TrySendError::Disconnected(l)) => {
-                        ctx.c.cola_ejecucion.fetch_sub(1, Ordering::Relaxed);
-                        self.n_pendientes -= n;
-                        Self::descartar(ctx, &l);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Espera (hasta `tiempo`) a que algún grupo con lotes pendientes tenga
-    /// sitio y le manda uno.
-    fn esperar_sitio(&mut self, ctx: &Contexto, tiempo: Duration) {
-        let mut sel = Select::new();
-        let mut grupos = Vec::new();
-        for (i, cola) in self.pendientes.iter().enumerate() {
-            if !cola.is_empty()
-                && let Some(tx) = &self.canales[i]
-            {
-                sel.send(tx);
-                grupos.push(i);
-            }
-        }
-        if grupos.is_empty() {
-            return;
-        }
-        let Ok(op) = sel.select_timeout(tiempo) else {
-            return;
-        };
-        let i = grupos[op.index()];
-        let (Some(tx), Some(lote)) = (&self.canales[i], self.pendientes[i].pop_front()) else {
-            return;
-        };
-        let n = lote.len();
-        self.n_pendientes -= n;
-        ctx.c.cola_ejecucion.fetch_add(1, Ordering::Relaxed);
-        if let Err(e) = op.send(tx, lote) {
-            ctx.c.cola_ejecucion.fetch_sub(1, Ordering::Relaxed);
-            Self::descartar(ctx, &e.0);
-        }
-    }
-}
+//
+// Desde el rediseño (§2.1-§2.2) los ejecutores piden el trabajo a la cola
+// viva de la tarea ([`crate::cola_viva`]), que también lanza los ejecutores
+// de cada grupo ([`crate::cola_viva::Lanzadera`]).
 
 // ---- cerrojos entre tareas ----
 

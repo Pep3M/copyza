@@ -304,6 +304,10 @@ fn una_sola_region_viva_y_sin_el_progreso() {
         &ev(
             2,
             CuerpoEvento::Progreso(Progreso {
+                capacidad_lectura: None,
+                capacidad_escritura: None,
+                coste_por_fichero: None,
+                reparto: Vec::new(),
                 fase: Fase::Copiando,
                 bytes_hechos: 420,
                 bytes_total: 1000,
