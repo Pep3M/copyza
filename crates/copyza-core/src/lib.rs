@@ -39,6 +39,9 @@ mod opciones;
 mod orden;
 mod plan;
 mod planificador;
+// --- R2: registro completo (fase3-rediseno §2.6) ---
+pub mod registro;
+// --- fin R2 ---
 mod ritmo;
 mod ruta;
 mod seguridad;
@@ -77,6 +80,9 @@ pub use historial::{
     EnMemoria, Entorno, EntradaHistorial, ErrorHistorial, Filtro, Historial, InformeExportado,
 };
 // --- fin I ---
+// --- R2: registro completo ---
+pub use registro::RegistroCopia;
+// --- fin R2 ---
 
 // Tipos de los crates de abajo que aparecen en la API pública.
 pub use copyza_hash::{Algoritmo, Huella};

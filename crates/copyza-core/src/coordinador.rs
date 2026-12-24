@@ -435,7 +435,14 @@ pub(crate) fn lanzar(
     };
     let diario = diario.map(Arc::new);
     let (tx, rx) = bounded(1024);
-    let emisor = Arc::new(Emisor::nuevo(tx));
+    // --- R2: recogida del registro ---
+    // Al simular no hay entrada en el historial: nada que recoger.
+    let emisor = Arc::new(if simular {
+        Emisor::nuevo(tx)
+    } else {
+        Emisor::con_registro(tx)
+    });
+    // --- fin R2 ---
     let mando = Mando::nuevo();
     let mut ctx = nuevo_contexto(
         piezas,
@@ -1013,7 +1020,12 @@ fn coordinar(
     drop(ctx);
     // --- I: historial ---
     if !simular && !abortado {
-        crate::historial::anotar_tarea(&prep, &informe, diario.as_deref());
+        // --- R2: recogida del registro ---
+        let registro = emisor
+            .registro()
+            .map(|r| r.cerrar(informe.resultado, emisor.ms()));
+        // --- fin R2 ---
+        crate::historial::anotar_tarea(&prep, &informe, diario.as_deref(), registro);
     }
     // --- fin I ---
     // Terminada sin errores: el diario ya no hace falta. Con errores se

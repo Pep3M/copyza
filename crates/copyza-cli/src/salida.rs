@@ -195,7 +195,7 @@ fn clases(discos: &[DiscoFisico]) -> Option<String> {
 }
 
 /// «Limita: …» en español (Fase 3, §3.2).
-fn texto_limita(l: Limitante, origen: Option<&str>, destino: Option<&str>) -> String {
+pub(crate) fn texto_limita(l: Limitante, origen: Option<&str>, destino: Option<&str>) -> String {
     let con = |base: &str, clase: Option<&str>| match clase {
         Some(c) => format!("{base} ({c})"),
         None => base.to_owned(),

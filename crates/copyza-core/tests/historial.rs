@@ -424,3 +424,199 @@ fn informe_exportado_y_manifiesto() {
     assert!(h.borrar(&e.clave).expect("borrar"));
     assert!(!guardado.exists());
 }
+
+// ---- R2: registro completo (fase3-rediseno §2.6) ----
+
+#[test]
+fn el_registro_completo_va_con_la_entrada() {
+    use copyza_core::EstadoTarea;
+    use copyza_core::historial::VERSION_ENTRADA;
+    use copyza_core::registro::{PASO_INICIAL_MS, QuienDecide, Suceso, TipoDecision};
+
+    let t = tempfile::tempdir().expect("tmp");
+    let (o, d, j) = (
+        t.path().join("Fotos"),
+        t.path().join("usb"),
+        t.path().join("j"),
+    );
+    sembrar(&o, 20);
+    // Un conflicto idéntico y uno distinto (la política por defecto salta).
+    escribir(&d.join("Fotos/sub/f0.txt"), b"contenido 0");
+    escribir(&d.join("Fotos/sub/f1.txt"), b"otra cosa");
+    let (motor, _) = motor_std();
+    let tarea = motor
+        .iniciar(peticion(&o, &d, opciones(&j)))
+        .expect("iniciar");
+    let mando = tarea.mando();
+    mando.pausar().expect("pausar");
+    std::thread::sleep(Duration::from_millis(150));
+    mando.reanudar().expect("reanudar");
+    let (_, r) = ejecutar(tarea);
+    let informe = r.expect("informe");
+
+    let h = Historial::para_diarios(Some(&j)).expect("historial");
+    // La lista va sin el registro (ligera).
+    let todo = h.cargar().expect("cargar");
+    let ligera = &todo.entradas()[0];
+    assert_eq!(ligera.version_entrada, VERSION_ENTRADA);
+    assert!(ligera.registro.is_none());
+    // La entrada sola, con él.
+    let e = h.entrada(&ligera.clave).expect("leer").expect("existe");
+    let reg = e.registro.clone().expect("registro");
+    assert_eq!(h.registro(&e.clave).expect("registro"), Some(reg.clone()));
+
+    // Línea de tiempo: inicio, la pausa y su reanudación, y el fin.
+    let sucesos: Vec<Suceso> = reg.linea.iter().map(|p| p.suceso).collect();
+    assert_eq!(sucesos.first(), Some(&Suceso::Inicio { reanudada: false }));
+    assert_eq!(
+        sucesos.last(),
+        Some(&Suceso::Fin {
+            resultado: informe.resultado
+        })
+    );
+    let pausa = sucesos
+        .iter()
+        .position(|s| {
+            *s == Suceso::Estado {
+                estado: EstadoTarea::Pausada,
+            }
+        })
+        .expect("pausa en la línea");
+    assert!(
+        sucesos[pausa..].contains(&Suceso::Estado {
+            estado: EstadoTarea::EnCurso
+        }),
+        "reanudación tras la pausa: {sucesos:?}"
+    );
+    assert!(reg.linea.windows(2).all(|w| w[0].t_ms <= w[1].t_ms));
+    assert!(reg.linea_omitidos == 0);
+    // Conflictos: el idéntico y el saltado, los dos automáticos.
+    let decisiones: Vec<_> = reg
+        .decisiones
+        .iter()
+        .map(|d| (d.tipo, d.quien, d.cuantos))
+        .collect();
+    assert!(
+        decisiones.contains(&(TipoDecision::SaltarIdenticos, QuienDecide::Automatico, 1))
+            && decisiones.contains(&(TipoDecision::Saltar, QuienDecide::Automatico, 1)),
+        "{decisiones:?}"
+    );
+    // Velocidad y tramos.
+    assert!(!reg.velocidad.is_empty());
+    assert_eq!(reg.paso_ms, PASO_INICIAL_MS);
+    assert!(!reg.tramos.is_empty());
+    let fin = reg.linea.last().map(|p| p.t_ms).unwrap_or(0);
+    assert_eq!(reg.tramos.last().map(|x| x.hasta_ms), Some(fin));
+
+    // El informe exportado lo lleva, aunque se exporte la entrada ligera.
+    let exportado = h
+        .exportar(ligera, &t.path().join("informes"))
+        .expect("exportar");
+    let leido: InformeExportado =
+        serde_json::from_slice(&std::fs::read(&exportado.json).expect("leer")).expect("serde");
+    assert_eq!(leido.version, 2);
+    assert_eq!(leido.registro, Some(reg));
+
+    // Borrar la entrada borra su registro.
+    assert!(h.borrar(&e.clave).expect("borrar"));
+    assert_eq!(h.registro(&e.clave).expect("registro"), None);
+}
+
+/// Una entrada guardada por la versión anterior (generada con el código de
+/// main antes del registro completo) se lee igual, sin registro.
+#[test]
+fn las_entradas_de_la_version_1_se_leen_sin_registro() {
+    let json = include_str!("datos/historial-entrada-v1.json");
+    let e: EntradaHistorial = serde_json::from_str(json).expect("entrada v1");
+    assert_eq!(e.version_entrada, 1);
+    assert!(e.registro.is_none());
+    assert_eq!(e.clave, "1797861780000-3f2a9c0d1e2b4a5f");
+    assert_eq!(e.errores_total, 1);
+    assert_eq!(e.informe.errores.len(), 1);
+
+    // Y desde una base: entra como pendiente y se funde.
+    let t = tempfile::tempdir().expect("tmp");
+    let h = Historial::en(t.path().join("h"));
+    h.fijar_retencion_dias(None).expect("siempre");
+    std::fs::write(
+        h.carpeta()
+            .join(format!("historial-pendiente-{}.json", e.clave)),
+        json,
+    )
+    .expect("pendiente");
+    let todo = h.cargar().expect("cargar");
+    assert_eq!(todo.entradas(), std::slice::from_ref(&e));
+    let leida = h.entrada("3f2a").expect("leer").expect("existe");
+    assert_eq!(leida, e);
+    assert_eq!(h.registro(&e.clave).expect("registro"), None);
+    let x = h
+        .exportar(&e, &t.path().join("informes"))
+        .expect("exportar");
+    let leido: InformeExportado =
+        serde_json::from_slice(&std::fs::read(&x.json).expect("leer")).expect("serde");
+    assert!(leido.registro.is_none());
+    assert_eq!(leido.informe, e.informe);
+}
+
+#[test]
+fn retencion_por_dias() {
+    use copyza_core::RegistroCopia;
+    use copyza_core::historial::{RETENCION_DIAS_POR_DEFECTO, RETENCIONES_DIAS};
+
+    const DIA: i64 = 86_400_000;
+    let ahora = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("reloj")
+            .as_millis(),
+    )
+    .expect("ms");
+    let hace = |n: u64, dias: i64| {
+        let mut e = entrada_falsa(n, "/o", "/d", Resultado::Completada);
+        e.fin_ms = ahora - dias * DIA;
+        e.informe.inicio_ms = e.fin_ms - 1_000;
+        e.clave = clave_de(&e.informe);
+        e.registro = Some(RegistroCopia {
+            paso_ms: 250,
+            linea_omitidos: n,
+            ..RegistroCopia::default()
+        });
+        e
+    };
+    let t = tempfile::tempdir().expect("tmp");
+    let h = Historial::en(t.path().join("h"));
+    assert_eq!(RETENCION_DIAS_POR_DEFECTO, Some(90));
+    assert_eq!(RETENCIONES_DIAS, [Some(30), Some(90), Some(365), None]);
+    assert_eq!(h.retencion_dias().expect("días"), Some(90));
+    let entradas = [hace(1, 100), hace(2, 40), hace(3, 10), hace(4, 0)];
+    h.anotar_varias(&entradas).expect("anotar");
+    let quedan = |h: &Historial| -> Vec<u64> {
+        h.cargar()
+            .expect("cargar")
+            .entradas()
+            .iter()
+            .map(|e| e.informe.ficheros)
+            .collect()
+    };
+    assert_eq!(quedan(&h), [4, 3, 2], "la de hace 100 días sobra");
+    assert_eq!(h.registro(&entradas[0].clave).expect("registro"), None);
+    assert!(h.registro(&entradas[1].clave).expect("registro").is_some());
+
+    assert_eq!(h.fijar_retencion_dias(Some(30)).expect("30"), 1);
+    assert_eq!(h.retencion_dias().expect("días"), Some(30));
+    assert_eq!(quedan(&h), [4, 3]);
+    assert_eq!(
+        h.registro(&entradas[1].clave).expect("registro"),
+        None,
+        "la poda borra también el registro"
+    );
+
+    assert_eq!(h.fijar_retencion_dias(None).expect("siempre"), 0);
+    assert_eq!(h.retencion_dias().expect("días"), None);
+    h.anotar(&entradas[0]).expect("anotar");
+    assert_eq!(quedan(&h), [4, 3, 1], "siempre: no se borra nada");
+    // La retención por número sigue valiendo a la vez.
+    assert_eq!(h.fijar_retencion(2).expect("2"), 1);
+    assert_eq!(quedan(&h), [4, 3]);
+    assert_eq!(h.fijar_retencion_dias(Some(365)).expect("365"), 0);
+}

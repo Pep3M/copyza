@@ -9,7 +9,10 @@ use std::path::PathBuf;
 
 use clap::{Args, ValueEnum};
 use copyza_core::historial::ErrorHistorial;
-use copyza_core::{EntradaHistorial, Filtro, Historial, InformeExportado, Operacion, Resultado};
+use copyza_core::registro::{QuienDecide, RegistroCopia, Suceso, TipoDecision};
+use copyza_core::{
+    EntradaHistorial, EstadoTarea, Filtro, Historial, InformeExportado, Operacion, Resultado,
+};
 
 use crate::{codigos, formato, salida};
 
@@ -46,8 +49,13 @@ pub struct ArgsHistorial {
 
     /// Escribe en stdout el informe completo de una entrada en JSON (su
     /// clave, o el identificador de la tarea o su principio)
-    #[arg(long, value_name = "ID", conflicts_with_all = ["exportar", "borrar", "retener"])]
+    #[arg(long, value_name = "ID", conflicts_with_all = ["exportar", "borrar", "retener", "detalle"])]
     informe: Option<String>,
+
+    /// Enseña el registro de una entrada: velocidad, qué la frenó,
+    /// conflictos y línea de tiempo
+    #[arg(long, value_name = "ID", conflicts_with_all = ["exportar", "borrar", "retener"])]
+    detalle: Option<String>,
 
     /// Exporta el informe de una entrada a CARPETA: JSON y, si lo tiene, el
     /// manifiesto
@@ -62,6 +70,11 @@ pub struct ArgsHistorial {
     /// más antiguas que sobren
     #[arg(long, value_name = "N")]
     retener: Option<usize>,
+
+    /// Cambia cuántos días se guardan las entradas (90 por defecto; un
+    /// número o «siempre») y borra las que terminaron antes
+    #[arg(long, value_name = "DÍAS", value_parser = dias, conflicts_with = "retener")]
+    retener_dias: Option<Dias>,
 
     /// Carpeta de los diarios (el historial está en su subcarpeta «historial»)
     #[arg(long, value_name = "CARPETA")]
@@ -92,6 +105,23 @@ impl From<ResultadoCli> for Resultado {
 }
 
 const MS_DIA: i64 = 86_400_000;
+
+/// Retención por días: `Some(n)` o siempre (`None`).
+#[derive(Debug, Clone, Copy)]
+struct Dias(Option<u32>);
+
+fn dias(texto: &str) -> Result<Dias, String> {
+    let t = texto.trim();
+    if t.eq_ignore_ascii_case("siempre") {
+        return Ok(Dias(None));
+    }
+    match t.parse::<u32>() {
+        Ok(n) if n > 0 => Ok(Dias(Some(n))),
+        _ => Err(format!(
+            "«{texto}» no es un número de días (al menos 1) ni «siempre»"
+        )),
+    }
+}
 
 /// `AAAA-MM-DD` → ms desde 1970 al empezar ese día (UTC).
 fn fecha(texto: &str) -> Result<i64, String> {
@@ -191,6 +221,36 @@ pub fn ejecutar(a: ArgsHistorial) -> u8 {
             }
             Err(e) => fallo(&e),
         };
+    }
+    if let Some(Dias(d)) = a.retener_dias {
+        return match h.fijar_retencion_dias(d) {
+            Ok(borradas) => {
+                let cuanto = match d {
+                    Some(n) => format!(
+                        "las de los últimos {} {}",
+                        formato::entero(u64::from(n)),
+                        formato::plural(u64::from(n), "día", "días")
+                    ),
+                    None => "todas, sin límite de días".to_owned(),
+                };
+                let _ = writeln!(
+                    out,
+                    "El historial guarda ahora {cuanto}; {} {}.",
+                    formato::entero(borradas as u64),
+                    formato::plural(borradas as u64, "borrada", "borradas")
+                );
+                codigos::EXITO
+            }
+            Err(e) => fallo(&e),
+        };
+    }
+    if let Some(id) = &a.detalle {
+        let e = match buscar_entrada(&h, id) {
+            Ok(e) => e,
+            Err(c) => return c,
+        };
+        let _ = out.write_all(texto_detalle(&e).as_bytes());
+        return codigos::EXITO;
     }
     if let Some(id) = &a.borrar {
         let e = match buscar_entrada(&h, id) {
@@ -299,9 +359,178 @@ pub fn ejecutar(a: ArgsHistorial) -> u8 {
     }
     let _ = writeln!(
         out,
-        "\nFechas en UTC. Informe completo: copyza historial --informe ID"
+        "\nFechas en UTC. Registro: copyza historial --detalle ID · \
+         Informe completo: copyza historial --informe ID"
     );
     codigos::EXITO
+}
+
+fn texto_decision(t: TipoDecision) -> &'static str {
+    match t {
+        TipoDecision::SaltarIdenticos => "saltados por idénticos",
+        TipoDecision::Saltar => "saltados",
+        TipoDecision::Reemplazar => "reemplazados",
+        TipoDecision::ReemplazarSiMasNuevo => "reemplazados si eran más nuevos",
+        TipoDecision::ConservarAmbos => "conservados los dos",
+        _ => "otra decisión",
+    }
+}
+
+/// El nombre de una variante en JSON, con espacios: `sin_permiso` →
+/// «sin permiso».
+fn nombre_serde<T: serde::Serialize>(v: &T) -> String {
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|j| j.as_str().map(|s| s.replace('_', " ")))
+        .unwrap_or_default()
+}
+
+fn texto_estado(e: EstadoTarea) -> &'static str {
+    match e {
+        EstadoTarea::EnCurso => "en curso",
+        EstadoTarea::Pausada => "pausada",
+        EstadoTarea::SinEspacio => "pausada: sin espacio",
+        EstadoTarea::EsperandoDecisiones => "esperando decisiones",
+        EstadoTarea::Cancelando => "cancelando",
+        EstadoTarea::Cancelada => "cancelada",
+        EstadoTarea::Terminada => "terminada",
+        EstadoTarea::Fallida => "fallida",
+        EstadoTarea::EnCola => "en cola",
+    }
+}
+
+fn texto_suceso(s: &Suceso) -> String {
+    match s {
+        Suceso::Inicio { reanudada: true } => "inicio (reanudada)".to_owned(),
+        Suceso::Inicio { .. } => "inicio".to_owned(),
+        Suceso::Estado { estado } => texto_estado(*estado).to_owned(),
+        Suceso::ConflictoPendiente => "conflicto pendiente".to_owned(),
+        Suceso::ConflictoDecidido {
+            decision,
+            para_todos,
+        } => format!(
+            "decidiste: {}{}",
+            texto_decision(*decision),
+            if *para_todos { " (para todos)" } else { "" }
+        ),
+        Suceso::ConflictoResuelto { decision } => {
+            format!("conflicto resuelto: {}", texto_decision(*decision))
+        }
+        Suceso::Error { error } => format!("error: {}", nombre_serde(error)),
+        Suceso::Aviso { aviso } => format!("aviso: {}", nombre_serde(aviso)),
+        Suceso::EspacioInsuficiente { necesario, libre } => format!(
+            "sin espacio: faltan {}, quedan {}",
+            formato::bytes(*necesario),
+            formato::bytes(*libre)
+        ),
+        Suceso::Fin { resultado } => format!("fin: {}", resultado_texto(*resultado)),
+        _ => "otro suceso".to_owned(),
+    }
+}
+
+/// El registro de una entrada en texto (`--detalle`).
+fn texto_detalle(e: &EntradaHistorial) -> String {
+    use std::fmt::Write as _;
+    let i = &e.informe;
+    let mut t = String::new();
+    let _ = writeln!(
+        t,
+        "{}  {}  {} → {}",
+        fecha_hora(i.inicio_ms),
+        resultado_texto(i.resultado),
+        i.id_tarea,
+        e.peticion.destino
+    );
+    let r: &RegistroCopia = match &e.registro {
+        Some(r) if !r.vacio() => r,
+        _ => {
+            let _ = writeln!(
+                t,
+                "Esta entrada no tiene registro (es de una versión anterior de Copyza)."
+            );
+            return t;
+        }
+    };
+    let _ = write!(
+        t,
+        "Velocidad media {}",
+        formato::velocidad(i.velocidad_media)
+    );
+    if let Some(p) = r.pico {
+        let _ = write!(
+            t,
+            "; pico {} a los {}",
+            formato::velocidad(p.bytes_s),
+            formato::duracion_ms(p.t_ms)
+        );
+    }
+    let _ = writeln!(
+        t,
+        " ({} {} de {})",
+        formato::entero(r.velocidad.len() as u64),
+        formato::plural(r.velocidad.len() as u64, "muestra", "muestras"),
+        formato::duracion_ms(r.paso_ms)
+    );
+    if !r.reparto.is_empty() {
+        let partes: Vec<String> = r
+            .reparto
+            .iter()
+            .map(|x| {
+                format!(
+                    "{} {:.0} %",
+                    crate::salida::texto_limita(x.limita, None, None),
+                    x.porcentaje
+                )
+            })
+            .collect();
+        let _ = writeln!(t, "Qué la frenó: {}", partes.join(", "));
+    }
+    if !r.decisiones.is_empty() {
+        let _ = writeln!(t, "Conflictos:");
+        for d in &r.decisiones {
+            let quien = match d.quien {
+                QuienDecide::Automatico => "automático",
+                QuienDecide::Usuario => "tú",
+            };
+            let _ = writeln!(
+                t,
+                "  {:>8} {} ({quien}), entre {} y {}",
+                formato::entero(d.cuantos),
+                texto_decision(d.tipo),
+                formato::duracion_ms(d.primera_ms),
+                formato::duracion_ms(d.ultima_ms)
+            );
+        }
+    }
+    if !r.linea.is_empty() {
+        let _ = writeln!(t, "Línea de tiempo:");
+        for p in &r.linea {
+            let veces = if p.veces > 1 {
+                format!(" ×{}", formato::entero(p.veces))
+            } else {
+                String::new()
+            };
+            let ruta = p
+                .ruta
+                .as_ref()
+                .map(|r| format!(" · {r}"))
+                .unwrap_or_default();
+            let _ = writeln!(
+                t,
+                "  {:>12}  {}{veces}{ruta}",
+                formato::duracion_ms(p.t_ms),
+                texto_suceso(&p.suceso)
+            );
+        }
+        if r.linea_omitidos > 0 {
+            let _ = writeln!(
+                t,
+                "  … y {} sucesos más que no caben",
+                formato::entero(r.linea_omitidos)
+            );
+        }
+    }
+    t
 }
 
 #[cfg(test)]

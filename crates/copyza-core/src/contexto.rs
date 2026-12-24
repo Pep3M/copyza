@@ -28,6 +28,9 @@ pub(crate) struct Emisor {
     tx: Sender<Evento>,
     seq: Mutex<u64>,
     inicio: Instant,
+    // --- R2: recogida del registro ---
+    registro: Option<crate::registro::Recolector>,
+    // --- fin R2 ---
 }
 
 impl Emisor {
@@ -36,8 +39,25 @@ impl Emisor {
             tx,
             seq: Mutex::new(0),
             inicio: Instant::now(),
+            // R2
+            registro: None,
         }
     }
+
+    // --- R2: recogida del registro ---
+    /// Emisor que además recoge el registro de la copia para el historial
+    /// (`registro.rs`): ve cada evento, con el cerrojo de `seq` ya tomado.
+    pub(crate) fn con_registro(tx: Sender<Evento>) -> Self {
+        Self {
+            registro: Some(crate::registro::Recolector::nuevo()),
+            ..Self::nuevo(tx)
+        }
+    }
+
+    pub(crate) fn registro(&self) -> Option<&crate::registro::Recolector> {
+        self.registro.as_ref()
+    }
+    // --- fin R2 ---
 
     pub(crate) fn ms(&self) -> u64 {
         u64::try_from(self.inicio.elapsed().as_millis()).unwrap_or(u64::MAX)
@@ -54,6 +74,10 @@ impl Emisor {
             cuerpo,
         };
         *seq += 1;
+        // R2: registro
+        if let Some(r) = &self.registro {
+            r.observar(&e);
+        }
         let _ = self.tx.send(e);
     }
 
@@ -68,6 +92,10 @@ impl Emisor {
             cuerpo,
         };
         *seq += 1;
+        // R2: registro
+        if let Some(r) = &self.registro {
+            r.observar(&e);
+        }
         let _ = self.tx.try_send(e);
     }
 }

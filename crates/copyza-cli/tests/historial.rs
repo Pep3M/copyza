@@ -207,3 +207,69 @@ fn las_copias_de_la_cli_y_de_la_gui_salen_en_los_dos_lados() {
     ]));
     assert!(json_lineas(&bien(&copyza(&["historial", "--diarios", &j, "--json"]))).is_empty());
 }
+
+/// El registro completo (fase3-rediseno §2.6) desde la terminal: `--detalle`
+/// lo enseña en texto, `--informe` lo lleva en el JSON y `--retener-dias`
+/// fija la retención por días.
+#[test]
+fn detalle_del_registro_y_retencion_por_dias() {
+    let t = temporal();
+    let r = |x: &str| -> PathBuf { t.path().join(x) };
+    let j = s(&r("diarios"));
+    sembrar(&r("Fotos"), 3);
+    // Un conflicto: la CLI salta por defecto los que difieren.
+    std::fs::create_dir_all(r("usb/Fotos/sub")).expect("carpeta");
+    std::fs::write(r("usb/Fotos/sub/f0.txt"), "otra cosa").expect("escribir");
+    let _ = copyza(&["cp", "--diarios", &j, &s(&r("Fotos")), &s(&r("usb"))]);
+    let todas = json_lineas(&bien(&copyza(&["historial", "--diarios", &j, "--json"])));
+    assert_eq!(todas.len(), 1);
+    let id = todas[0].informe.id_tarea.clone();
+    assert!(todas[0].registro.is_none(), "la lista va sin registro");
+
+    let detalle = bien(&copyza(&["historial", "--diarios", &j, "--detalle", &id]));
+    for parte in [
+        "Velocidad media",
+        "Conflictos:",
+        "1 saltados (automático)",
+        "Línea de tiempo:",
+        "inicio",
+        "conflicto resuelto: saltados",
+        "fin: con errores",
+    ] {
+        assert!(detalle.contains(parte), "falta «{parte}»:\n{detalle}");
+    }
+    let informe: InformeExportado = serde_json::from_str(&bien(&copyza(&[
+        "historial",
+        "--diarios",
+        &j,
+        "--informe",
+        &id,
+    ])))
+    .expect("informe");
+    assert!(informe.registro.is_some_and(|x| !x.linea.is_empty()));
+
+    let out = bien(&copyza(&[
+        "historial",
+        "--diarios",
+        &j,
+        "--retener-dias",
+        "30",
+    ]));
+    assert!(out.contains("los últimos 30 días; 0 borradas"), "{out}");
+    let out = bien(&copyza(&[
+        "historial",
+        "--diarios",
+        &j,
+        "--retener-dias",
+        "siempre",
+    ]));
+    assert!(out.contains("sin límite de días"), "{out}");
+    let h = Historial::para_diarios(Some(&r("diarios"))).expect("historial");
+    assert_eq!(h.retencion_dias().expect("días"), None);
+    assert_eq!(
+        copyza(&["historial", "--diarios", &j, "--retener-dias", "0"])
+            .status
+            .code(),
+        Some(2)
+    );
+}

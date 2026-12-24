@@ -1,0 +1,91 @@
+{
+  "clave": "1797861780000-3f2a9c0d1e2b4a5f",
+  "version_copyza": "0.0.0",
+  "fin_ms": 1797861860000,
+  "peticion": {
+    "operacion": "copiar",
+    "origenes": [
+      "/home/ana/Fotos"
+    ],
+    "destino": "/media/usb",
+    "dentro_de_destino": true,
+    "opciones": {
+      "verificacion": "normal",
+      "algoritmo": "blake3",
+      "conflictos": {
+        "saltar_identicos": true,
+        "si_difieren": "saltar"
+      },
+      "metadatos": {
+        "fechas": true,
+        "permisos": true,
+        "propietario": false,
+        "xattrs": true,
+        "acl": true,
+        "flujos_alternativos": true
+      },
+      "enlaces": "copiar",
+      "hilos": 0,
+      "hilos_verificacion": 0,
+      "sincronizacion": "agrupada",
+      "estrategia": "auto",
+      "orden_fisico": "auto",
+      "discreto": false,
+      "limite_bytes_s": null,
+      "reintentos": {
+        "intentos": 3,
+        "espera_inicial_ms": 500
+      },
+      "eventos_por_fichero": false,
+      "calcular_huellas": false,
+      "intervalo_progreso_ms": 100,
+      "simular": false,
+      "comparar_en_vista_previa": false
+    }
+  },
+  "informe": {
+    "id_tarea": "3f2a9c0d1e2b4a5f",
+    "resultado": "completada_con_errores",
+    "estado": "terminada",
+    "inicio_ms": 1797861780000,
+    "duracion_ms": 1500,
+    "ficheros": 3,
+    "bytes": 3000,
+    "bytes_verificados": 3000,
+    "velocidad_media": 2000,
+    "acciones": {
+      "renombrados": 0,
+      "clonados": 0,
+      "en_nucleo": 0,
+      "flujo": 3,
+      "carpetas": 0,
+      "enlaces": 0,
+      "saltados_identicos": 0,
+      "saltados_existentes": 0,
+      "saltados_especiales": 0
+    },
+    "avisos": 2,
+    "errores": [
+      {
+        "ruta": "/home/ana/Fotos/roto.jpg",
+        "etapa": "copia",
+        "tipo": "sin_permiso",
+        "causa": "SinPermiso denegado",
+        "codigo_so": 13,
+        "sugerencia": {
+          "codigo": "revisar_permisos",
+          "texto": "Revisa los permisos del origen y del destino."
+        },
+        "reintentable": false,
+        "intentos": 1
+      }
+    ]
+  },
+  "errores_total": 1,
+  "entorno": {
+    "sistema": "linux",
+    "arquitectura": "x86_64",
+    "origenes": []
+  },
+  "manifiesto": "1797861780000-3f2a9c0d1e2b4a5f.blake3"
+}

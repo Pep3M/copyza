@@ -9,10 +9,22 @@
 //! sea el resultado, y sale igual en la CLI (`copyza historial`) que en la
 //! GUI, porque las dos abren el mismo fichero.
 //!
-//! | Tabla      | Clave                         | Valor                         |
-//! |------------|-------------------------------|-------------------------------|
-//! | `meta`     | `&str`                        | `version` y `retencion` (LE)  |
-//! | `entradas` | [`EntradaHistorial::clave`]   | JSON de [`EntradaHistorial`]  |
+//! | Tabla       | Clave                       | Valor                                    |
+//! |-------------|-----------------------------|------------------------------------------|
+//! | `meta`      | `&str`                      | `version`, `retencion`, `retencion_dias` (LE) |
+//! | `entradas`  | [`EntradaHistorial::clave`] | JSON de [`EntradaHistorial`] sin el registro |
+//! | `registros` | [`EntradaHistorial::clave`] | JSON de su [`RegistroCopia`]             |
+//!
+//! **Registro completo** (§2.6 de `fase3-rediseno.md`). Cada entrada desde la
+//! versión [`VERSION_ENTRADA`] 2 lleva el [`RegistroCopia`] que recogió el
+//! motor: decisiones de conflictos, línea de tiempo, velocidad, tramos del
+//! limitante y pico. Va en su propia tabla para que cargar la lista
+//! ([`Historial::cargar`], [`Historial::buscar`]) siga siendo ligero: esas
+//! entradas vienen con `registro: None`, y el registro se pide aparte
+//! ([`Historial::registro`]) o viene con [`Historial::entrada`]. Las entradas
+//! de la versión 1 no tienen: se leen con `version_entrada: 1` y sin
+//! registro. La tabla nueva no cambia el formato de la base
+//! ([`VERSION_HISTORIAL`] sigue en 1): un Copyza anterior la ignora.
 //!
 //! La clave es `<inicio en ms, 13 cifras>-<tarea>`: ordenar por clave es
 //! ordenar por inicio, y anotar dos veces la misma entrada no la duplica (una
@@ -24,10 +36,13 @@
 //! deja en `historial-pendiente-<clave>.json` (escrito con temporal y
 //! renombrado) y la funde el siguiente que abra el historial.
 //!
-//! **Retención.** Se guardan las [`RETENCION_POR_DEFECTO`] entradas más
-//! recientes; al anotar una nueva se borran las más antiguas que sobren. El
-//! número se guarda en la propia base ([`Historial::fijar_retencion`],
-//! `copyza historial --retener N`), así que vale para todos los procesos.
+//! **Retención.** Dos límites a la vez, guardados en la propia base (valen
+//! para todos los procesos): por número, las [`RETENCION_POR_DEFECTO`]
+//! entradas más recientes ([`Historial::fijar_retencion`], `copyza historial
+//! --retener N`), y por antigüedad, las que terminaron hace como mucho
+//! [`RETENCION_DIAS_POR_DEFECTO`] días ([`Historial::fijar_retencion_dias`],
+//! `--retener-dias`; los Ajustes ofrecen [`RETENCIONES_DIAS`]). Al anotar se
+//! borran las que sobren.
 //!
 //! **Manifiesto.** Si la tarea pidió eventos por fichero (perfil «generar
 //! manifiesto»), se guarda junto a la entrada un manifiesto `.blake3` o
@@ -44,6 +59,7 @@ use serde::{Deserialize, Serialize};
 
 use copyza_hash::manifiesto::EntradaManifiesto;
 
+use crate::registro::RegistroCopia;
 use crate::util::ahora_ms;
 use crate::{
     Algoritmo, Destino, Diario, DiscosRuta, EstadoFichero, Informe, Opciones, Operacion, Peticion,
@@ -54,8 +70,23 @@ use crate::{
 /// lo toca ([`ErrorHistorial::Incompatible`]).
 pub const VERSION_HISTORIAL: u32 = 1;
 
-/// Versión del formato del informe exportado ([`InformeExportado`]).
-pub const VERSION_INFORME: u32 = 1;
+/// Versión del formato del informe exportado ([`InformeExportado`]). La 2
+/// añade el registro completo.
+pub const VERSION_INFORME: u32 = 2;
+
+/// Versión de las entradas que anota este Copyza
+/// ([`EntradaHistorial::version_entrada`]). La 2 añade el registro completo;
+/// las de la 1 se leen sin él.
+pub const VERSION_ENTRADA: u32 = 2;
+
+/// Días que se guardan si nadie dice otra cosa (`None` sería «siempre»).
+pub const RETENCION_DIAS_POR_DEFECTO: Option<u32> = Some(90);
+
+/// Las retenciones por días que ofrecen los Ajustes: 30, 90 y 365 días, y
+/// siempre (`None`).
+pub const RETENCIONES_DIAS: [Option<u32>; 4] = [Some(30), Some(90), Some(365), None];
+
+const MS_DIA: i64 = 86_400_000;
 
 /// Entradas que se guardan si nadie dice otra cosa.
 pub const RETENCION_POR_DEFECTO: usize = 5_000;
@@ -76,9 +107,12 @@ const REINTENTO: Duration = Duration::from_millis(20);
 mod tablas {
     use super::TableDefinition;
 
-    /// `version` (u32 LE) y `retencion` (u64 LE).
+    /// `version` (u32 LE), `retencion` (u64 LE) y `retencion_dias` (u64 LE,
+    /// 0 = siempre).
     pub const META: TableDefinition<'_, &str, &[u8]> = TableDefinition::new("meta");
     pub const ENTRADAS: TableDefinition<'_, &str, &[u8]> = TableDefinition::new("entradas");
+    /// El registro completo de cada entrada (desde la versión 2).
+    pub const REGISTROS: TableDefinition<'_, &str, &[u8]> = TableDefinition::new("registros");
 }
 
 /// Error del historial. Nunca hace fallar una copia: el coordinador deja la
@@ -221,6 +255,20 @@ pub struct EntradaHistorial {
     /// `historial/manifiestos/`), si la tarea tenía huellas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifiesto: Option<String>,
+    /// Versión de la entrada: 1 en las de antes del registro completo,
+    /// [`VERSION_ENTRADA`] en las nuevas.
+    #[serde(default = "version_uno")]
+    pub version_entrada: u32,
+    /// Registro completo de la copia (desde la versión 2). `None` en las
+    /// entradas antiguas y en las que vienen de [`Historial::cargar`] o
+    /// [`Historial::buscar`], que no lo cargan: pedirlo con
+    /// [`Historial::registro`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registro: Option<RegistroCopia>,
+}
+
+fn version_uno() -> u32 {
+    1
 }
 
 /// Clave de una entrada: ordena por inicio y no se repite.
@@ -244,6 +292,8 @@ impl EntradaHistorial {
             errores_total,
             entorno,
             manifiesto: None,
+            version_entrada: VERSION_ENTRADA,
+            registro: None,
         }
     }
 
@@ -426,6 +476,10 @@ pub struct InformeExportado {
     pub errores_total: u64,
     /// El informe.
     pub informe: Informe,
+    /// Registro completo (desde la versión 2 del informe, si la entrada lo
+    /// tiene).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registro: Option<RegistroCopia>,
 }
 
 impl From<&EntradaHistorial> for InformeExportado {
@@ -440,6 +494,7 @@ impl From<&EntradaHistorial> for InformeExportado {
             entorno: e.entorno.clone(),
             errores_total: e.errores_total,
             informe: e.informe.clone(),
+            registro: e.registro.clone(),
         }
     }
 }
@@ -543,6 +598,7 @@ impl Historial {
                 }
             }
             tx.open_table(tablas::ENTRADAS).map_err(bd)?;
+            tx.open_table(tablas::REGISTROS).map_err(bd)?;
         }
         tx.commit().map_err(bd)?;
         Ok(base)
@@ -554,14 +610,8 @@ impl Historial {
         match self.abrir() {
             Ok(base) => {
                 let tx = base.begin_write().map_err(bd)?;
-                let retencion = retencion_en(&tx)?;
-                {
-                    let mut t = tx.open_table(tablas::ENTRADAS).map_err(bd)?;
-                    let json = serde_json::to_vec(entrada)?;
-                    t.insert(entrada.clave.as_str(), json.as_slice())
-                        .map_err(bd)?;
-                }
-                let podadas = podar(&tx, retencion)?;
+                insertar(&tx, entrada)?;
+                let podadas = podar(&tx)?;
                 tx.commit().map_err(bd)?;
                 self.borrar_manifiestos(&podadas);
                 Ok(Anotada::Guardada)
@@ -578,15 +628,10 @@ impl Historial {
     pub fn anotar_varias(&self, entradas: &[EntradaHistorial]) -> Result<(), ErrorHistorial> {
         let base = self.abrir()?;
         let tx = base.begin_write().map_err(bd)?;
-        let retencion = retencion_en(&tx)?;
-        {
-            let mut t = tx.open_table(tablas::ENTRADAS).map_err(bd)?;
-            for e in entradas {
-                let json = serde_json::to_vec(e)?;
-                t.insert(e.clave.as_str(), json.as_slice()).map_err(bd)?;
-            }
+        for e in entradas {
+            insertar(&tx, e)?;
         }
-        let podadas = podar(&tx, retencion)?;
+        let podadas = podar(&tx)?;
         tx.commit().map_err(bd)?;
         self.borrar_manifiestos(&podadas);
         Ok(())
@@ -647,15 +692,10 @@ impl Historial {
             }
         }
         let tx = base.begin_write().map_err(bd)?;
-        let retencion = retencion_en(&tx)?;
-        {
-            let mut t = tx.open_table(tablas::ENTRADAS).map_err(bd)?;
-            for (_, e) in &leidas {
-                let json = serde_json::to_vec(e)?;
-                t.insert(e.clave.as_str(), json.as_slice()).map_err(bd)?;
-            }
+        for (_, e) in &leidas {
+            insertar(&tx, e)?;
         }
-        let podadas = podar(&tx, retencion)?;
+        let podadas = podar(&tx)?;
         tx.commit().map_err(bd)?;
         self.borrar_manifiestos(&podadas);
         // Se borran después de confirmar: si el proceso muere entre medias,
@@ -700,25 +740,40 @@ impl Historial {
     }
 
     /// Una entrada por su clave, o por el identificador de su tarea (o el
-    /// principio de él): la más reciente que encaje.
+    /// principio de él): la más reciente que encaje. Viene con su registro
+    /// completo, si lo tiene.
     pub fn entrada(&self, clave: &str) -> Result<Option<EntradaHistorial>, ErrorHistorial> {
         let base = self.abrir()?;
         let tx = base.begin_read().map_err(bd)?;
         let t = tx.open_table(tablas::ENTRADAS).map_err(bd)?;
+        let mut encontrada: Option<EntradaHistorial> = None;
         if let Some(v) = t.get(clave).map_err(bd)? {
-            return Ok(Some(serde_json::from_slice(v.value())?));
-        }
-        if clave.is_empty() {
-            return Ok(None);
-        }
-        for fila in t.iter().map_err(bd)?.rev() {
-            let (k, v) = fila.map_err(bd)?;
-            let tarea = k.value().split_once('-').map_or("", |(_, t)| t);
-            if tarea.starts_with(clave) {
-                return Ok(Some(serde_json::from_slice(v.value())?));
+            encontrada = Some(serde_json::from_slice(v.value())?);
+        } else if !clave.is_empty() {
+            for fila in t.iter().map_err(bd)?.rev() {
+                let (k, v) = fila.map_err(bd)?;
+                let tarea = k.value().split_once('-').map_or("", |(_, t)| t);
+                if tarea.starts_with(clave) {
+                    encontrada = Some(serde_json::from_slice(v.value())?);
+                    break;
+                }
             }
         }
-        Ok(None)
+        let Some(mut e) = encontrada else {
+            return Ok(None);
+        };
+        if e.registro.is_none() {
+            e.registro = registro_en(&tx, &e.clave)?;
+        }
+        Ok(Some(e))
+    }
+
+    /// El registro completo de la entrada `clave`, si lo tiene (las de la
+    /// versión 1 no).
+    pub fn registro(&self, clave: &str) -> Result<Option<RegistroCopia>, ErrorHistorial> {
+        let base = self.abrir()?;
+        let tx = base.begin_read().map_err(bd)?;
+        registro_en(&tx, clave)
     }
 
     /// Borra una entrada (y su manifiesto). `false` si no existía.
@@ -729,6 +784,10 @@ impl Historial {
             let mut t = tx.open_table(tablas::ENTRADAS).map_err(bd)?;
             t.remove(clave).map_err(bd)?.is_some()
         };
+        tx.open_table(tablas::REGISTROS)
+            .map_err(bd)?
+            .remove(clave)
+            .map_err(bd)?;
         tx.commit().map_err(bd)?;
         if habia {
             self.borrar_manifiestos(&[clave.to_owned()]);
@@ -756,7 +815,35 @@ impl Historial {
             meta.insert("retencion", (n as u64).to_le_bytes().as_slice())
                 .map_err(bd)?;
         }
-        let podadas = podar(&tx, n)?;
+        let podadas = podar(&tx)?;
+        tx.commit().map_err(bd)?;
+        self.borrar_manifiestos(&podadas);
+        Ok(podadas.len())
+    }
+
+    /// Cuántos días se guardan las entradas (`None` = siempre). Por
+    /// defecto, [`RETENCION_DIAS_POR_DEFECTO`].
+    pub fn retencion_dias(&self) -> Result<Option<u32>, ErrorHistorial> {
+        let base = self.abrir()?;
+        let tx = base.begin_write().map_err(bd)?;
+        let r = retencion_dias_en(&tx)?;
+        tx.abort().map_err(bd)?;
+        Ok(r)
+    }
+
+    /// Cambia la retención por días (`None` = siempre; `Some(0)` vale como
+    /// un día) y borra las entradas que terminaron antes. Devuelve cuántas
+    /// borró. Es lo que fijan los Ajustes con [`RETENCIONES_DIAS`].
+    pub fn fijar_retencion_dias(&self, dias: Option<u32>) -> Result<usize, ErrorHistorial> {
+        let valor = dias.map_or(0, |d| u64::from(d.max(1)));
+        let base = self.abrir()?;
+        let tx = base.begin_write().map_err(bd)?;
+        {
+            let mut meta = tx.open_table(tablas::META).map_err(bd)?;
+            meta.insert("retencion_dias", valor.to_le_bytes().as_slice())
+                .map_err(bd)?;
+        }
+        let podadas = podar(&tx)?;
         tx.commit().map_err(bd)?;
         self.borrar_manifiestos(&podadas);
         Ok(podadas.len())
@@ -780,7 +867,12 @@ impl Historial {
         fs::create_dir_all(carpeta).map_err(io_en(carpeta))?;
         let base = carpeta.join(nombre_exportado(e));
         let json = base.with_extension("json");
-        let datos = serde_json::to_vec_pretty(&InformeExportado::from(e))?;
+        let mut informe = InformeExportado::from(e);
+        // Las entradas de la lista (`cargar`, `buscar`) vienen sin registro.
+        if informe.registro.is_none() && e.version_entrada >= 2 {
+            informe.registro = self.registro(&e.clave)?;
+        }
+        let datos = serde_json::to_vec_pretty(&informe)?;
         escribir_atomico(&json, &datos)?;
         let manifiesto = match self.ruta_manifiesto(e) {
             Some(origen) => {
@@ -857,14 +949,95 @@ fn retencion_en(tx: &redb::WriteTransaction) -> Result<usize, ErrorHistorial> {
     Ok(r.max(1))
 }
 
-/// Borra las entradas más antiguas que pasen de `retencion`. Devuelve sus
-/// claves.
-fn podar(tx: &redb::WriteTransaction, retencion: usize) -> Result<Vec<String>, ErrorHistorial> {
+fn retencion_dias_en(tx: &redb::WriteTransaction) -> Result<Option<u32>, ErrorHistorial> {
+    let meta = tx.open_table(tablas::META).map_err(bd)?;
+    let guardada = meta
+        .get("retencion_dias")
+        .map_err(bd)?
+        .and_then(|v| <[u8; 8]>::try_from(v.value()).ok())
+        .map(u64::from_le_bytes);
+    Ok(match guardada {
+        None => RETENCION_DIAS_POR_DEFECTO,
+        Some(0) => None,
+        Some(d) => Some(u32::try_from(d).unwrap_or(u32::MAX)),
+    })
+}
+
+/// Inserta una entrada: sin el registro en `entradas`, y el registro (si lo
+/// tiene) en `registros`.
+fn insertar(tx: &redb::WriteTransaction, e: &EntradaHistorial) -> Result<(), ErrorHistorial> {
+    let mut registros = tx.open_table(tablas::REGISTROS).map_err(bd)?;
+    let json = match &e.registro {
+        Some(r) => {
+            registros
+                .insert(e.clave.as_str(), serde_json::to_vec(r)?.as_slice())
+                .map_err(bd)?;
+            let ligera = EntradaHistorial {
+                registro: None,
+                ..e.clone()
+            };
+            serde_json::to_vec(&ligera)?
+        }
+        None => serde_json::to_vec(e)?,
+    };
     let mut t = tx.open_table(tablas::ENTRADAS).map_err(bd)?;
+    t.insert(e.clave.as_str(), json.as_slice()).map_err(bd)?;
+    Ok(())
+}
+
+fn registro_en(
+    tx: &redb::ReadTransaction,
+    clave: &str,
+) -> Result<Option<RegistroCopia>, ErrorHistorial> {
+    let t = tx.open_table(tablas::REGISTROS).map_err(bd)?;
+    Ok(match t.get(clave).map_err(bd)? {
+        // Uno ilegible (dañado) no impide ver la entrada.
+        Some(v) => serde_json::from_slice(v.value()).ok(),
+        None => None,
+    })
+}
+
+/// Lo único que hace falta leer de una entrada para podarla por días.
+#[derive(Deserialize)]
+struct SoloFin {
+    fin_ms: i64,
+}
+
+/// Borra las entradas que sobran: las que terminaron antes de la retención
+/// por días y, de las que quedan, las más antiguas que pasen de la
+/// retención por número. Devuelve sus claves.
+fn podar(tx: &redb::WriteTransaction) -> Result<Vec<String>, ErrorHistorial> {
+    let retencion = retencion_en(tx)?;
+    let corte = retencion_dias_en(tx)?.map(|d| ahora_ms().saturating_sub(i64::from(d) * MS_DIA));
+    let mut t = tx.open_table(tablas::ENTRADAS).map_err(bd)?;
+    let mut claves = Vec::new();
+    // Por días. Van en orden de inicio, que casi es el de fin: se para en la
+    // primera que se queda (una copia muy larga puede retrasar la poda de
+    // las siguientes hasta la próxima vez).
+    if let Some(corte) = corte {
+        loop {
+            let vieja = match t.first().map_err(bd)? {
+                Some((k, v)) => {
+                    let fin = serde_json::from_slice::<SoloFin>(v.value())
+                        .map(|f| f.fin_ms)
+                        .unwrap_or_else(|_| inicio_de_clave(k.value()));
+                    fin < corte
+                }
+                None => false,
+            };
+            if !vieja {
+                break;
+            }
+            match t.pop_first().map_err(bd)? {
+                Some((k, _)) => claves.push(k.value().to_owned()),
+                None => break,
+            }
+        }
+    }
+    // Por número.
     let mut sobran = usize::try_from(t.len().map_err(bd)?)
         .unwrap_or(usize::MAX)
         .saturating_sub(retencion);
-    let mut claves = Vec::new();
     while sobran > 0 {
         match t.pop_first().map_err(bd)? {
             Some((k, _)) => claves.push(k.value().to_owned()),
@@ -872,7 +1045,22 @@ fn podar(tx: &redb::WriteTransaction, retencion: usize) -> Result<Vec<String>, E
         }
         sobran -= 1;
     }
+    drop(t);
+    if !claves.is_empty() {
+        let mut r = tx.open_table(tablas::REGISTROS).map_err(bd)?;
+        for c in &claves {
+            r.remove(c.as_str()).map_err(bd)?;
+        }
+    }
     Ok(claves)
+}
+
+/// Inicio (ms desde 1970) de una clave `<inicio>-<tarea>`; 0 si no se lee.
+fn inicio_de_clave(clave: &str) -> i64 {
+    clave
+        .split_once('-')
+        .and_then(|(i, _)| i.parse().ok())
+        .unwrap_or(0)
 }
 
 /// Escribe con temporal, `fsync` y renombrado: quien lea el fichero lo ve
@@ -905,6 +1093,7 @@ pub(crate) fn anotar_tarea(
     prep: &crate::coordinador::Preparada,
     informe: &Informe,
     diario: Option<&Diario>,
+    registro: Option<RegistroCopia>,
 ) {
     let Ok(historial) = Historial::para_diarios(prep.peticion.opciones.carpeta_diarios.as_deref())
     else {
@@ -912,6 +1101,7 @@ pub(crate) fn anotar_tarea(
     };
     let mut entrada =
         EntradaHistorial::nueva(&prep.peticion, informe, Entorno::actual(&prep.peticion));
+    entrada.registro = registro;
     if prep.peticion.opciones.eventos_por_fichero
         && let Some(d) = diario
     {
