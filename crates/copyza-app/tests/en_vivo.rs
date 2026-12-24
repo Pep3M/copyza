@@ -72,8 +72,8 @@ fn diagnostico(ui: &VentanaPrincipal) -> String {
         .iter()
         .map(|r| {
             format!(
-                "[{} nivel {} «{}» terminada={} exportado=«{}»]",
-                r.id, r.nivel, r.estado, r.terminada, r.exportado
+                "[{} técnicos={} «{}» terminada={} exportado=«{}»]",
+                r.id, r.tecnicos_abierto, r.estado, r.terminada, r.exportado
             )
         })
         .collect();
@@ -223,8 +223,8 @@ fn copia_con_pausa() {
             // Termina sola.
             2 => {
                 if fila.is_some_and(|r| r.terminada && r.estado.starts_with("Completada en")) {
-                    // Nivel 3 y «Exportar eventos».
-                    pulsar(ui, "Nivel del motor");
+                    // «Detalles técnicos» y «Exportar eventos».
+                    pulsar(ui, "Detalles técnicos");
                     f.set(3);
                 }
             }
@@ -235,7 +235,7 @@ fn copia_con_pausa() {
             }
             4 => {
                 if fila.is_some_and(|r| r.exportado.contains("eventos guardados en"))
-                    && pulsar(ui, "Cerrar la tarjeta")
+                    && pulsar(ui, "Cerrar la copia")
                 {
                     f.set(5);
                 }

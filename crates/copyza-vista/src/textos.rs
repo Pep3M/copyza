@@ -757,6 +757,268 @@ pub fn parece_espanol(texto: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+// --- R3: ventana nueva (pestañas, columna y detalle de cada copia) ---
+
+/// Nombre corto de lo que frenaba la copia, para la franja de la gráfica:
+/// «Destino», «Muchos pequeños».
+pub fn tramo(l: Limitante, idioma: Idioma) -> &'static str {
+    match l {
+        Limitante::Escaneo => t(idioma, "Listando", "Listing"),
+        Limitante::DiscoOrigen => t(idioma, "Origen", "Source"),
+        Limitante::DiscoDestino => t(idioma, "Destino", "Destination"),
+        Limitante::Cpu => t(idioma, "CPU", "CPU"),
+        Limitante::Verificacion => t(idioma, "Verificación", "Verifying"),
+        Limitante::PorFichero => t(idioma, "Muchos pequeños", "Many small files"),
+        Limitante::Limite => t(idioma, "Límite", "Speed limit"),
+        Limitante::Discreto => t(idioma, "Discreto", "Background"),
+        Limitante::EnCola => t(idioma, "En espera", "Waiting"),
+        _ => "—",
+    }
+}
+
+/// Casilla que se resalta en «Origen lee / Por fichero / Destino escribe»:
+/// 0 ninguna, 1 el origen, 2 por fichero y 3 el destino.
+pub fn casilla_cuello(l: Option<Limitante>) -> i32 {
+    match l {
+        Some(Limitante::DiscoOrigen) => 1,
+        Some(Limitante::PorFichero) => 2,
+        Some(Limitante::DiscoDestino) => 3,
+        _ => 0,
+    }
+}
+
+/// Coste de metadatos por fichero: «0,4 ms», «350 µs».
+pub fn coste_por_fichero(us: u64, idioma: Idioma) -> String {
+    let e = match idioma {
+        Idioma::Es => formato::ESPACIO_FIJO,
+        Idioma::En => ' ',
+    };
+    if us < 1000 {
+        return format!("{us}{e}µs");
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let ms = us as f64 / 1000.0;
+    let n = if ms >= 100.0 {
+        format!("{ms:.0}")
+    } else {
+        format!("{ms:.1}")
+    };
+    let n = match idioma {
+        Idioma::Es => n.replace('.', ","),
+        Idioma::En => n,
+    };
+    format!("{n}{e}ms")
+}
+
+/// La frase de debajo del título de la gráfica: qué frena ahora y, si el
+/// motor da las capacidades, cuánto da cada lado. «Ahora frena el destino:
+/// el disco USB escribe a 185 MB/s y el origen podría dar 410 MB/s.»
+pub fn cuello(
+    l: Option<Limitante>,
+    lectura: Option<u64>,
+    escritura: Option<u64>,
+    coste_us: Option<u64>,
+    clases: (Option<ClaseDisco>, Option<ClaseDisco>),
+    idioma: Idioma,
+) -> String {
+    let v = |x: u64| formato::velocidad(x, idioma);
+    let disco = |c: Option<ClaseDisco>| match (c, idioma) {
+        (Some(c), Idioma::Es) => format!("el disco {}", clase_disco(c, idioma)),
+        (Some(c), Idioma::En) => format!("the {} disk", clase_disco(c, idioma)),
+        (None, Idioma::Es) => "el disco".to_owned(),
+        (None, Idioma::En) => "the disk".to_owned(),
+    };
+    let (origen, destino) = clases;
+    match (l, idioma) {
+        (Some(Limitante::DiscoDestino), _) if escritura.is_some() => {
+            let esc = v(escritura.unwrap_or(0));
+            match (lectura, idioma) {
+                (Some(lec), Idioma::Es) => format!(
+                    "Ahora frena el destino: {} escribe a {esc} y el origen podría dar {}.",
+                    disco(destino),
+                    v(lec)
+                ),
+                (Some(lec), Idioma::En) => format!(
+                    "The destination is holding it back: {} writes at {esc}, and the source could give {}.",
+                    disco(destino),
+                    v(lec)
+                ),
+                (None, Idioma::Es) => {
+                    format!(
+                        "Ahora frena el destino: {} escribe a {esc}.",
+                        disco(destino)
+                    )
+                }
+                (None, Idioma::En) => format!(
+                    "The destination is holding it back: {} writes at {esc}.",
+                    disco(destino)
+                ),
+            }
+        }
+        (Some(Limitante::DiscoOrigen), _) if lectura.is_some() => {
+            let lec = v(lectura.unwrap_or(0));
+            match (escritura, idioma) {
+                (Some(esc), Idioma::Es) => format!(
+                    "Ahora frena el origen: {} lee a {lec} y el destino podría escribir a {}.",
+                    disco(origen),
+                    v(esc)
+                ),
+                (Some(esc), Idioma::En) => format!(
+                    "The source is holding it back: {} reads at {lec}, and the destination could write at {}.",
+                    disco(origen),
+                    v(esc)
+                ),
+                (None, Idioma::Es) => {
+                    format!("Ahora frena el origen: {} lee a {lec}.", disco(origen))
+                }
+                (None, Idioma::En) => format!(
+                    "The source is holding it back: {} reads at {lec}.",
+                    disco(origen)
+                ),
+            }
+        }
+        (Some(Limitante::PorFichero), Idioma::Es) if coste_us.is_some() => format!(
+            "Ahora frenan los ficheros pequeños: cada uno cuesta {} de crear y cerrar.",
+            coste_por_fichero(coste_us.unwrap_or(0), idioma)
+        ),
+        (Some(Limitante::PorFichero), Idioma::En) if coste_us.is_some() => format!(
+            "Small files are holding it back: each one takes {} to create and close.",
+            coste_por_fichero(coste_us.unwrap_or(0), idioma)
+        ),
+        (Some(l), Idioma::Es) => format!(
+            "Ahora frena: {}.",
+            minuscula_inicial(&limitante(l, origen, destino, idioma))
+        ),
+        (Some(l), Idioma::En) => format!(
+            "Holding it back now: {}.",
+            minuscula_inicial(&limitante(l, origen, destino, idioma))
+        ),
+        (None, _) => t(
+            idioma,
+            "Aún no se sabe qué frena la copia.",
+            "It is not known yet what is holding it back.",
+        )
+        .to_owned(),
+    }
+}
+
+/// La primera letra en minúscula, salvo siglas («CPU»).
+fn minuscula_inicial(s: &str) -> String {
+    let mut c = s.chars();
+    match (c.next(), c.clone().next()) {
+        (Some(p), Some(q)) if !q.is_uppercase() => p.to_lowercase().chain(c).collect(),
+        _ => s.to_owned(),
+    }
+}
+
+/// Etiquetas del eje vertical de la gráfica: la unidad («MB/s» o «GB/s») y
+/// el valor de cada línea, de arriba abajo («400», «300»… «0»).
+pub fn eje_velocidad(e: &crate::grafico::Escala, idioma: Idioma) -> (String, Vec<String>) {
+    let (unidad, div) = if e.tope >= 2_000_000_000 {
+        ("GB/s", 1_000_000_000u64)
+    } else {
+        ("MB/s", 1_000_000u64)
+    };
+    let decimales = !e.paso.is_multiple_of(div);
+    let valores = e
+        .valores()
+        .into_iter()
+        .map(|v| {
+            if decimales {
+                #[allow(clippy::cast_precision_loss)]
+                let x = v as f64 / div as f64;
+                let s = format!("{x:.1}");
+                match idioma {
+                    Idioma::Es => s.replace('.', ","),
+                    Idioma::En => s,
+                }
+            } else {
+                formato::entero(v / div, idioma)
+            }
+        })
+        .collect();
+    (unidad.to_owned(), valores)
+}
+
+/// Bytes hechos de un total: «2,4 GB de 6,8 GB».
+pub fn bytes_de(hechos: u64, total: u64, idioma: Idioma) -> String {
+    let (h, tt) = (
+        formato::bytes(hechos, idioma),
+        formato::bytes(total, idioma),
+    );
+    match idioma {
+        Idioma::Es => format!("{h} de {tt}"),
+        Idioma::En => format!("{h} of {tt}"),
+    }
+}
+
+/// Lo que lleva el fichero grande en curso: «2,4 GB / 4,1 GB».
+pub fn bytes_fichero(hechos: u64, tamano: u64, idioma: Idioma) -> String {
+    format!(
+        "{} / {}",
+        formato::bytes(hechos, idioma),
+        formato::bytes(tamano, idioma)
+    )
+}
+
+/// Ficheros del grupo de pequeños: «312 de 869».
+pub fn grupo(hechos: u64, total: u64, idioma: Idioma) -> String {
+    let (h, tt) = (
+        formato::entero(hechos, idioma),
+        formato::entero(total, idioma),
+    );
+    match idioma {
+        Idioma::Es => format!("{h} de {tt}"),
+        Idioma::En => format!("{h} of {tt}"),
+    }
+}
+
+/// La velocidad de todas las copias juntas, en la barra de pestañas:
+/// «520 MB/s en total».
+pub fn velocidad_total(bytes_s: u64, idioma: Idioma) -> String {
+    let v = formato::velocidad(bytes_s, idioma);
+    match idioma {
+        Idioma::Es => format!("{v} en total"),
+        Idioma::En => format!("{v} overall"),
+    }
+}
+
+/// De dónde a dónde va una copia: «~/Fotos → /media/USB/Fotos» o, con
+/// varios orígenes, «3 orígenes → /media/USB».
+pub fn ruta_copia(origenes: &[String], destino: &str, idioma: Idioma) -> String {
+    match (origenes, idioma) {
+        ([], _) => destino.to_owned(),
+        ([uno], _) => format!("{uno} → {destino}"),
+        (v, Idioma::Es) => format!("{} orígenes → {destino}", v.len()),
+        (v, Idioma::En) => format!("{} sources → {destino}", v.len()),
+    }
+}
+
+/// El recuadro de una copia en espera de su disco: el motivo y qué hacer.
+pub fn en_espera(motivo: &str, idioma: Idioma) -> String {
+    match idioma {
+        Idioma::Es => format!(
+            "{motivo}. Hacerlas a la vez sería más lento para las dos, así que empieza sola cuando el disco quede libre."
+        ),
+        Idioma::En => format!(
+            "{motivo}. Running both at once would be slower for both, so it starts by itself when the disk is free."
+        ),
+    }
+}
+
+/// Lo que dice el lector de pantalla de la gráfica.
+pub fn descripcion_grafica(actual: u64, maxima: u64, frase: &str, idioma: Idioma) -> String {
+    let (a, m) = (
+        formato::velocidad(actual, idioma),
+        formato::velocidad(maxima, idioma),
+    );
+    match idioma {
+        Idioma::Es => format!("Velocidad: {a}, máxima en el último minuto {m}. {frase}"),
+        Idioma::En => format!("Speed: {a}, peak over the last minute {m}. {frase}"),
+    }
+}
+// --- fin R3 ---
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -856,6 +1118,124 @@ mod tests {
             "Verified 1.2 GB of 3.4 GB"
         );
     }
+
+    // --- R3 ---
+    #[test]
+    fn textos_de_la_ventana_nueva() {
+        use crate::grafico::escala_ejes;
+        assert_eq!(coste_por_fichero(350, Idioma::Es), "350\u{a0}µs");
+        assert_eq!(coste_por_fichero(2_100, Idioma::Es), "2,1\u{a0}ms");
+        assert_eq!(coste_por_fichero(2_100, Idioma::En), "2.1 ms");
+        let (u, v) = eje_velocidad(&escala_ejes(410_000_000), Idioma::Es);
+        assert_eq!(u, "MB/s");
+        assert_eq!(v, ["500", "400", "300", "200", "100", "0"]);
+        let (u, v) = eje_velocidad(&escala_ejes(0), Idioma::Es);
+        assert_eq!(u, "MB/s");
+        assert_eq!(v, ["1,0", "0,8", "0,6", "0,4", "0,2", "0,0"]);
+        let (u, v) = eje_velocidad(&escala_ejes(2_500_000_000), Idioma::En);
+        assert_eq!(u, "GB/s");
+        assert_eq!(v, ["2.5", "2.0", "1.5", "1.0", "0.5", "0.0"]);
+        let (_, v) = eje_velocidad(&escala_ejes(1_500_000_000), Idioma::Es);
+        assert_eq!(v.first().map(String::as_str), Some("1\u{a0}500"));
+        assert_eq!(
+            cuello(
+                Some(Limitante::DiscoDestino),
+                Some(410_000_000),
+                Some(185_000_000),
+                None,
+                (Some(ClaseDisco::Nvme), Some(ClaseDisco::Usb)),
+                Idioma::Es
+            ),
+            "Ahora frena el destino: el disco USB escribe a 185\u{a0}MB/s y el origen podría dar 410\u{a0}MB/s."
+        );
+        // Sin capacidades, la frase de siempre.
+        assert_eq!(
+            cuello(
+                Some(Limitante::DiscoDestino),
+                None,
+                None,
+                None,
+                (None, Some(ClaseDisco::Usb)),
+                Idioma::Es
+            ),
+            "Ahora frena: el disco de destino (USB)."
+        );
+        assert_eq!(
+            cuello(
+                Some(Limitante::Cpu),
+                None,
+                None,
+                None,
+                (None, None),
+                Idioma::En
+            ),
+            "Holding it back now: the CPU (hash calculation)."
+        );
+        assert_eq!(casilla_cuello(Some(Limitante::PorFichero)), 2);
+        assert_eq!(casilla_cuello(Some(Limitante::Cpu)), 0);
+        assert_eq!(
+            ruta_copia(&["~/Fotos".to_owned()], "/media/USB", Idioma::Es),
+            "~/Fotos → /media/USB"
+        );
+        assert_eq!(
+            ruta_copia(&["a".to_owned(), "b".to_owned()], "/x", Idioma::En),
+            "2 sources → /x"
+        );
+        assert_eq!(
+            velocidad_total(520_000_000, Idioma::Es),
+            "520\u{a0}MB/s en total"
+        );
+        for idioma in [Idioma::Es, Idioma::En] {
+            for frase in [
+                cuello(
+                    Some(Limitante::DiscoOrigen),
+                    Some(1),
+                    Some(2),
+                    None,
+                    (None, None),
+                    idioma,
+                ),
+                cuello(
+                    Some(Limitante::DiscoOrigen),
+                    Some(1),
+                    None,
+                    None,
+                    (None, None),
+                    idioma,
+                ),
+                cuello(
+                    Some(Limitante::DiscoDestino),
+                    None,
+                    Some(1),
+                    None,
+                    (None, None),
+                    idioma,
+                ),
+                cuello(
+                    Some(Limitante::PorFichero),
+                    None,
+                    None,
+                    Some(400),
+                    (None, None),
+                    idioma,
+                ),
+                cuello(None, None, None, None, (None, None), idioma),
+                en_espera(&en_cola(None, idioma), idioma),
+                descripcion_grafica(1, 2, "", idioma),
+                bytes_de(1, 2, idioma),
+                grupo(1, 2, idioma),
+                velocidad_total(1, idioma),
+            ] {
+                let espanol = parece_espanol(&frase);
+                assert_eq!(
+                    espanol.is_some(),
+                    idioma == Idioma::Es,
+                    "«{frase}»: {espanol:?}"
+                );
+            }
+        }
+    }
+    // --- fin R3 ---
 
     #[test]
     fn todo_tiene_texto_en_los_dos_idiomas() {

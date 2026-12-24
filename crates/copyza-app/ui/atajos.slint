@@ -8,8 +8,14 @@
 // cambia Cmd por Control (y Control por Meta) en macOS antes de entregar la
 // tecla, así que `@keys(Control + N)` es Cmd+N allí sin traducir nada.
 //
-// Los atajos de cada tarjeta (Espacio, Supr y Ctrl+1 … Ctrl+4) los atiende la
-// tarjeta con el foco (ui/copia.slint).
+// Los atajos del detalle de una copia (Espacio y Supr) los atiende el detalle
+// con el foco (ui/copia.slint).
+//
+// --- R3: pestañas y copias (fase3-rediseno §1) ---
+// Ctrl+1, Ctrl+2 y Ctrl+3 van a Copias, Registro y Ajustes (antes eran el
+// nivel de la tarjeta, que ya no existe); Ctrl+RePág y Ctrl+AvPág, a la
+// pestaña de al lado; Ctrl+↑ y Ctrl+↓ eligen la copia de al lado en la
+// columna. Ctrl+H (Registro) y Ctrl+, (Ajustes) siguen como estaban.
 
 export component Atajos inherits FocusScope {
     callback nueva(bool);
@@ -20,6 +26,13 @@ export component Atajos inherits FocusScope {
     callback ajustes();
     callback escape();
     callback salir();
+    // --- R3: pestañas y copias ---
+    // pestana(0 Copias, 1 Registro, 2 Ajustes)
+    callback pestana(int);
+    // pestana-vecina(-1 o +1)
+    callback pestana-vecina(int);
+    // copia-vecina(-1 o +1)
+    callback copia-vecina(int);
 
     // Lee el portapapeles (Slint no da una API para leerlo desde Rust): pega
     // en un campo oculto y entrega el texto.
@@ -66,6 +79,37 @@ export component Atajos inherits FocusScope {
         keys: @keys(Control + Q);
         activated => { root.salir(); }
     }
+
+    // --- R3: pestañas y copias ---
+    KeyBinding {
+        keys: @keys(Control + "1");
+        activated => { root.pestana(0); }
+    }
+    KeyBinding {
+        keys: @keys(Control + "2");
+        activated => { root.pestana(1); }
+    }
+    KeyBinding {
+        keys: @keys(Control + "3");
+        activated => { root.pestana(2); }
+    }
+    KeyBinding {
+        keys: @keys(Control + PageUp);
+        activated => { root.pestana-vecina(-1); }
+    }
+    KeyBinding {
+        keys: @keys(Control + PageDown);
+        activated => { root.pestana-vecina(1); }
+    }
+    KeyBinding {
+        keys: @keys(Control + UpArrow);
+        activated => { root.copia-vecina(-1); }
+    }
+    KeyBinding {
+        keys: @keys(Control + DownArrow);
+        activated => { root.copia-vecina(1); }
+    }
+    // --- fin R3 ---
 
     portapapeles := TextInput {
         visible: false;

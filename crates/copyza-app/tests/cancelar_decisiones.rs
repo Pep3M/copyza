@@ -280,9 +280,9 @@ fn cancelar_esperando_decisiones(caso: Caso) {
         }
     }
 
-    // Cerrar la tarjeta suelta la tarea, y cerrar la aplicación no espera a
+    // Cerrar la copia suelta la tarea, y cerrar la aplicación no espera a
     // ningún hilo.
-    assert!(pulsar(&ui, "Cerrar la tarjeta"), "{caso:?}: sin «Cerrar»");
+    assert!(pulsar(&ui, "Cerrar la copia"), "{caso:?}: sin «Cerrar»");
     let a = app.clone();
     assert!(
         correr(&ui, move |ui| fila(ui).is_none() && a.tareas() == 0),

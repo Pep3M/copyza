@@ -26,7 +26,7 @@ use copyza_core::{
     MotivoEstrategia, Operacion, Progreso, ResumenVistaPrevia, RutaEvento, TipoAviso,
 };
 
-use crate::grafico::HistoriaVelocidad;
+use crate::grafico::{HistoriaVelocidad, Muestra};
 use crate::restante::{self, Restante};
 
 /// Errores guardados por tarea.
@@ -100,6 +100,15 @@ pub struct Cifras {
     pub fichero_actual: Option<RutaEvento>,
     /// Qué limita la copia (nivel 2; el motor ya le pone histéresis).
     pub limita: Option<Limitante>,
+    // --- R3: las casillas «Origen lee / Por fichero / Destino escribe» ---
+    /// Lo que da el origen leyendo (bytes/s); `None` mientras el motor no lo
+    /// estime.
+    pub capacidad_lectura: Option<u64>,
+    /// Lo que da el destino escribiendo (bytes/s).
+    pub capacidad_escritura: Option<u64>,
+    /// Coste de metadatos por fichero, en µs.
+    pub coste_por_fichero_us: Option<u64>,
+    // --- fin R3 ---
 }
 
 impl Default for Cifras {
@@ -115,9 +124,44 @@ impl Default for Cifras {
             bytes_verificados: 0,
             fichero_actual: None,
             limita: None,
+            // --- R3 ---
+            capacidad_lectura: None,
+            capacidad_escritura: None,
+            coste_por_fichero_us: None,
         }
     }
 }
+
+// --- R3: lo que va en cada carril (fase3-rediseno §2.2 y §2.4) ---
+/// El fichero grande que se está copiando, con lo que lleva.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnCurso {
+    /// Ruta del origen.
+    pub ruta: RutaEvento,
+    /// Tamaño.
+    pub tamano: u64,
+    /// Bytes ya escritos.
+    pub hechos: u64,
+}
+
+/// Cómo van los dos carriles de una copia: el fichero grande en curso y el
+/// grupo de pequeños. Salen de la instantánea `cola` del motor; mientras el
+/// motor no la mande, los dos son `None` y la ventana enseña «—».
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Carriles {
+    /// El fichero grande en curso (el mayor de los activos).
+    pub grande: Option<EnCurso>,
+    /// Ficheros del grupo de pequeños hechos y en total.
+    pub grupo: Option<(u64, u64)>,
+}
+
+/// Las capacidades de cada lado y el coste por fichero de un `progreso`
+/// (lectura, escritura y µs por fichero). El motor aún no las manda (paquete
+/// R1): hasta entonces, nada.
+fn capacidades(_p: &Progreso) -> (Option<u64>, Option<u64>, Option<u64>) {
+    (None, None, None)
+}
+// --- fin R3 ---
 
 /// Avance del escaneo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -264,6 +308,9 @@ pub struct InstantaneaTarea {
     /// Historia de la velocidad: solo con el gráfico pedido
     /// ([`EstadoTareas::mostrar_grafico`]).
     pub historia: Option<Arc<HistoriaVelocidad>>,
+    // --- R3 ---
+    /// El fichero grande en curso y el grupo de pequeños.
+    pub carriles: Carriles,
 
     // --- Nivel 3 ---
     /// Métricas internas del último `progreso`.
@@ -310,6 +357,7 @@ impl InstantaneaTarea {
             vista_previa: None,
             estrategias: Arc::default(),
             historia: None,
+            carriles: Carriles::default(),
             metricas: MetricasMotor::default(),
             eventos_total: 0,
             informe: None,
@@ -706,7 +754,16 @@ impl Seguida {
             permil,
         };
         v.metricas = p.motor;
-        Arc::make_mut(&mut self.historia).anotar(ms, p.velocidad);
+        // --- R3: con qué limitaba y las capacidades, para la franja y las
+        // líneas discontinuas ---
+        let (lectura, escritura, _) = capacidades(p);
+        Arc::make_mut(&mut self.historia).anotar_muestra(Muestra {
+            ms,
+            velocidad: p.velocidad,
+            limita: p.limita,
+            lectura,
+            escritura,
+        });
         if self.grafico {
             v.historia = Some(Arc::clone(&self.historia));
         }
@@ -725,6 +782,8 @@ impl Seguida {
             return;
         };
         self.ms_cifras = Some(ms);
+        // --- R3 ---
+        let (capacidad_lectura, capacidad_escritura, coste_por_fichero_us) = capacidades(p);
         self.vista.cifras = Cifras {
             velocidad: p.velocidad,
             restante: restante::elegir(p.restante_s, p.restante_minimo_s),
@@ -736,6 +795,10 @@ impl Seguida {
             bytes_verificados: p.bytes_verificados,
             fichero_actual: p.fichero_actual.clone(),
             limita: p.limita,
+            // --- R3 ---
+            capacidad_lectura,
+            capacidad_escritura,
+            coste_por_fichero_us,
         };
     }
 }

@@ -56,6 +56,18 @@ export global Tema {
     out property <color> error: oscuro ? #f87171 : #b91c1c;
     out property <color> pista: oscuro ? #303037 : #e4e4ea;
     out property <color> foco: acento;
+    // --- R3: ventana nueva (fase3-rediseno §1) ---
+    // El grupo de ficheros pequeños: su barra, su tramo en la franja de la
+    // gráfica y la casilla «Por fichero» cuando frena. ≥ 3:1 frente a la
+    // pista y la superficie.
+    out property <color> pequenos: oscuro ? #c084fc : #7e22ce;
+    // Texto sobre un tramo de la franja (acento, aviso, pequeños o el
+    // secundario de fondo): ≥ 4,5:1 sobre todos.
+    out property <color> sobre-tramo: oscuro ? #17171a : #ffffff;
+    // Fondo de la barra de pestañas y de la columna de copias.
+    out property <color> barra-superior: oscuro ? #212126 : #f5f5f7;
+    out property <color> columna: oscuro ? #1b1b1f : #fafafb;
+    // --- fin R3 ---
 
     // --- Espaciado: escala de 4 px ---
     out property <length> e1: 4px;

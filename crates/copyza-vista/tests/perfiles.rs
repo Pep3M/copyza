@@ -9,7 +9,7 @@ mod comun;
 use std::path::{Path, PathBuf};
 
 use copyza_core::{Opciones, PoliticaConflictos, Resolucion, RutaEvento, Verificacion};
-use copyza_vista::ajustes::{self, Ajustes, AlTerminar, Nivel, Tema};
+use copyza_vista::ajustes::{self, Ajustes, AlTerminar, Apertura, Tema};
 use copyza_vista::destinos::DiscoGuardado;
 use copyza_vista::{Favorito, Perfil};
 
@@ -246,7 +246,9 @@ fn ajustes_de_antes_de_los_perfiles_se_leen() {
     let c = cargar_fijo("ajustes-v1-sin-perfiles.json");
     assert_eq!(c.problema, None);
     assert_eq!(c.ajustes.tema, Tema::Oscuro);
-    assert_eq!(c.ajustes.nivel_por_defecto, Nivel::Detallado);
+    // --- R3: el nivel 2 de entonces es «con gráfica» ---
+    assert_eq!(c.ajustes.apertura, Apertura::ConGrafica);
+    assert_eq!(c.ajustes.nivel_viejo, None);
     assert!(c.ajustes.perfiles.is_empty());
     assert!(c.ajustes.favoritos.is_empty());
     assert_eq!(c.ajustes.perfil_por_defecto, None);

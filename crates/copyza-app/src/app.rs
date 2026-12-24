@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak as WeakArc};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -27,12 +27,12 @@ use copyza_core::{
     Destino, ErrorMotor, IdTarea, Mando, Motor, Opciones, Operacion, Peticion, PoliticaConflictos,
     ResumenDiario, Tarea,
 };
-use copyza_vista::{Ajustes, Buzon, Idioma, Nivel, Puente, RelojReal, formato, textos};
+use copyza_vista::{Ajustes, Apertura, Buzon, Idioma, Puente, RelojReal, formato, textos};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use std::sync::mpsc::Sender;
 
 use crate::ventana;
-use crate::{PendienteUi, VentanaPrincipal};
+use crate::{AjustesUi, PendienteUi, VentanaPrincipal};
 
 /// Cuánto se espera al puente al exportar los eventos de una tarea.
 const ESPERA_EXPORTAR: Duration = Duration::from_secs(5);
@@ -47,10 +47,10 @@ pub struct Config {
     pub motor: FabricaMotor,
     /// Carpeta de los diarios; `None`, la de por defecto del motor.
     pub carpeta_diarios: Option<PathBuf>,
-    /// Dónde se guardan los eventos exportados desde el nivel 3; `None`,
+    /// Dónde se guardan los eventos exportados desde «Detalles técnicos»; `None`,
     /// `eventos/` junto a la carpeta de los diarios.
     pub carpeta_eventos: Option<PathBuf>,
-    /// Ajustes (nivel por defecto, política de conflictos…).
+    /// Ajustes (cómo se abre cada copia, política de conflictos…).
     pub ajustes: Ajustes,
     /// Idioma de los textos que salen de Rust.
     pub idioma: Idioma,
@@ -145,6 +145,8 @@ struct Compartido {
     puente: Puente,
     mandos: Mutex<HashMap<IdTarea, Mando>>,
     tareas: Mutex<Vec<Tarea>>,
+    // --- R3: la copia de la que se pidió la historia al puente ---
+    grafica: Mutex<Option<IdTarea>>,
 }
 
 fn bloquear<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -162,10 +164,27 @@ impl Compartido {
         let id = tarea.id();
         bloquear(&self.mandos).insert(id, tarea.mando());
         self.puente.anadir(id, tarea.eventos().clone());
-        if self.config.ajustes.nivel_por_defecto >= Nivel::Detallado {
-            self.puente.mostrar_grafico(id, true);
-        }
+        // --- R3: la historia de la gráfica se pide al elegirla
+        // (`sincronizar_grafica`) ---
         bloquear(&self.tareas).push(tarea);
+    }
+
+    // --- R3 ---
+    /// Pide al puente la historia de la copia elegida si tiene la gráfica
+    /// desplegada, y deja de pedir la de la anterior: solo se pide una.
+    fn sincronizar_grafica(&self, ui: &VentanaPrincipal) {
+        let quiere = ventana::grafica_pedida(ui);
+        let mut pedida = bloquear(&self.grafica);
+        if *pedida == quiere {
+            return;
+        }
+        if let Some(vieja) = pedida.take() {
+            self.puente.mostrar_grafico(vieja, false);
+        }
+        if let Some(nueva) = quiere {
+            self.puente.mostrar_grafico(nueva, true);
+        }
+        *pedida = quiere;
     }
 
     /// Saca una tarea terminada de la lista y espera a su hilo (desde el
@@ -244,13 +263,16 @@ impl App {
     /// la ventana. Llamar desde el hilo de la interfaz.
     pub fn conectar(ui: &VentanaPrincipal, config: Config) -> std::io::Result<Self> {
         let idioma = config.idioma;
-        let nivel = config.ajustes.nivel_por_defecto;
         let celda: Arc<OnceLock<Arc<Buzon>>> = Arc::new(OnceLock::new());
+        // --- R3: para pedir la historia de la gráfica tras cada entrega ---
+        let celda_compartido: Arc<OnceLock<WeakArc<Compartido>>> = Arc::new(OnceLock::new());
         let entrega = {
             let celda = Arc::clone(&celda);
+            let celda_compartido = Arc::clone(&celda_compartido);
             let debil = ui.as_weak();
             move || {
                 let celda = Arc::clone(&celda);
+                let celda_compartido = Arc::clone(&celda_compartido);
                 // --- L: medida de la interfaz ---
                 crate::medir::entrega();
                 // Si el bucle de eventos ya terminó (al cerrar), no hay a
@@ -261,7 +283,14 @@ impl App {
                     {
                         // --- L: medida de la interfaz ---
                         let antes = crate::medir::antes_de_aplicar();
-                        ventana::aplicar(&ui, &inst, idioma, nivel);
+                        // --- R3: «Cada copia nueva se abre», tal como esté
+                        // ahora en los ajustes ---
+                        let apertura =
+                            Apertura::de_codigo(ui.global::<AjustesUi<'_>>().get_apertura());
+                        ventana::aplicar(&ui, &inst, idioma, apertura);
+                        if let Some(c) = celda_compartido.get().and_then(WeakArc::upgrade) {
+                            c.sincronizar_grafica(&ui);
+                        }
                         // --- E: conflictos ---
                         crate::conflictos::aplicar(&inst);
                         // --- G: bandeja ---
@@ -287,7 +316,9 @@ impl App {
             puente,
             mandos: Mutex::default(),
             tareas: Mutex::default(),
+            grafica: Mutex::default(),
         });
+        let _ = celda_compartido.set(Arc::downgrade(&compartido));
         let app = Self {
             interior: Rc::new(Interior {
                 ui: ui.as_weak(),
@@ -635,15 +666,21 @@ impl App {
             });
         });
 
+        // --- R3: elegir una copia y desplegar sus partes ---
         let c = Arc::clone(self.compartido());
         let debil = ui.as_weak();
-        ui.on_nivel(move |id_txt, n| {
+        ui.on_elegir(move |id| {
             let Some(ui) = debil.upgrade() else { return };
-            let nivel = Nivel::de_numero(u8::try_from(n.clamp(0, 3)).unwrap_or(1));
-            if ventana::cambiar_nivel(&ui, &id_txt, nivel)
-                && let Some(id) = ventana::id_de_texto(&id_txt)
-            {
-                c.puente.mostrar_grafico(id, nivel >= Nivel::Detallado);
+            if ventana::elegir(&ui, &id) {
+                c.sincronizar_grafica(&ui);
+            }
+        });
+        let c = Arc::clone(self.compartido());
+        let debil = ui.as_weak();
+        ui.on_desplegar(move |id, que, abierto| {
+            let Some(ui) = debil.upgrade() else { return };
+            if ventana::desplegar(&ui, &id, que, abierto) {
+                c.sincronizar_grafica(&ui);
             }
         });
 
@@ -696,7 +733,7 @@ impl App {
         });
     }
 
-    /// «Exportar eventos (JSON)» del nivel 3: los últimos eventos que guarda
+    /// «Exportar eventos (JSON)» de «Detalles técnicos»: los últimos eventos que guarda
     /// el puente, en JSON por líneas (como `copyza cp --json`).
     fn exportar(&self, id_txt: SharedString) {
         let Some(id) = ventana::id_de_texto(&id_txt) else {

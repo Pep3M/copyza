@@ -298,7 +298,7 @@ fn la_ventana_principal_abre_y_cierra_el_historial() {
     );
     comun::mostrar(&v);
     assert!(!comun::existe(&v, "Buscar en el historial"));
-    comun::uno(&v, "Historial", AccessibleRole::Button).invoke_accessible_default_action();
+    comun::uno(&v, "Registro", AccessibleRole::Tab).invoke_accessible_default_action();
     comun::avanzar(50);
     assert!(v.get_historial_abierto());
     assert_eq!(v.global::<HistorialUi<'_>>().get_cuenta(), "1 copia");

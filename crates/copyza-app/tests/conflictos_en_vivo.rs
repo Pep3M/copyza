@@ -271,7 +271,7 @@ fn mil_conflictos_y_recordar() {
 
     // 2. La copia siguiente: el saltado sigue chocando, pero ya no se
     // pregunta.
-    pulsar(&ui, "Cerrar la tarjeta");
+    pulsar(&ui, "Cerrar la copia");
     app.copiar(Operacion::Copiar, vec![origen.clone()], destino.clone());
     let vistos_conflictos = Rc::new(Cell::new(0));
     let v = vistos_conflictos.clone();

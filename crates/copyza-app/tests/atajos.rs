@@ -83,8 +83,6 @@ fn ventana() -> (VentanaPrincipal, Apuntes) {
     let x = a.clone();
     v.on_cancelar(move |id| x.borrow_mut().push(format!("cancelar {id}")));
     let x = a.clone();
-    v.on_nivel(move |id, n| x.borrow_mut().push(format!("nivel {id} {n}")));
-    let x = a.clone();
     HistorialUi::get(&v).on_buscar(move |t| x.borrow_mut().push(format!("buscar {t}")));
     comun::mostrar(&v);
     (v, a)
@@ -191,7 +189,6 @@ fn ctrl_v_pega_lo_que_hay_en_el_portapapeles() {
 fn tarjeta() -> TarjetaUi {
     TarjetaUi {
         id: "00000000000000ab".into(),
-        nivel: 1,
         titulo: "Copia a «USB»".into(),
         nombre_accesible: "Copia a «USB», 42 %".into(),
         estado: "Copiando".into(),
@@ -203,7 +200,7 @@ fn tarjeta() -> TarjetaUi {
 }
 
 #[test]
-fn espacio_supr_y_ctrl_1_a_4_sobre_la_tarjeta_con_el_foco() {
+fn espacio_y_supr_sobre_el_detalle_con_el_foco() {
     let (v, a) = ventana();
     v.set_tarjetas(ModelRc::new(VecModel::from(vec![tarjeta()])));
     v.set_fracciones(ModelRc::new(VecModel::from(vec![0.42_f32])));
@@ -212,20 +209,37 @@ fn espacio_supr_y_ctrl_1_a_4_sobre_la_tarjeta_con_el_foco() {
     estado.mock_single_click(slint::platform::PointerEventButton::Left);
     send_key_combo(&v, [' ']);
     send_key_combo(&v, [SUPR]);
-    for n in ['1', '2', '3', '4'] {
-        send_key_combo(&v, [CONTROL, n]);
-    }
     assert_eq!(
         tomar(&a),
-        [
-            "pausar 00000000000000ab",
-            "cancelar 00000000000000ab",
-            "nivel 00000000000000ab 0",
-            "nivel 00000000000000ab 1",
-            "nivel 00000000000000ab 2",
-            "nivel 00000000000000ab 3",
-        ]
+        ["pausar 00000000000000ab", "cancelar 00000000000000ab"]
     );
+}
+
+// --- R3: Ctrl+1 … Ctrl+3 y Ctrl+RePág / Ctrl+AvPág cambian de pestaña ---
+#[test]
+fn ctrl_1_a_3_y_ctrl_repag_avpag_cambian_de_pestana() {
+    const REPAG: char = '\u{f72c}';
+    const AVPAG: char = '\u{f72d}';
+    let (v, a) = ventana();
+    assert_eq!(v.get_pestana(), 0);
+    send_key_combo(&v, [CONTROL, '2']);
+    assert_eq!(v.get_pestana(), 1);
+    send_key_combo(&v, [CONTROL, '1']);
+    assert_eq!(v.get_pestana(), 0);
+    send_key_combo(&v, [CONTROL, '3']);
+    // Los ajustes se abren con `abrir-ajustes` (aquí, solo se apunta).
+    assert_eq!(tomar(&a), ["historial", "ajustes"]);
+    send_key_combo(&v, [CONTROL, AVPAG]);
+    assert_eq!(v.get_pestana(), 1);
+    send_key_combo(&v, [CONTROL, REPAG]);
+    assert_eq!(v.get_pestana(), 0);
+    send_key_combo(&v, [CONTROL, REPAG]);
+    assert_eq!(tomar(&a), ["historial", "ajustes"]);
+    // Esc en Registro vuelve a Copias.
+    send_key_combo(&v, [CONTROL, '2']);
+    tic();
+    send_key_combo(&v, [ESCAPE]);
+    assert_eq!(v.get_pestana(), 0);
 }
 
 #[test]

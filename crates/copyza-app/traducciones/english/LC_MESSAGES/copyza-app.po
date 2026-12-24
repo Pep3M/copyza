@@ -280,26 +280,6 @@ msgstr "Retry the failed ones"
 msgid "Errores"
 msgstr "Errors"
 
-#: ui/copia.slint:138
-msgid "Nivel de detalle"
-msgstr "Detail level"
-
-#: ui/copia.slint:143
-msgid "Nivel mínimo"
-msgstr "Minimal level"
-
-#: ui/copia.slint:144
-msgid "Nivel normal"
-msgstr "Normal level"
-
-#: ui/copia.slint:145
-msgid "Nivel detallado"
-msgstr "Detailed level"
-
-#: ui/copia.slint:146
-msgid "Nivel del motor"
-msgstr "Engine level"
-
 #: ui/copia.slint:183
 msgid "Decidir conflictos"
 msgstr "Decide conflicts"
@@ -328,17 +308,9 @@ msgstr "Status: {}"
 msgid "Tiempo restante: {}"
 msgstr "Time left: {}"
 
-#: ui/copia.slint:345
-msgid "Velocidad"
-msgstr "Speed"
-
 #: ui/copia.slint:350
 msgid "Ficheros"
 msgstr "Files"
-
-#: ui/copia.slint:367
-msgid "Fichero actual: {}"
-msgstr "Current file: {}"
 
 #: ui/copia.slint:412
 msgid "Qué limita"
@@ -383,10 +355,6 @@ msgstr "Pause"
 #: ui/copia.slint:497
 msgid "Cerrar"
 msgstr "Close"
-
-#: ui/copia.slint:498
-msgid "Cerrar la tarjeta"
-msgstr "Close the card"
 
 #: ui/historial.slint:237
 msgid "Cargando…"
@@ -649,32 +617,8 @@ msgstr "The language changes the next time Copyza starts."
 msgid "Reducir el movimiento"
 msgstr "Reduce motion"
 
-msgid "Nivel de detalle de cada copia nueva"
-msgstr "Detail level of each new copy"
-
-msgid "Mínimo"
-msgstr "Minimal"
-
-msgid "Nivel: mínimo"
-msgstr "Level: minimal"
-
 msgid "Normal"
 msgstr "Normal"
-
-msgid "Nivel: normal"
-msgstr "Level: normal"
-
-msgid "Detallado"
-msgstr "Detailed"
-
-msgid "Nivel: detallado"
-msgstr "Level: detailed"
-
-msgid "Motor"
-msgstr "Engine"
-
-msgid "Nivel: motor"
-msgstr "Level: engine"
 
 msgid "Si el destino existe y es distinto"
 msgstr "If the destination exists and is different"
@@ -882,3 +826,167 @@ msgstr "Delete the profile {}"
 
 msgid "Nuevo perfil"
 msgstr "New profile"
+
+
+#. --- R3: ventana nueva (pestañas, columna y detalle) ---
+#: ui/ajustes.slint
+msgid "Cada copia nueva se abre"
+msgstr "Each new copy opens"
+
+#: ui/ajustes.slint
+msgid "Simple"
+msgstr "Simple"
+
+#: ui/ajustes.slint
+msgid "Se abre: simple"
+msgstr "Opens: simple"
+
+#: ui/ajustes.slint
+msgid "Con gráfica"
+msgstr "With chart"
+
+#: ui/ajustes.slint
+msgid "Se abre: con gráfica"
+msgstr "Opens: with chart"
+
+#: ui/ajustes.slint
+msgid "Con gráfica y cola"
+msgstr "With chart and queue"
+
+#: ui/ajustes.slint
+msgid "Se abre: con gráfica y cola"
+msgstr "Opens: with chart and queue"
+
+#: ui/app.slint
+msgid "Secciones"
+msgstr "Sections"
+
+#: ui/app.slint ui/copia.slint
+msgid "Copias"
+msgstr "Copies"
+
+#: ui/app.slint
+msgid "Copias en la lista: {}"
+msgstr "Copies in the list: {}"
+
+#: ui/app.slint
+msgid "Registro"
+msgstr "Log"
+
+#: ui/app.slint
+msgid "+ Nueva copia"
+msgstr "+ New copy"
+
+#: ui/cola.slint ui/copia.slint
+msgid "Cola"
+msgstr "Queue"
+
+#: ui/copia.slint
+msgid "{}: {}, es lo que frena"
+msgstr "{}: {}, this is the bottleneck"
+
+#: ui/copia.slint
+msgid "Progreso: {}"
+msgstr "Progress: {}"
+
+#: ui/copia.slint
+msgid "Quitar de la lista: {}"
+msgstr "Remove from the list: {}"
+
+#: ui/copia.slint
+msgid "Cancelar: {}"
+msgstr "Cancel: {}"
+
+#: ui/copia.slint
+msgid "COPIAS"
+msgstr "COPIES"
+
+#: ui/copia.slint
+msgid "Empezar ya"
+msgstr "Start now"
+
+#: ui/copia.slint
+msgid "Cerrar la copia"
+msgstr "Close this copy"
+
+#: ui/copia.slint
+msgid "Velocidad: {}"
+msgstr "Speed: {}"
+
+#: ui/copia.slint
+msgid "Grandes: {}, {}"
+msgstr "Large files: {}, {}"
+
+#: ui/copia.slint
+msgid "Grandes:"
+msgstr "Large files:"
+
+#: ui/copia.slint
+msgid "Fichero grande en curso"
+msgstr "Large file in progress"
+
+#: ui/copia.slint
+msgid "Pequeños, en paralelo: {}"
+msgstr "Small files, in parallel: {}"
+
+#: ui/copia.slint
+msgid "Pequeños, en paralelo:"
+msgstr "Small files, in parallel:"
+
+#: ui/copia.slint
+msgid "Grupo de ficheros pequeños"
+msgstr "Group of small files"
+
+#: ui/copia.slint
+msgid "Gráfica"
+msgstr "Chart"
+
+#: ui/copia.slint
+msgid "Gráfica de velocidad"
+msgstr "Speed chart"
+
+#: ui/copia.slint
+msgid "Cola de la copia"
+msgstr "Queue of this copy"
+
+#: ui/copia.slint
+msgid "Velocidad, últimos 60 s"
+msgstr "Speed, last 60 s"
+
+#: ui/copia.slint
+msgid "Origen lee"
+msgstr "Source reads"
+
+#: ui/copia.slint
+msgid "Por fichero"
+msgstr "Per file"
+
+#: ui/copia.slint
+msgid "Destino escribe"
+msgstr "Destination writes"
+
+#: ui/copia.slint
+msgid "Detalles técnicos"
+msgstr "Technical details"
+
+#: ui/componentes/grafico.slint
+msgid "ahora"
+msgstr "now"
+
+#: ui/componentes/grafico.slint
+msgid "Velocidad real"
+msgstr "Actual speed"
+
+#: ui/componentes/grafico.slint
+msgid "Lo que da el origen"
+msgstr "What the source can give"
+
+#: ui/componentes/grafico.slint
+msgid "Lo que da el destino"
+msgstr "What the destination can take"
+
+#: ui/componentes/grafico.slint
+msgid "Franja de abajo: qué frenaba la copia en cada momento"
+msgstr "Strip below: what was holding it back at each moment"
+
+#. --- fin R3 ---

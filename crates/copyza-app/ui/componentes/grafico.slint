@@ -1,43 +1,268 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Gráfico de velocidad de los últimos 60 s (nivel 2). El trazo lo calcula
-// copyza-vista (`grafico.rs`) en una caja de `ancho-caja` × `alto-caja` y aquí
-// solo se pinta: una línea y el área bajo ella.
+// Gráfica de la velocidad de los últimos 60 s (fase3-rediseno §1, paquete
+// R3): ejes con sus valores (MB/s a la izquierda, de −60 s a «ahora» abajo),
+// la velocidad real con su área y el punto de ahora, la capacidad del origen
+// y la del destino en discontinua y, debajo, la franja de qué frenaba la
+// copia en cada momento.
+//
+// Todo lo calcula copyza-vista (`grafico.rs`: el dibujo en una caja de
+// `ancho-caja` × `alto-caja`, la escala bonita y los tramos) y aquí solo se
+// pinta. Las líneas del eje y los tramos son rectángulos colocados por
+// fracciones: cambian solo cuando cambia la escala o un tramo, no a cada tic.
 
 import { Tema } from "../tema.slint";
+
+// Una línea del eje vertical: su valor y su altura (fracción desde arriba).
+export struct EjeUi {
+    texto: string,
+    fraccion: float,
+}
+
+// Un tramo de la franja: de `desde` a `hasta` (fracciones del ancho) frenaba
+// `nombre`. `tipo`: 0 otro, 1 el origen, 2 el destino, 3 los ficheros
+// pequeños.
+export struct TramoUi {
+    desde: float,
+    hasta: float,
+    nombre: string,
+    tipo: int,
+}
+
+// Muestra de la leyenda: una raya continua o discontinua.
+component Raya {
+    in property <color> color;
+    in property <bool> discontinua: false;
+    width: 16px;
+    height: 3px;
+    if !root.discontinua: Rectangle {
+        background: root.color;
+    }
+    if root.discontinua: HorizontalLayout {
+        spacing: 2px;
+        Rectangle { background: root.color; }
+        Rectangle { background: root.color; }
+        Rectangle { background: root.color; }
+    }
+}
+
+component Leyenda {
+    in property <string> texto;
+    in property <color> color;
+    in property <bool> discontinua: false;
+    in property <float> opacidad: 1;
+    HorizontalLayout {
+        spacing: Tema.e1;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Raya { color: root.color; discontinua: root.discontinua; opacity: root.opacidad; }
+        }
+        Text {
+            text: root.texto;
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-pequeno;
+            vertical-alignment: center;
+        }
+    }
+}
 
 export component GraficoVelocidad {
     in property <string> linea;
     in property <string> area;
-    in property <float> ancho-caja: 440;
-    in property <float> alto-caja: 110;
-    // Lo que lee el lector de pantalla («Velocidad: 85 MB/s, máximo 120 MB/s»).
+    // Capacidades, en discontinua; vacías si el motor no las da.
+    in property <string> origen;
+    in property <string> destino;
+    in property <float> ancho-caja: 600;
+    in property <float> alto-caja: 160;
+    // Líneas del eje vertical, de arriba abajo, y su unidad («MB/s»).
+    in property <[EjeUi]> eje;
+    in property <string> unidad;
+    // El punto de ahora (fracciones de la caja) y su valor.
+    in property <bool> hay-punto: false;
+    in property <float> punto-x;
+    in property <float> punto-y;
+    in property <string> valor-punto;
+    in property <[TramoUi]> tramos;
+    // Lo que lee el lector de pantalla («Velocidad: 85 MB/s, máximo…»).
     in property <string> descripcion;
 
-    min-height: 80px;
+    // Ancho de la columna de los valores del eje.
+    property <length> margen: 52px;
+
+    min-height: 200px;
     accessible-role: image;
     accessible-label: @tr("Gráfico de velocidad");
     accessible-description: descripcion;
 
-    Rectangle {
-        border-radius: Tema.radio-pequeno;
-        background: Tema.fondo;
-        Path {
-            width: 100%;
-            height: 100%;
-            viewbox-width: root.ancho-caja;
-            viewbox-height: root.alto-caja;
-            commands: root.area;
-            fill: Tema.acento-suave;
+    function color-tramo(tipo: int) -> color {
+        if (tipo == 1) {
+            return Tema.acento;
         }
-        Path {
-            width: 100%;
-            height: 100%;
-            viewbox-width: root.ancho-caja;
-            viewbox-height: root.alto-caja;
-            commands: root.linea;
-            stroke: Tema.acento;
-            stroke-width: 1.5px;
+        if (tipo == 2) {
+            return Tema.aviso;
+        }
+        if (tipo == 3) {
+            return Tema.pequenos;
+        }
+        return Tema.texto-secundario;
+    }
+
+    VerticalLayout {
+        spacing: Tema.e2;
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            min-height: 120px;
+            // --- Eje vertical: unidad y valores ---
+            Rectangle {
+                width: root.margen;
+                for e in root.eje: Text {
+                    x: 0;
+                    width: parent.width - Tema.e2;
+                    y: clamp(parent.height * e.fraccion - self.height / 2, 0, parent.height - self.height);
+                    text: e.texto;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    horizontal-alignment: right;
+                    accessible-role: none;
+                }
+            }
+            zona := Rectangle {
+                horizontal-stretch: 1;
+                clip: true;
+                for e in root.eje: Rectangle {
+                    x: 0;
+                    width: parent.width;
+                    y: min(parent.height * e.fraccion, parent.height - 1px);
+                    height: 1px;
+                    background: e.fraccion >= 0.999 ? Tema.borde : Tema.pista;
+                }
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: root.ancho-caja;
+                    viewbox-height: root.alto-caja;
+                    commands: root.area;
+                    fill: Tema.acento-suave;
+                }
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: root.ancho-caja;
+                    viewbox-height: root.alto-caja;
+                    commands: root.origen;
+                    stroke: Tema.acento;
+                    stroke-width: 1.5px;
+                    opacity: 0.6;
+                }
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: root.ancho-caja;
+                    viewbox-height: root.alto-caja;
+                    commands: root.destino;
+                    stroke: Tema.aviso;
+                    stroke-width: 1.5px;
+                }
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: root.ancho-caja;
+                    viewbox-height: root.alto-caja;
+                    commands: root.linea;
+                    stroke: Tema.acento;
+                    stroke-width: 2.5px;
+                }
+                if root.hay-punto: Rectangle {
+                    x: parent.width * root.punto-x - self.width / 2;
+                    y: parent.height * root.punto-y - self.height / 2;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Tema.acento;
+                    border-width: 2px;
+                    border-color: Tema.fondo;
+                }
+                if root.hay-punto: Text {
+                    x: max(0, parent.width * root.punto-x - self.width - Tema.e3);
+                    y: clamp(parent.height * root.punto-y - self.height - Tema.e1, 0, parent.height - self.height);
+                    text: root.valor-punto;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    font-weight: Tema.peso-semi;
+                    accessible-role: none;
+                }
+            }
+        }
+
+        // --- Eje del tiempo (y, en su esquina, la unidad del vertical) ---
+        HorizontalLayout {
+            height: 16px;
+            Text {
+                width: root.margen;
+                text: root.unidad;
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                accessible-role: none;
+            }
+            Rectangle {
+                Text { x: 0; text: "−60 s"; color: Tema.texto-secundario; font-family: Tema.familia; font-size: Tema.texto-pequeno; accessible-role: none; }
+                Text { x: parent.width * 0.25 - self.width / 2; text: "−45 s"; color: Tema.texto-secundario; font-family: Tema.familia; font-size: Tema.texto-pequeno; accessible-role: none; }
+                Text { x: parent.width * 0.5 - self.width / 2; text: "−30 s"; color: Tema.texto-secundario; font-family: Tema.familia; font-size: Tema.texto-pequeno; accessible-role: none; }
+                Text { x: parent.width * 0.75 - self.width / 2; text: "−15 s"; color: Tema.texto-secundario; font-family: Tema.familia; font-size: Tema.texto-pequeno; accessible-role: none; }
+                Text { x: parent.width - self.width; text: @tr("ahora"); color: Tema.texto-secundario; font-family: Tema.familia; font-size: Tema.texto-pequeno; accessible-role: none; }
+            }
+        }
+
+        // --- Franja de qué frenaba ---
+        HorizontalLayout {
+            padding-left: root.margen;
+            height: 20px;
+            Rectangle {
+                border-radius: Tema.radio-pequeno;
+                background: Tema.pista;
+                clip: true;
+                for t in root.tramos: Rectangle {
+                    x: parent.width * t.desde;
+                    width: parent.width * (t.hasta - t.desde);
+                    background: root.color-tramo(t.tipo);
+                    Text {
+                        x: Tema.e1;
+                        width: max(0, parent.width - Tema.e2);
+                        text: t.nombre;
+                        color: Tema.sobre-tramo;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-pequeno;
+                        font-weight: Tema.peso-semi;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+
+        // --- Leyenda ---
+        HorizontalLayout {
+            padding-left: root.margen;
+            FlexboxLayout {
+                spacing: Tema.e4;
+                Leyenda { texto: @tr("Velocidad real"); color: Tema.acento; }
+                Leyenda { texto: @tr("Lo que da el origen"); color: Tema.acento; discontinua: true; opacidad: 0.6; }
+                Leyenda { texto: @tr("Lo que da el destino"); color: Tema.aviso; discontinua: true; }
+                Text {
+                    text: @tr("Franja de abajo: qué frenaba la copia en cada momento");
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    vertical-alignment: center;
+                }
+            }
         }
     }
 }

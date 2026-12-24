@@ -22,7 +22,7 @@ use copyza_core::{
     CuerpoEvento, Evento, Fase, IdTarea, MetricasMotor, Operacion, Progreso, RutaEvento,
     VERSION_EVENTOS,
 };
-use copyza_vista::{EstadoTareas, Idioma, Nivel};
+use copyza_vista::{Apertura, EstadoTareas, Idioma};
 use i_slint_backend_testing::{AccessibleLiveness, ElementHandle};
 use slint::{Color, ComponentHandle};
 
@@ -322,7 +322,7 @@ fn una_sola_region_viva_y_sin_el_progreso() {
             }),
         ),
     );
-    ventana::aplicar(&v, &e.instantanea(), Idioma::Es, Nivel::Motor);
+    ventana::aplicar(&v, &e.instantanea(), Idioma::Es, Apertura::ConGraficaYCola);
     v.set_anuncio("Copia a «USB»: completada.".into());
 
     let vivas = vivas(&v);

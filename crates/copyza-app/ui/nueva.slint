@@ -434,6 +434,8 @@ export component PanelNuevaCopia {
 export component AccionesNueva {
     // Pega del portapapeles (lo lee la ventana con ui/atajos.slint).
     callback pegar();
+    // --- R3: «Nueva copia» va en la barra de pestañas ---
+    in property <bool> con-nueva: true;
 
     FlexboxLayout {
         spacing: Tema.e2;
@@ -442,7 +444,7 @@ export component AccionesNueva {
             nombre: @tr("Abrir ficheros para copiar");
             pulsado => { NuevaUi.abrir(false, 0); }
         }
-        Boton {
+        if root.con-nueva: Boton {
             texto: @tr("Nueva copia");
             pulsado => { NuevaUi.abrir(false, -1); }
         }

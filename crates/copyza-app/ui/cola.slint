@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// La cola de una copia en el detalle (fase3-rediseno §3). Es el hueco que
+// deja el paquete R3 para el paquete R4, que lo rellena: las filas fijas del
+// fichero grande en curso y del grupo de pequeños, los grandes pendientes en
+// una `ListView`, arrastrar y soltar y su equivalente con el teclado.
+//
+// Mientras `ColaUi.disponible` sea `false`, el detalle (ui/copia.slint) no
+// enseña el botón «Cola» ni instancia `PanelCola`, aunque la copia se haya
+// abierto «con gráfica y cola»: así no sale un recuadro vacío. R4 lo pone a
+// `true` cuando tenga la cola de verdad.
+
+import { Tema } from "componentes/mod.slint";
+
+export global ColaUi {
+    // R4: `true` cuando la cola ya se puede enseñar.
+    in-out property <bool> disponible: false;
+}
+
+// La cola de la copia `tarea` (su identificador, como en `TarjetaUi.id`).
+// Ocupa el espacio que sobra debajo de la gráfica (`vertical-stretch: 1`).
+export component PanelCola {
+    in property <string> tarea;
+
+    vertical-stretch: 1;
+    accessible-role: groupbox;
+    accessible-label: @tr("Cola");
+
+    Rectangle {
+        background: Tema.superficie;
+        border-radius: Tema.radio-grande;
+        border-width: 1px;
+        border-color: Tema.borde;
+    }
+}

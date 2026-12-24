@@ -25,7 +25,7 @@ use copyza_core::{
 };
 use copyza_vista::decisiones::{Decisor, Reintento};
 use copyza_vista::fecha::Zona;
-use copyza_vista::{EstadoTareas, Idioma, Instantanea, Nivel};
+use copyza_vista::{Apertura, EstadoTareas, Idioma, Instantanea};
 use i_slint_backend_testing::{
     AccessibleRole, ElementHandle, ElementQuery, TestingBackend, TestingBackendOptions,
 };
@@ -251,7 +251,7 @@ fn fin(e: &mut EstadoTareas, seq: u64) {
 
 /// Lo que hace la aplicación con cada entrega del puente.
 fn entregar(ui: &VentanaPrincipal, inst: &Instantanea) {
-    ventana::aplicar(ui, inst, Idioma::Es, Nivel::Normal);
+    ventana::aplicar(ui, inst, Idioma::Es, Apertura::Simple);
     conflictos::aplicar(inst);
 }
 
@@ -575,7 +575,7 @@ fn el_codigo_no_abre_ventanas() {
     }
 }
 
-/// Una copia con el nivel mínimo, un destino de nombre larguísimo y la
+/// Una copia abierta en simple, un destino de nombre larguísimo y la
 /// ventana de `ancho` puntos.
 fn minima(conflictos: u64, destino: &str, ancho: f32) -> (VentanaPrincipal, Rc<Apuntes>) {
     let ui = nueva_ventana();
@@ -588,7 +588,7 @@ fn minima(conflictos: u64, destino: &str, ancho: f32) -> (VentanaPrincipal, Rc<A
         // Con la copia en marcha el pie lleva todos sus botones.
         t.estado = EstadoTarea::EnCurso;
     }
-    ventana::aplicar(&ui, &inst, Idioma::Es, Nivel::Minimo);
+    ventana::aplicar(&ui, &inst, Idioma::Es, Apertura::Simple);
     conflictos::aplicar(&inst);
     (ui, apuntes)
 }
@@ -597,14 +597,14 @@ fn panel_abierto(ui: &VentanaPrincipal) -> bool {
     ui.get_panel_conflictos().tarea == ventana::id_texto(TAREA)
 }
 
-/// En el nivel 0 la tarjeta dice que hay conflictos o errores y abre el
+/// El detalle de la copia dice que hay conflictos o errores y abre el
 /// panel, con la acción del lector de pantalla y con el ratón.
 #[test]
-fn el_nivel_0_avisa_y_abre_el_panel() {
+fn el_detalle_avisa_y_abre_el_panel() {
     let (ui, _a) = minima(3, "/d", 640.0);
     let texto = "2 errores · 3 conflictos sin decidir";
     uno(&ui, texto, AccessibleRole::Text);
-    // Lo del nivel 1 sigue sin salir.
+    // La copia no avanza: no hay velocidad.
     assert!(
         ElementHandle::find_by_accessible_label(&ui, "Velocidad: ")
             .next()
@@ -636,7 +636,7 @@ fn el_nivel_0_avisa_y_abre_el_panel() {
 
 /// Se llega al botón con el tabulador y se abre con Intro o con Espacio.
 #[test]
-fn el_nivel_0_abre_el_panel_con_el_teclado() {
+fn el_detalle_abre_el_panel_con_el_teclado() {
     for tecla in ["\n", " "] {
         let abre = (1..=12).any(|tabuladores| {
             let (ui, _a) = minima(3, "/d", 640.0);
@@ -659,17 +659,17 @@ fn el_nivel_0_abre_el_panel_con_el_teclado() {
 }
 
 /// Con textos largos y la ventana en su ancho mínimo, el aviso se corta y
-/// los botones de la tarjeta siguen dentro.
+/// los botones del detalle siguen dentro.
 #[test]
-fn el_aviso_del_nivel_0_no_empuja_los_botones() {
+fn el_aviso_del_detalle_no_empuja_los_botones() {
     let largo = format!("/media/{}", "carpeta-larguisima-sin-espacios-".repeat(8));
     let titulo = format!("Copia a «{}»", largo.trim_start_matches("/media/"));
     for ancho in [360.0, 560.0] {
         let (ui, _a) = minima(1001, &largo, ancho);
         for nombre in [
             &*format!("Decidir conflictos: {titulo}"),
-            "Nivel mínimo",
-            "Nivel del motor",
+            "Gráfica de velocidad",
+            "Detalles técnicos",
             "Pausar",
             "Cancelar",
         ] {

@@ -7,8 +7,9 @@
 //!    con los mismos huecos `{}`, y el `.po` no guarda cadenas que ya no se
 //!    usan. Cero cadenas sin traducir.
 //! 2. **Recorrido en inglés**: la ventana entera, con una copia de verdad
-//!    (nueva copia, vista previa, tarjeta en los cuatro niveles, conflictos,
-//!    salir, fin, copias sin terminar e historial), no enseña ninguna
+//!    (nueva copia, vista previa, detalle de la copia con la gráfica y los
+//!    detalles técnicos, conflictos, salir, fin, copias sin terminar,
+//!    ajustes y registro), no enseña ninguna
 //!    palabra de la lista de control del español
 //!    (`copyza_vista::textos::CONTROL_ESPANOL`), y todo elemento interactivo
 //!    tiene nombre, en inglés y en español.
@@ -25,12 +26,12 @@ use std::time::{Duration, Instant};
 
 use copyza_app::app::{App, Config};
 use copyza_app::escritorio::{Dialogo, EscritorioFalso};
-use copyza_app::{AjustesUi, HistorialUi, NuevaUi, VentanaPrincipal, al_terminar, idioma, ventana};
+use copyza_app::{AjustesUi, HistorialUi, NuevaUi, VentanaPrincipal, al_terminar, idioma};
 use copyza_core::pruebas::{BackendStd, SistemaStd};
 use copyza_core::{Motor, Resolucion};
 use copyza_vista::decisiones::Recordadas;
 use copyza_vista::textos::parece_espanol;
-use copyza_vista::{Ajustes, AlTerminar, Idioma, Nivel};
+use copyza_vista::{Ajustes, AlTerminar, Idioma};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use slint::{ComponentHandle, Global, Model, TimerMode};
 
@@ -447,7 +448,7 @@ fn la_ventana_en_ingles_no_tiene_espanol() {
     // Ventana vacía.
     revisar(&ui, "ventana vacía", &mut vistas);
     // Una cadena de Slint, traducida.
-    comun::uno(&ui, "History", AccessibleRole::Button);
+    comun::uno(&ui, "Log", AccessibleRole::Tab);
 
     // Nueva copia y vista previa (con sus tres listas).
     pulsar(&ui, "Open files to copy");
@@ -473,14 +474,13 @@ fn la_ventana_en_ingles_no_tiene_espanol() {
         "la copia no llegó a esperar decisiones: {:?}",
         tarjeta(&ui).map(|t| t.estado)
     );
-    let id = tarjeta(&ui).map(|t| t.id).unwrap_or_default();
-    for (n, nivel) in [Nivel::Minimo, Nivel::Normal, Nivel::Detallado, Nivel::Motor]
-        .into_iter()
-        .enumerate()
-    {
-        ventana::cambiar_nivel(&ui, &id, nivel);
-        revisar(&ui, &format!("tarjeta, nivel {n}"), &mut vistas);
-    }
+    // El detalle: con la gráfica (se abre así por defecto), con los
+    // detalles técnicos y sin la gráfica.
+    revisar(&ui, "detalle con la gráfica", &mut vistas);
+    pulsar(&ui, "Technical details");
+    revisar(&ui, "detalle con los detalles técnicos", &mut vistas);
+    pulsar(&ui, "Speed chart");
+    revisar(&ui, "detalle sin la gráfica", &mut vistas);
     // La región viva dijo que hay conflictos.
     assert!(
         ui.get_anuncio().contains("conflicts await your decision"),
@@ -507,7 +507,7 @@ fn la_ventana_en_ingles_no_tiene_espanol() {
     );
 
     // Una copia sin terminar de otra sesión: se cancela una y se recarga.
-    pulsar_empieza(&ui, "Close the card");
+    pulsar_empieza(&ui, "Close this copy");
     // A un destino vacío (sin conflictos que esperar) y con el perfil lento.
     fs::remove_dir_all(&destino).expect("vaciar el destino");
     g.invoke_abrir(false, 0);
@@ -540,8 +540,8 @@ fn la_ventana_en_ingles_no_tiene_espanol() {
     revisar(&ui, "ajustes", &mut vistas);
     pulsar(&ui, "Close the settings");
 
-    // Historial: lista y detalle.
-    pulsar(&ui, "History");
+    // Registro: lista y detalle.
+    comun::uno(&ui, "Log", AccessibleRole::Tab).invoke_accessible_default_action();
     assert!(
         correr(&ui, |ui| HistorialUi::get(ui).get_filas().row_count() > 0),
         "el historial no cargó"
@@ -569,7 +569,7 @@ fn en_espanol_todo_lo_interactivo_tambien_tiene_nombre() {
     ui.window().set_size(slint::LogicalSize::new(640.0, 2400.0));
     comun::mostrar(&ui);
     idioma::aplicar(Idioma::Es).expect("idioma original");
-    comun::uno(&ui, "Historial", AccessibleRole::Button);
+    comun::uno(&ui, "Registro", AccessibleRole::Tab);
     sin_nombre(&ui, "ventana vacía");
     NuevaUi::get(&ui).set_abierta(true);
     sin_nombre(&ui, "nueva copia");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Panel de ajustes (fase3 §7.J; se abre con Ctrl+, o con «Ajustes»): lo
-// general (tema, movimiento, nivel por defecto, conflictos y «al terminar»),
+// general (tema, movimiento, cómo se abre cada copia, conflictos y «al terminar»),
 // los perfiles de copia (ui/perfiles.slint) y los destinos favoritos. Los
 // datos y las órdenes van por `AjustesUi`, `PerfilesUi` y `DestinosUi`, que
 // conecta src/ajustes.rs. Cada cambio se guarda en el acto en ajustes.json.
@@ -18,8 +18,9 @@ export global AjustesUi {
     // 0 el del sistema, 1 claro, 2 oscuro.
     in-out property <int> tema: 0;
     in-out property <bool> reducir-movimiento: false;
-    // Nivel con el que se abre cada tarjeta (0 a 3).
-    in-out property <int> nivel: 1;
+    // --- R3: cómo se abre cada copia nueva: 0 simple, 1 con gráfica,
+    // 2 con gráfica y cola (fase3-rediseno §2.7) ---
+    in-out property <int> apertura: 1;
     // Si el destino existe y es distinto: 0 preguntar, 1 saltar,
     // 2 reemplazar, 3 reemplazar si es más nuevo, 4 conservar ambos.
     in-out property <int> conflictos: 0;
@@ -203,34 +204,30 @@ export component PanelAjustes {
                         cambiada => { AjustesUi.cambiado(); }
                     }
 
-                    Etiqueta { text: @tr("Nivel de detalle de cada copia nueva"); }
+                    // --- R3: «Cada copia nueva se abre» ---
+                    Etiqueta { text: @tr("Cada copia nueva se abre"); }
                     FlexboxLayout {
                         spacing: Tema.e1;
                         Ficha {
-                            texto: @tr("Mínimo");
-                            nombre: @tr("Nivel: mínimo");
-                            elegida: AjustesUi.nivel == 0;
-                            pulsado => { AjustesUi.nivel = 0; AjustesUi.cambiado(); }
+                            texto: @tr("Simple");
+                            nombre: @tr("Se abre: simple");
+                            elegida: AjustesUi.apertura == 0;
+                            pulsado => { AjustesUi.apertura = 0; AjustesUi.cambiado(); }
                         }
                         Ficha {
-                            texto: @tr("Normal");
-                            nombre: @tr("Nivel: normal");
-                            elegida: AjustesUi.nivel == 1;
-                            pulsado => { AjustesUi.nivel = 1; AjustesUi.cambiado(); }
+                            texto: @tr("Con gráfica");
+                            nombre: @tr("Se abre: con gráfica");
+                            elegida: AjustesUi.apertura == 1;
+                            pulsado => { AjustesUi.apertura = 1; AjustesUi.cambiado(); }
                         }
                         Ficha {
-                            texto: @tr("Detallado");
-                            nombre: @tr("Nivel: detallado");
-                            elegida: AjustesUi.nivel == 2;
-                            pulsado => { AjustesUi.nivel = 2; AjustesUi.cambiado(); }
-                        }
-                        Ficha {
-                            texto: @tr("Motor");
-                            nombre: @tr("Nivel: motor");
-                            elegida: AjustesUi.nivel == 3;
-                            pulsado => { AjustesUi.nivel = 3; AjustesUi.cambiado(); }
+                            texto: @tr("Con gráfica y cola");
+                            nombre: @tr("Se abre: con gráfica y cola");
+                            elegida: AjustesUi.apertura == 2;
+                            pulsado => { AjustesUi.apertura = 2; AjustesUi.cambiado(); }
                         }
                     }
+                    // --- fin R3 ---
 
                     Etiqueta { text: @tr("Si el destino existe y es distinto"); }
                     FlexboxLayout {

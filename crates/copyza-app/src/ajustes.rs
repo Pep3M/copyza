@@ -35,7 +35,7 @@ use copyza_io::SistemaFicheros;
 use copyza_vista::destinos::{self, Disponibilidad, Favorito, MAX_RECIENTES, Sondeo};
 use copyza_vista::estado::Instantanea;
 use copyza_vista::perfiles::{self, Perfil, nombre_corto};
-use copyza_vista::{Ajustes, AlTerminar, Idioma, Nivel};
+use copyza_vista::{Ajustes, AlTerminar, Apertura, Idioma};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::app::App;
@@ -158,6 +158,9 @@ pub fn conectar(ui: &VentanaPrincipal, app: App) {
         .set_favoritos(ModelRc::from(estado.favoritos.clone()));
     estado.pintar_favoritos();
     estado.pintar_perfiles();
+    // --- R3: «Cada copia nueva se abre» lo lee la ventana desde el primer
+    // momento (AjustesUi.apertura), no solo con el panel abierto ---
+    estado.pintar_generales();
     estado.elegido.set(estado.indice_por_defecto());
     estado.pintar_elegido();
 
@@ -443,7 +446,8 @@ impl Estado {
                 let mut f = copyza_vista::ajustes::cargar(&ruta).ajustes;
                 f.tema = a.tema;
                 f.reducir_movimiento = a.reducir_movimiento;
-                f.nivel_por_defecto = a.nivel_por_defecto;
+                // --- R3 ---
+                f.apertura = a.apertura;
                 f.al_terminar = a.al_terminar;
                 f.conflictos = conflictos;
                 f.perfiles = a.perfiles;
@@ -588,7 +592,8 @@ impl Estado {
                 copyza_vista::Tema::Oscuro => 2,
             });
             g.set_reducir_movimiento(a.reducir_movimiento);
-            g.set_nivel(i32::from(a.nivel_por_defecto.numero()));
+            // --- R3 ---
+            g.set_apertura(a.apertura.codigo());
             g.set_conflictos(codigo_resolucion(conflictos));
             g.set_al_terminar(codigo_al_terminar(a.al_terminar));
             // --- K: idioma ---
@@ -625,8 +630,8 @@ impl Estado {
                 _ => copyza_vista::Tema::Sistema,
             };
             a.reducir_movimiento = g.get_reducir_movimiento();
-            a.nivel_por_defecto =
-                Nivel::de_numero(u8::try_from(g.get_nivel().clamp(0, 3)).unwrap_or(1));
+            // --- R3: vale para la siguiente copia que se abra ---
+            a.apertura = Apertura::de_codigo(g.get_apertura());
             a.al_terminar = al_terminar_de(g.get_al_terminar()).unwrap_or_default();
             if let Some(r) = conflictos {
                 a.conflictos = r;

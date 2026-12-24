@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use copyza_vista::ajustes::{self, NOMBRE_FICHERO, VERSION_AJUSTES};
-use copyza_vista::{Ajustes, AlTerminar, Idioma, Nivel, ProblemaAjustes, Tema};
+use copyza_vista::{Ajustes, AlTerminar, Apertura, Idioma, ProblemaAjustes, Tema};
 
 fn apartados(carpeta: &Path) -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(carpeta)
@@ -37,7 +37,7 @@ fn ida_y_vuelta() {
     let a = Ajustes {
         idioma: Some(Idioma::En),
         tema: Tema::Oscuro,
-        nivel_por_defecto: Nivel::Detallado,
+        apertura: Apertura::ConGraficaYCola,
         conflictos: copyza_core::Resolucion::ReemplazarSiMasNuevo,
         al_terminar: AlTerminar::Expulsar,
         reducir_movimiento: true,

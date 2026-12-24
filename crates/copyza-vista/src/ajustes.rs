@@ -50,7 +50,9 @@ pub enum Tema {
     Oscuro,
 }
 
-/// Nivel de información de una tarjeta (§4.2).
+/// Nivel de información de la tarjeta de la primera ventana (0-3). Ya no se
+/// usa: queda para leer los `ajustes.json` que lo guardaban y pasarlo a
+/// [`Apertura`] (rediseño, fase3-rediseno §2.7).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
 )]
@@ -89,6 +91,62 @@ impl Nivel {
     }
 }
 
+// --- R3: «Cada copia nueva se abre» (fase3-rediseno §2.7) ---
+/// Cómo se abre el detalle de cada copia nueva. Cada copia se despliega o se
+/// pliega luego por separado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Apertura {
+    /// Barras y cifras, sin gráfica ni cola.
+    Simple,
+    /// Con la gráfica de los últimos 60 s.
+    #[default]
+    ConGrafica,
+    /// Con la gráfica y la cola.
+    ConGraficaYCola,
+}
+
+impl Apertura {
+    /// Código para la interfaz: 0 simple, 1 con gráfica, 2 con gráfica y cola.
+    pub fn codigo(self) -> i32 {
+        match self {
+            Self::Simple => 0,
+            Self::ConGrafica => 1,
+            Self::ConGraficaYCola => 2,
+        }
+    }
+
+    /// Desde el código de la interfaz; uno desconocido da el de por defecto.
+    pub fn de_codigo(c: i32) -> Self {
+        match c {
+            0 => Self::Simple,
+            2 => Self::ConGraficaYCola,
+            _ => Self::ConGrafica,
+        }
+    }
+
+    /// Lo que equivale al nivel viejo: el 0 y el 1 no tenían gráfica, el 2
+    /// sí y el 3 lo enseñaba todo.
+    pub fn desde_nivel(n: Nivel) -> Self {
+        match n {
+            Nivel::Minimo | Nivel::Normal => Self::Simple,
+            Nivel::Detallado => Self::ConGrafica,
+            Nivel::Motor => Self::ConGraficaYCola,
+        }
+    }
+
+    /// Se abre con la gráfica desplegada.
+    pub fn con_grafica(self) -> bool {
+        self != Self::Simple
+    }
+
+    /// Se abre con la cola desplegada.
+    pub fn con_cola(self) -> bool {
+        self == Self::ConGraficaYCola
+    }
+}
+// --- fin R3 ---
+
 /// Qué hacer al terminar cada tarea, por defecto (la ventana lo deja cambiar
 /// por tarea; suspender o apagar «cuando terminen todas» no se guarda: es de
 /// la sesión).
@@ -114,8 +172,14 @@ pub struct Ajustes {
     pub idioma: Option<Idioma>,
     /// Tema.
     pub tema: Tema,
-    /// Nivel con el que se abre cada tarjeta.
-    pub nivel_por_defecto: Nivel,
+    // --- R3: «Cada copia nueva se abre» ---
+    /// Cómo se abre el detalle de cada copia nueva.
+    pub apertura: Apertura,
+    /// El «nivel por defecto» de antes: solo se lee, para pasarlo a
+    /// [`Ajustes::apertura`] (ver [`Ajustes::migrar`]), y nunca se escribe.
+    #[serde(rename = "nivel_por_defecto", skip_serializing)]
+    pub nivel_viejo: Option<Nivel>,
+    // --- fin R3 ---
     /// Qué hacer con los ficheros que existen y difieren. En la GUI,
     /// `preguntar` (§4.3).
     pub conflictos: Resolucion,
@@ -142,7 +206,9 @@ impl Default for Ajustes {
             version: VERSION_AJUSTES,
             idioma: None,
             tema: Tema::default(),
-            nivel_por_defecto: Nivel::default(),
+            // --- R3 ---
+            apertura: Apertura::default(),
+            nivel_viejo: None,
             conflictos: Resolucion::Preguntar,
             al_terminar: AlTerminar::default(),
             reducir_movimiento: false,
@@ -172,6 +238,19 @@ where
         _ => Vec::new(),
     })
 }
+
+// --- R3: migración del nivel por defecto ---
+impl Ajustes {
+    /// Pasa el `nivel_por_defecto` de un fichero viejo a [`Apertura`]. Las
+    /// versiones nuevas no lo escriben, así que si está es que el fichero es
+    /// de antes (y no trae `apertura`).
+    pub fn migrar(&mut self) {
+        if let Some(n) = self.nivel_viejo.take() {
+            self.apertura = Apertura::desde_nivel(n);
+        }
+    }
+}
+// --- fin R3 ---
 
 impl Ajustes {
     /// Deja perfiles y favoritos coherentes tras leerlos: sin perfiles con
@@ -322,6 +401,8 @@ fn leer(texto: &[u8]) -> Result<Ajustes, Lectura> {
     ajustes.version = VERSION_AJUSTES;
     // --- J: perfiles y favoritos ---
     ajustes.normalizar();
+    // --- R3: el nivel viejo pasa a «Cada copia nueva se abre» ---
+    ajustes.migrar();
     Ok(ajustes)
 }
 
@@ -389,7 +470,7 @@ mod tests {
     fn por_defecto_en_la_gui_se_pregunta() {
         let a = Ajustes::default();
         assert_eq!(a.conflictos, Resolucion::Preguntar);
-        assert_eq!(a.nivel_por_defecto, Nivel::Normal);
+        assert_eq!(a.apertura, Apertura::ConGrafica);
         assert_eq!(a.version, VERSION_AJUSTES);
     }
 
@@ -399,6 +480,35 @@ mod tests {
             assert_eq!(Nivel::de_numero(n).numero(), n);
         }
         assert_eq!(Nivel::de_numero(9), Nivel::Motor);
+        for c in 0..3 {
+            assert_eq!(Apertura::de_codigo(c).codigo(), c);
+        }
+        assert_eq!(Apertura::de_codigo(9), Apertura::ConGrafica);
+    }
+
+    // --- R3: el nivel viejo se migra y no se vuelve a escribir ---
+    #[test]
+    fn el_nivel_viejo_pasa_a_la_apertura() {
+        for (nivel, apertura) in [
+            ("minimo", Apertura::Simple),
+            ("normal", Apertura::Simple),
+            ("detallado", Apertura::ConGrafica),
+            ("motor", Apertura::ConGraficaYCola),
+        ] {
+            let texto = format!(r#"{{"version":1,"nivel_por_defecto":"{nivel}"}}"#);
+            let a = leer(texto.as_bytes()).ok();
+            assert_eq!(a.as_ref().map(|a| a.apertura), Some(apertura), "{nivel}");
+            assert_eq!(a.as_ref().and_then(|a| a.nivel_viejo), None);
+        }
+        let a = leer(br#"{"apertura":"simple"}"#).ok();
+        assert_eq!(a.map(|a| a.apertura), Some(Apertura::Simple));
+        let escrito = serde_json::to_string(&Ajustes {
+            nivel_viejo: Some(Nivel::Motor),
+            ..Ajustes::default()
+        })
+        .unwrap_or_default();
+        assert!(!escrito.contains("nivel_por_defecto"), "{escrito}");
+        assert!(escrito.contains(r#""apertura":"con_grafica""#), "{escrito}");
     }
 
     #[test]

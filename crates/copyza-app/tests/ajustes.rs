@@ -95,6 +95,11 @@ fn pulsar(v: &VentanaPrincipal, nombre: &str) {
     comun::uno(v, nombre, AccessibleRole::Button).invoke_accessible_default_action();
 }
 
+/// Pulsa una pestaña de la barra de arriba (Copias, Registro, Ajustes).
+fn pestana(v: &VentanaPrincipal, nombre: &str) {
+    comun::uno(v, nombre, AccessibleRole::Tab).invoke_accessible_default_action();
+}
+
 fn escribir(v: &VentanaPrincipal, campo: &str, texto: &str) {
     comun::uno(v, campo, AccessibleRole::TextInput).set_accessible_value(texto);
 }
@@ -139,8 +144,8 @@ fn ctrl_coma_abre_los_ajustes_y_esc_los_cierra() {
         text: '\u{1b}'.into(),
     });
     assert!(!AjustesUi::get(&v).get_abierto());
-    // También con el botón.
-    pulsar(&v, "Ajustes");
+    // También con la pestaña.
+    pestana(&v, "Ajustes");
     assert!(AjustesUi::get(&v).get_abierto());
     pulsar(&v, "Cerrar los ajustes");
     assert!(!AjustesUi::get(&v).get_abierto());
@@ -151,7 +156,7 @@ fn ctrl_coma_abre_los_ajustes_y_esc_los_cierra() {
 fn los_ajustes_generales_se_aplican_y_se_guardan() {
     let t = tempfile::tempdir().expect("tmp");
     let (v, app) = ventana(t.path(), Ajustes::default(), sondeo(true));
-    pulsar(&v, "Ajustes");
+    pestana(&v, "Ajustes");
     pulsar(&v, "Tema: oscuro");
     assert_eq!(
         copyza_app::Tema::get(&v).get_esquema(),
@@ -159,13 +164,13 @@ fn los_ajustes_generales_se_aplican_y_se_guardan() {
     );
     marcar(&v, "Reducir el movimiento", true);
     assert!(copyza_app::Tema::get(&v).get_reducir_movimiento());
-    pulsar(&v, "Nivel: detallado");
+    pulsar(&v, "Se abre: con gráfica y cola");
     pulsar(&v, "Conflictos: conservar ambos");
     pulsar(&v, "Al terminar cada copia: nada");
     let g = leer_guardados(t.path());
     assert_eq!(g.tema, copyza_vista::Tema::Oscuro);
     assert!(g.reducir_movimiento);
-    assert_eq!(g.nivel_por_defecto, copyza_vista::Nivel::Detallado);
+    assert_eq!(g.apertura, copyza_vista::Apertura::ConGraficaYCola);
     assert_eq!(g.conflictos, Resolucion::ConservarAmbos);
     assert_eq!(g.al_terminar, AlTerminar::Nada);
     app.cerrar();
@@ -218,7 +223,7 @@ fn un_perfil_creado_en_el_editor_llega_entero_a_la_copia() {
     sembrar(&origen);
     let (v, app) = ventana(t.path(), Ajustes::default(), sondeo(true));
 
-    pulsar(&v, "Ajustes");
+    pestana(&v, "Ajustes");
     crear_perfil(&v, "Backup de fotos", &destino);
     let esperado = Perfil {
         nombre: "Backup de fotos".to_owned(),
@@ -291,7 +296,7 @@ fn el_editor_valida_y_borrar_quita_el_perfil_por_defecto() {
         ..Ajustes::default()
     };
     let (v, app) = ventana(t.path(), a, sondeo(true));
-    pulsar(&v, "Ajustes");
+    pestana(&v, "Ajustes");
     // Sin nombre, repetido o con un límite que no es un número: no se guarda.
     pulsar(&v, "Nuevo perfil");
     pulsar(&v, "Guardar el perfil");
@@ -428,7 +433,7 @@ fn guardar_renombrar_y_quitar_favoritos() {
     assert_eq!(ficha.accessible_checked(), Some(true));
     NuevaUi::get(&v).invoke_cerrar();
 
-    pulsar(&v, "Ajustes");
+    pestana(&v, "Ajustes");
     escribir(
         &v,
         &format!("Nombre del favorito {}", d.display()),
@@ -451,7 +456,7 @@ fn todo_lo_interactivo_de_los_ajustes_tiene_nombre() {
     };
     let (v, app) = ventana(t.path(), a, sondeo(false));
     v.window().set_size(slint::LogicalSize::new(520.0, 2400.0));
-    pulsar(&v, "Ajustes");
+    pestana(&v, "Ajustes");
     pulsar(&v, "Nuevo perfil");
     comun::avanzar(16);
     let interactivos = comun::interactivos(&v);
@@ -509,7 +514,7 @@ fn el_al_terminar_del_perfil_llega_al_panel_cuando_la_tarea_sale() {
 fn el_idioma_elegido_en_los_ajustes_se_guarda() {
     let t = tempfile::tempdir().expect("tmp");
     let (v, app) = ventana(t.path(), Ajustes::default(), sondeo(true));
-    pulsar(&v, "Ajustes");
+    pestana(&v, "Ajustes");
     assert_eq!(AjustesUi::get(&v).get_idioma(), 0);
     pulsar(&v, "Idioma: inglés");
     assert_eq!(leer_guardados(t.path()).idioma, Some(Idioma::En));
@@ -527,7 +532,7 @@ fn el_idioma_elegido_en_los_ajustes_se_guarda() {
         ..Ajustes::default()
     };
     let (v, app) = ventana(t.path(), a, sondeo(true));
-    pulsar(&v, "Ajustes");
+    pestana(&v, "Ajustes");
     assert_eq!(AjustesUi::get(&v).get_idioma(), 2);
     app.cerrar();
 }
