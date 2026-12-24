@@ -287,7 +287,7 @@ pub(crate) fn capacidades(r: &Reparto, ventana: Duration) -> Capacidades {
     )]
     let tasa = |etapa: u64| {
         (etapa >= MINIMO_NS && r.bytes_copiados > 0)
-            .then(|| (r.bytes_copiados as f64 * 1e9 * a_la_vez / etapa as f64) as u64)
+            .then_some((r.bytes_copiados as f64 * 1e9 * a_la_vez / etapa as f64) as u64)
     };
     let freno = r.limite + r.discreto;
     let resto = r
