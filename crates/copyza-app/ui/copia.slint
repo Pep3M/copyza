@@ -115,6 +115,10 @@ export struct TarjetaUi {
 
     // --- F: Supr con confirmación si es un movimiento (fase3 §4.4) ---
     mover: bool,
+
+    // --- R6: espera su turno a otra copia (se puede «Empezar ya») ---
+    empezar-ya: bool,
+    // --- fin R6 ---
 }
 
 // Las barras finas de la copia elegida (cambian a cada tic).
@@ -331,14 +335,43 @@ component EntradaCopia {
     callback cerrar();
 
     // --- R6: arrastrar para cambiar la prioridad ---
-    // R6 añade aquí el arrastre (un TouchArea con `moved`, la línea de
-    // inserción y `mover-copia` de ColumnaCopias). La entrada ya ocupa todo
-    // su ancho y no captura el arrastre: solo `clicked`.
+    // Se arrastra la entrada entera (más de 6 px en vertical; un clic sigue
+    // eligiéndola): `arrastrar` dice a la columna cuánto se ha movido y
+    // `soltar`, que se soltó. Con el teclado, Alt+↑ y Alt+↓ (`mover`). La
+    // columna dice dónde caería con `linea-arriba` y `linea-abajo`.
+    in property <bool> linea-arriba;
+    in property <bool> linea-abajo;
+    callback arrastrar(length, length);
+    callback soltar();
+    callback dejar-de-arrastrar();
+    callback mover(int);
+    // Tras moverla con el teclado, la entrada que pasa a mostrarla (o la
+    // nueva, si la columna se rehízo) toma el foco y lo dice con `enfocada`.
+    in property <bool> enfocar-al-crear;
+    callback enfocada();
+    init => {
+        if (root.elegida && root.enfocar-al-crear) {
+            foco.focus();
+            root.enfocada();
+        }
+    }
+    changed elegida => {
+        if (root.elegida && root.enfocar-al-crear) {
+            foco.focus();
+            root.enfocada();
+        }
+    }
+    property <bool> arrastrando: false;
+    // Hubo arrastre desde que se pulsó: el clic de después no elige.
+    property <bool> arrastrada: false;
     // --- fin R6 ---
 
     min-height: 72px;
     accessible-role: list-item;
     accessible-label: t.titulo + ", " + t.sub;
+    // --- R6 ---
+    accessible-description: cuantas > 1 ? @tr("Alt+↑ y Alt+↓ cambian su prioridad") : "";
+    // --- fin R6 ---
     accessible-item-selectable: true;
     accessible-item-selected: elegida;
     accessible-item-index: indice;
@@ -358,6 +391,16 @@ component EntradaCopia {
                 root.elegir();
                 return accept;
             }
+            // --- R6: Alt+↑ y Alt+↓ la suben o la bajan en la columna ---
+            if (e.text == Key.UpArrow && e.modifiers.alt && !e.modifiers.control) {
+                root.mover(-1);
+                return accept;
+            }
+            if (e.text == Key.DownArrow && e.modifiers.alt && !e.modifiers.control) {
+                root.mover(1);
+                return accept;
+            }
+            // --- fin R6 ---
             if (e.text == Key.UpArrow && !e.modifiers.alt && !e.modifiers.control) {
                 root.vecina(-1);
                 return accept;
@@ -373,10 +416,52 @@ component EntradaCopia {
             background: root.elegida ? Tema.superficie-encima : area.has-hover ? Tema.superficie : transparent;
             border-width: foco.has-focus ? 2px : 1px;
             border-color: foco.has-focus ? Tema.foco : root.elegida ? Tema.acento : Tema.borde;
+            // --- R6: el clic elige; el arrastre cambia el orden ---
+            opacity: root.arrastrando ? 0.6 : 1.0;
             area := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { foco.focus(); root.elegir(); }
+                mouse-cursor: root.arrastrando ? MouseCursor.grabbing : pointer;
+                clicked => {
+                    if (!root.arrastrada) {
+                        foco.focus();
+                        root.elegir();
+                    }
+                }
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) {
+                        root.arrastrada = false;
+                    } else if (ev.kind == PointerEventKind.up && root.arrastrando) {
+                        root.arrastrando = false;
+                        root.soltar();
+                    } else if (ev.kind == PointerEventKind.cancel && root.arrastrando) {
+                        root.arrastrando = false;
+                        root.dejar-de-arrastrar();
+                    }
+                }
+                moved => {
+                    if (self.pressed && root.cuantas > 1) {
+                        if (!root.arrastrando && abs(self.mouse-y - self.pressed-y) > 6px) {
+                            root.arrastrando = true;
+                            root.arrastrada = true;
+                        }
+                        if (root.arrastrando) {
+                            root.arrastrar(self.mouse-y - self.pressed-y, root.height);
+                        }
+                    }
+                }
             }
+            if root.linea-arriba: Rectangle {
+                y: 0px;
+                height: 2px;
+                background: Tema.acento;
+                accessible-role: none;
+            }
+            if root.linea-abajo: Rectangle {
+                y: parent.height - 2px;
+                height: 2px;
+                background: Tema.acento;
+                accessible-role: none;
+            }
+            // --- fin R6 ---
             VerticalLayout {
                 padding-left: Tema.e3;
                 padding-right: 40px;
@@ -451,6 +536,50 @@ export component ColumnaCopias {
 
     property <int> pedir-foco: 0;
 
+    // --- R6: cambiar la prioridad arrastrando o con Alt+↑/↓ ---
+    // La entrada que se arrastra y el hueco donde caería (0 = delante de la
+    // primera, `tarjetas.length` = al final); -1 sin arrastre.
+    property <int> arrastrada: -1;
+    property <int> hueco: -1;
+    property <bool> enfocar-nueva: false;
+
+    // La entrada `i` va `dy` más abajo (o arriba) y cada una mide `alto`.
+    function arrastrar(i: int, dy: length, alto: length) {
+        root.arrastrada = i;
+        let pasos = floor(abs(dy) / (alto + Tema.e2) + 0.5);
+        if (pasos == 0) {
+            root.hueco = i;
+        } else if (dy > 0) {
+            root.hueco = min(i + pasos + 1, root.tarjetas.length);
+        } else {
+            root.hueco = max(i - pasos, 0);
+        }
+    }
+
+    // Suelta la entrada `i` en el hueco marcado (si cambia algo).
+    function soltar(i: int) {
+        let hueco = root.hueco;
+        root.arrastrada = -1;
+        root.hueco = -1;
+        if (hueco >= 0 && hueco != i && hueco != i + 1) {
+            root.mover-copia(root.tarjetas[i].id, hueco < root.tarjetas.length ? root.tarjetas[hueco].id : "");
+        }
+    }
+
+    // Alt+↑ (`paso` -1) o Alt+↓ (+1) sobre la entrada `i`; el foco la sigue.
+    function mover(i: int, paso: int) {
+        if (paso < 0 && i > 0) {
+            root.enfocar-nueva = true;
+            root.mover-copia(root.tarjetas[i].id, root.tarjetas[i - 1].id);
+            root.pedir-foco += 1;
+        } else if (paso > 0 && i < root.tarjetas.length - 1) {
+            root.enfocar-nueva = true;
+            root.mover-copia(root.tarjetas[i].id, i + 2 < root.tarjetas.length ? root.tarjetas[i + 2].id : "");
+            root.pedir-foco += 1;
+        }
+    }
+    // --- fin R6 ---
+
     // Elige la copia `i` (de las de la lista).
     public function elegir-indice(i: int) {
         if (i >= 0 && i < root.tarjetas.length) {
@@ -481,7 +610,9 @@ export component ColumnaCopias {
             padding: Tema.e3;
             spacing: Tema.e2;
             Text {
-                text: @tr("COPIAS");
+                // --- R6: la pista del arrastre ---
+                text: @tr("COPIAS · ARRASTRA PARA DAR PRIORIDAD");
+                wrap: word-wrap;
                 color: Tema.texto-secundario;
                 font-family: Tema.familia;
                 font-size: Tema.texto-pequeno;
@@ -507,6 +638,19 @@ export component ColumnaCopias {
                         vecina(paso) => { root.elegir-vecina(paso); }
                         cancelar => { root.cancelar(t.id); }
                         cerrar => { root.cerrar(t.id); }
+                        // --- R6 ---
+                        linea-arriba: root.hueco == i && root.arrastrada >= 0 && i != root.arrastrada && i != root.arrastrada + 1;
+                        linea-abajo: root.hueco == root.tarjetas.length && i == root.tarjetas.length - 1 && root.arrastrada >= 0 && root.arrastrada != i;
+                        arrastrar(dy, alto) => { root.arrastrar(i, dy, alto); }
+                        soltar => { root.soltar(i); }
+                        dejar-de-arrastrar => {
+                            root.arrastrada = -1;
+                            root.hueco = -1;
+                        }
+                        mover(paso) => { root.mover(i, paso); }
+                        enfocar-al-crear: root.enfocar-nueva;
+                        enfocada => { root.enfocar-nueva = false; }
+                        // --- fin R6 ---
                     }
                 }
             }
@@ -643,7 +787,7 @@ export component DetalleCopia {
                         spacing: Tema.e2;
                         alignment: end;
                         // --- R6: «Empezar ya» ---
-                        if root.empezar-ya-visible && root.t.en-cola: Boton {
+                        if root.empezar-ya-visible && root.t.en-cola && root.t.empezar-ya: Boton {
                             texto: @tr("Empezar ya");
                             principal: true;
                             pulsado => { root.empezar-ya(root.t.id); }

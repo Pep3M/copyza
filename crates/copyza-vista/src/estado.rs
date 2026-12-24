@@ -191,6 +191,20 @@ fn carriles(c: &EstadoCola) -> Carriles {
 }
 // --- fin R1 ---
 
+// --- R6: turnos entre copias (fase3-rediseno §2.5) ---
+
+/// Por qué una copia en cola espera su turno a otra copia de la aplicación
+/// (evento `turno` del motor).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnoVista {
+    /// Aún no empezó (disco ocupado) o cedió el disco (prioridad).
+    pub espera: copyza_core::EsperaTurno,
+    /// La copia que va antes en ese disco, si se sabe.
+    pub por: Option<IdTarea>,
+}
+
+// --- fin R6 ---
+
 /// Avance del escaneo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Escaneo {
@@ -329,6 +343,11 @@ pub struct InstantaneaTarea {
     pub disco_en_cola: Option<DiscoFisico>,
     /// Resumen de la vista previa (tareas con `simular`).
     pub vista_previa: Option<ResumenVistaPrevia>,
+    // --- R6: turnos entre copias ---
+    /// En `en_cola`, si espera a otra copia de la aplicación: por qué y a
+    /// cuál. `None` si tiene el turno o espera a otro proceso.
+    pub turno: Option<TurnoVista>,
+    // --- fin R6 ---
 
     // --- Nivel 2 ---
     /// Estrategias elegidas, sin repetir.
@@ -383,6 +402,9 @@ impl InstantaneaTarea {
             espacio: None,
             disco_en_cola: None,
             vista_previa: None,
+            // --- R6 ---
+            turno: None,
+            // --- fin R6 ---
             estrategias: Arc::default(),
             historia: None,
             carriles: Carriles::default(),
@@ -747,6 +769,22 @@ impl Seguida {
                 v.vista_previa = Some(*resumen);
                 Cambio::Normal
             }
+            // --- R6: turnos entre copias ---
+            CuerpoEvento::Turno { espera, por } => {
+                let turno = espera.map(|espera| TurnoVista {
+                    espera,
+                    por: por
+                        .as_deref()
+                        .and_then(|p| u64::from_str_radix(p, 16).ok())
+                        .map(IdTarea),
+                });
+                if v.turno == turno {
+                    return Cambio::Ninguno;
+                }
+                v.turno = turno;
+                Cambio::Urgente
+            }
+            // --- fin R6 ---
             CuerpoEvento::Fin(informe) => {
                 v.estado = informe.estado;
                 v.informe = Some(Arc::new(informe.clone()));
@@ -754,6 +792,9 @@ impl Seguida {
                 v.conflictos = Arc::default();
                 v.espacio = None;
                 v.disco_en_cola = None;
+                // --- R6 ---
+                v.turno = None;
+                // --- fin R6 ---
                 self.refrescar_cifras(evento.ms);
                 Cambio::Urgente
             }

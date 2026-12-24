@@ -207,6 +207,25 @@ impl Motor {
     pub fn verificar(&self, peticion: PeticionVerificacion) -> Result<Tarea, ErrorMotor> {
         crate::verificar::lanzar(self.piezas(), peticion)
     }
+
+    // --- R6: turnos entre copias (fase3-rediseno §2.5) ---
+    /// Orden de prioridad entre las tareas de este proceso que comparten un
+    /// disco HDD o USB (la primera, antes): el de la columna de copias. Vale
+    /// para todas las tareas del proceso, sea cual sea el `Motor` que las
+    /// lanzó. Sin llamarlo, el orden es el de llegada.
+    ///
+    /// - Solo reordena las tareas de `orden` entre ellas: las demás no se
+    ///   mueven. Las que no usan discos con turno se ignoran, y las que aún
+    ///   no han llegado al árbitro ocupan su sitio al llegar.
+    /// - Si una tarea en espera pasa por encima de una que copia en el
+    ///   mismo disco, la que copiaba se pausa sola al terminar el fichero en
+    ///   curso (estado `en_cola` y evento `turno` con `prioridad`) y sigue
+    ///   sola cuando el disco quede libre.
+    /// - Entre procesos no hay prioridad: manda el cerrojo de cada disco.
+    pub fn priorizar(&self, orden: &[IdTarea]) {
+        crate::cola_discos::priorizar(orden);
+    }
+    // --- fin R6 ---
 }
 
 /// Una tarea en marcha.

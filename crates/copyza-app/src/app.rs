@@ -74,7 +74,17 @@ pub struct Config {
     /// el historial, guardar `ajustes.json`): en el hilo de servicios o, en
     /// los tests sin bucle de eventos, en línea.
     pub trabajos_ajustes: crate::historial::Trabajos,
+    // --- R6: turnos entre copias ---
+    /// Qué se hace con el orden nuevo de la columna; `None`,
+    /// `Motor::priorizar` (los tests miran las llamadas).
+    pub priorizar: Option<Priorizar>,
+    // --- fin R6 ---
 }
+
+// --- R6 ---
+/// Recibe el orden de prioridad de las copias (el de la columna).
+pub type Priorizar = Arc<dyn Fn(&[IdTarea]) + Send + Sync>;
+// --- fin R6 ---
 
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -112,6 +122,8 @@ impl Config {
             // --- J: favoritos y perfiles ---
             sondeo: None,
             trabajos_ajustes: crate::historial::Trabajos::Hilos,
+            // --- R6 ---
+            priorizar: None,
         }
     }
 
@@ -186,6 +198,17 @@ impl Compartido {
         }
         *pedida = quiere;
     }
+
+    // --- R6: turnos entre copias ---
+    /// Pasa al motor el orden de prioridad de la columna (es global al
+    /// proceso: vale cualquier motor de la fábrica).
+    fn priorizar(&self, orden: &[IdTarea]) {
+        match &self.config.priorizar {
+            Some(f) => f(orden),
+            None => (self.config.motor)().priorizar(orden),
+        }
+    }
+    // --- fin R6 ---
 
     /// Saca una tarea terminada de la lista y espera a su hilo (desde el
     /// hilo de servicios).
@@ -707,6 +730,27 @@ impl App {
                 let _ = m.cancelar();
             }
         });
+
+        // --- R6: turnos entre copias (fase3-rediseno §2.5) ---
+        // Arrastrar en la columna o Alt+↑/↓: el orden nuevo es la prioridad.
+        let c = Arc::clone(self.compartido());
+        let debil = ui.as_weak();
+        ui.on_mover_copia(move |id, antes| {
+            let Some(ui) = debil.upgrade() else { return };
+            if let Some(orden) = ventana::mover_copia(&ui, &id, &antes) {
+                c.priorizar(&orden);
+            }
+        });
+        let c = Arc::clone(self.compartido());
+        ui.on_empezar_ya(move |id| {
+            if let Some(m) = ventana::id_de_texto(&id).and_then(|id| c.mando(id))
+                && let Err(e) = m.empezar_ya()
+            {
+                eprintln!("copyza-app: {e}");
+            }
+        });
+        ui.set_empezar_ya_visible(true);
+        // --- fin R6 ---
     }
 
     fn conectar_pendientes(&self, ui: &VentanaPrincipal) {

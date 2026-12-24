@@ -7,8 +7,10 @@
 //! 1. Una copia de un corpus pequeño: se pausa y se reanuda con los botones
 //!    de la tarjeta, termina bien, se exportan sus eventos desde el nivel 3 y
 //!    se cierra la tarjeta.
-//! 2. Dos copias al mismo «HDD» simulado: la segunda sale «En cola: esperando
-//!    al disco HDD» y empieza sola cuando la primera suelta el disco.
+//! 2. Dos copias al mismo «HDD» simulado: la segunda sale «En espera: disco
+//!    ocupado por «Copia a «destino-a»»» (R6: el turno es del árbitro del
+//!    proceso, que sabe a quién espera) y empieza sola cuando la primera
+//!    suelta el disco.
 //! 3. Una copia cancelada de otra «sesión» sale al arrancar con «Reanudar» y,
 //!    reanudada, termina bien.
 //!
@@ -306,12 +308,12 @@ fn dos_copias_al_mismo_hdd() {
             }
             // La segunda dice qué disco espera; se suelta la primera.
             1 => {
-                // Con el disco en el evento (paquete B), «En cola: esperando al
-                // disco HDD»; sin él, «En cola: otra copia usa el mismo disco».
+                // --- R6: dentro del proceso, el turno dice a qué copia
+                // espera (y ofrece «Empezar ya») ---
                 if fs.len() == 2
                     && fs[1].en_cola
-                    && (fs[1].estado.starts_with("En cola: esperando al disco HDD")
-                        || fs[1].estado == "En cola: otra copia usa el mismo disco")
+                    && fs[1].empezar_ya
+                    && fs[1].estado == "En espera: disco ocupado por «Copia a «destino-a»»"
                 {
                     c.abrir();
                     f.set(2);

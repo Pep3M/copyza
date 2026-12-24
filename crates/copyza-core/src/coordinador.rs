@@ -882,7 +882,10 @@ fn coordinar(
         let mut todos: Vec<copyza_io::DiscoFisico> = discos.destino.clone();
         todos.extend(discos.origenes.iter().flatten().cloned());
         let ids = crate::cola_discos::exclusivos(&todos);
-        crate::cola_discos::esperar_discos(&ids, &todos, &ctx.mando, || {
+        // --- R6: el árbitro de turnos del proceso la conoce por su id ---
+        let id = ctx.id;
+        // --- fin R6 ---
+        crate::cola_discos::esperar_discos(id, &ids, &todos, &ctx.mando, || {
             emitir_estados(&ctx, &mut ultimo_estado, diario.as_deref());
             // En la cola también hay progreso: lleva `limita: en_cola`.
             if ultimo_estado == EstadoTarea::EnCola {
@@ -1150,6 +1153,14 @@ fn coordinar(
 /// `esperando_decisiones` (lo decide el planificador). Lo anota en el diario,
 /// salvo `en_cola`, que no es un estado de la tarea guardada.
 fn emitir_estados(ctx: &Contexto, ultimo_estado: &mut EstadoTarea, diario: Option<&Diario>) {
+    // --- R6: el turno entre copias, antes que el estado que lo acompaña ---
+    if let Some((espera, por)) = ctx.mando.tomar_turno() {
+        ctx.emitir(CuerpoEvento::Turno {
+            espera,
+            por: por.map(|p| p.to_string()),
+        });
+    }
+    // --- fin R6 ---
     let mut estados = ctx.mando.tomar_transiciones();
     estados.push(ctx.mando.estado());
     for estado in estados {

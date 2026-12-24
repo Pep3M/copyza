@@ -898,10 +898,6 @@ msgid "Cancelar: {}"
 msgstr "Cancel: {}"
 
 #: ui/copia.slint
-msgid "COPIAS"
-msgstr "COPIES"
-
-#: ui/copia.slint
 msgid "Empezar ya"
 msgstr "Start now"
 
@@ -990,3 +986,14 @@ msgid "Franja de abajo: qué frenaba la copia en cada momento"
 msgstr "Strip below: what was holding it back at each moment"
 
 #. --- fin R3 ---
+
+#. --- R6: turnos entre copias (arrastrar en la columna) ---
+#: ui/copia.slint
+msgid "COPIAS · ARRASTRA PARA DAR PRIORIDAD"
+msgstr "COPIES · DRAG TO SET PRIORITY"
+
+#: ui/copia.slint
+msgid "Alt+↑ y Alt+↓ cambian su prioridad"
+msgstr "Alt+↑ and Alt+↓ change its priority"
+
+#. --- fin R6 ---

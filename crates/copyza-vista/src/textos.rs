@@ -1019,6 +1019,60 @@ pub fn descripcion_grafica(actual: u64, maxima: u64, frase: &str, idioma: Idioma
 }
 // --- fin R3 ---
 
+// --- R6: turnos entre copias (fase3-rediseno §2.5) ---
+
+/// La línea de estado de una copia que espera su turno a otra de la
+/// aplicación: «En espera: disco ocupado por «Copia a «USB»»» o «En espera
+/// por prioridad». `por`, el título de la copia que va antes, si se sabe.
+pub fn espera_turno(espera: copyza_core::EsperaTurno, por: Option<&str>, idioma: Idioma) -> String {
+    match (espera, por, idioma) {
+        (copyza_core::EsperaTurno::DiscoOcupado, Some(p), Idioma::Es) => {
+            format!("En espera: disco ocupado por «{p}»")
+        }
+        (copyza_core::EsperaTurno::DiscoOcupado, Some(p), Idioma::En) => {
+            format!("Waiting: disk in use by “{p}”")
+        }
+        (copyza_core::EsperaTurno::DiscoOcupado, None, _) => t(
+            idioma,
+            "En espera: disco ocupado por otra copia",
+            "Waiting: disk in use by another copy",
+        )
+        .to_owned(),
+        _ => t(idioma, "En espera por prioridad", "On hold by priority").to_owned(),
+    }
+}
+
+/// El recuadro del detalle de una copia que espera su turno: el motivo y
+/// qué puede hacer el usuario.
+pub fn espera_turno_detalle(
+    espera: copyza_core::EsperaTurno,
+    por: Option<&str>,
+    idioma: Idioma,
+) -> String {
+    let otra = match (por, idioma) {
+        (Some(p), Idioma::Es) => format!("«{p}»"),
+        (Some(p), Idioma::En) => format!("“{p}”"),
+        (None, Idioma::Es) => "otra copia".to_owned(),
+        (None, Idioma::En) => "another copy".to_owned(),
+    };
+    match (espera, idioma) {
+        (copyza_core::EsperaTurno::DiscoOcupado, Idioma::Es) => format!(
+            "En espera: usa el mismo disco que {otra}. Hacerlas a la vez sería más lento para las dos, así que empieza sola cuando termine. Para adelantarla, arrástrala por encima en la columna de copias o pulsa «Empezar ya»."
+        ),
+        (copyza_core::EsperaTurno::DiscoOcupado, Idioma::En) => format!(
+            "Waiting: it uses the same disk as {otra}. Running both at once would be slower for both, so it starts by itself when that one ends. To move it ahead, drag it above in the list or press “Start now”."
+        ),
+        (_, Idioma::Es) => format!(
+            "En espera por prioridad: pusiste delante {otra}, que usa el mismo disco, y esta se pausó al terminar el fichero que llevaba. Sigue sola, sin perder nada, cuando termine. Para que sigan a la vez, pulsa «Empezar ya»."
+        ),
+        (_, Idioma::En) => format!(
+            "On hold by priority: you put {otra} first, which uses the same disk, so this one paused after the file it was on. It goes on by itself, losing nothing, when that one ends. To run both at once, press “Start now”."
+        ),
+    }
+}
+
+// --- fin R6 ---
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1236,6 +1290,38 @@ mod tests {
         }
     }
     // --- fin R3 ---
+
+    // --- R6 ---
+    #[test]
+    fn textos_de_los_turnos() {
+        use copyza_core::EsperaTurno;
+        assert_eq!(
+            espera_turno(EsperaTurno::DiscoOcupado, Some("Copia a «USB»"), Idioma::Es),
+            "En espera: disco ocupado por «Copia a «USB»»"
+        );
+        assert_eq!(
+            espera_turno(EsperaTurno::Prioridad, Some("x"), Idioma::Es),
+            "En espera por prioridad"
+        );
+        for idioma in [Idioma::Es, Idioma::En] {
+            for espera in [EsperaTurno::DiscoOcupado, EsperaTurno::Prioridad] {
+                for por in [Some("Photos"), None] {
+                    for frase in [
+                        espera_turno(espera, por, idioma),
+                        espera_turno_detalle(espera, por, idioma),
+                    ] {
+                        let espanol = parece_espanol(&frase);
+                        assert_eq!(
+                            espanol.is_some(),
+                            idioma == Idioma::Es,
+                            "«{frase}»: {espanol:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // --- fin R6 ---
 
     #[test]
     fn todo_tiene_texto_en_los_dos_idiomas() {

@@ -18,7 +18,9 @@
 //! - **Entre tareas** (dos `copyza cp`, dos ventanas): en discos HDD y USB,
 //!   un cerrojo por disco ([`esperar_discos`]). La segunda tarea espera en
 //!   estado `en_cola` y empieza cuando la primera suelta el disco. En SSD y
-//!   NVMe no se encadena.
+//!   NVMe no se encadena. Dentro de un mismo proceso manda un árbitro de
+//!   turnos con prioridad («Empezar ya», `Motor::priorizar`; R6, ver su
+//!   sección), y el cerrojo queda para los demás procesos.
 //!
 //! Con la feature `pruebas` la clase real del disco no cuenta (sale
 //! `desconocido`, como si no se hubiera detectado) salvo en los discos
@@ -40,6 +42,7 @@ use copyza_io::{
     Observador, PoolDeBuffers, Trabajo,
 };
 
+use crate::IdTarea;
 use crate::mando::EstadoMando;
 use crate::util::bloquear;
 
@@ -416,6 +419,14 @@ impl Backend for BackendEnCola {
     }
 
     fn copiar_lote(&self, lote: &[Trabajo], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
+        // --- R6: el turno de los discos entre copias del proceso ---
+        let Some(_vuelo) = entrar_lote(&self.mando) else {
+            for t in lote {
+                obs.terminado(t.id, Err(ErrorIo::Cancelado));
+            }
+            return;
+        };
+        // --- fin R6 ---
         let Some(g) = grupo_actual() else {
             return self.interior.copiar_lote(lote, buffers, obs);
         };
@@ -436,6 +447,14 @@ impl Backend for BackendEnCola {
     }
 
     fn leer_lote(&self, lote: &[Lectura], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
+        // --- R6: el turno de los discos entre copias del proceso ---
+        let Some(_vuelo) = entrar_lote(&self.mando) else {
+            for l in lote {
+                obs.terminado(l.id, Err(ErrorIo::Cancelado));
+            }
+            return;
+        };
+        // --- fin R6 ---
         let Some(g) = grupo_actual() else {
             return crate::limitador::con_freno(obs, crate::limitador::Uso::Relectura, |obs| {
                 self.interior.leer_lote(lote, buffers, obs);
@@ -477,13 +496,6 @@ pub(crate) fn carpeta_cerrojos() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("copyza-cerrojos"))
 }
 
-/// Cerrojos de disco tomados; se sueltan al soltar el valor (y el sistema
-/// los suelta solo si el proceso muere).
-#[derive(Debug, Default)]
-pub(crate) struct Cerrojos(
-    #[allow(dead_code, reason = "se guardan para soltarlos al final")] Vec<File>,
-);
-
 /// Discos de `discos` que encadenan tareas (HDD y USB), ordenados y sin
 /// repetir.
 pub(crate) fn exclusivos(discos: &[DiscoFisico]) -> Vec<IdDisco> {
@@ -497,28 +509,112 @@ pub(crate) fn exclusivos(discos: &[DiscoFisico]) -> Vec<IdDisco> {
     v
 }
 
-/// Toma el cerrojo de cada disco de `ids`, en orden. Si otro proceso (u otra
-/// tarea) tiene alguno, llama a `en_cola(true)` y espera, mirando cada
-/// 100 ms; al tenerlos todos, `en_cola(false)`. Mientras espera, `tick` se
-/// llama en cada vuelta (para emitir los cambios de estado). Si la tarea se
-/// cancela, deja de esperar y devuelve lo que tenga.
-///
-/// Un cerrojo que no se puede crear (carpeta sin permisos) no se espera: la
-/// tarea sigue sin encadenarse en ese disco.
-pub(crate) fn esperar_discos(
-    ids: &[IdDisco],
-    discos: &[DiscoFisico],
-    mando: &EstadoMando,
-    mut tick: impl FnMut(),
-) -> Cerrojos {
-    let mut tomados = Vec::new();
-    if ids.is_empty() {
-        return Cerrojos(tomados);
+// --- R6: turnos entre copias del proceso (fase3-rediseno §2.5) ---
+//
+// Dentro del proceso, un árbitro reparte el turno de cada disco exclusivo
+// (HDD y USB) entre las tareas que lo usan, por orden de prioridad: el de
+// llegada, salvo lo que cambie `Motor::priorizar`. Entre procesos (la CLI,
+// otra instancia) sigue el cerrojo de cada disco, sin prioridad: el proceso
+// lo tiene mientras alguna de sus tareas use el disco.
+//
+// - Una tarea tiene el turno si ninguna de las que van antes y comparten
+//   alguno de sus discos lo quiere. Con «Empezar ya» (`Mando::empezar_ya`)
+//   lo tiene siempre, y no echa a la que ya copiaba.
+// - Si una tarea que copiaba deja de tenerlo (otra pasó delante), **cede**:
+//   ningún lote suyo nuevo entra en el backend ([`BackendEnCola`]); los que
+//   ya estaban terminan su fichero. Cuando no le queda ninguno dentro, suelta
+//   el turno y la siguiente empieza. Queda en `en_cola` con su `disco`, y el
+//   evento `turno` dice `prioridad`. Nada se cierra ni se borra: es la misma
+//   espera que entre lotes, y vuelve sola cuando el disco queda libre.
+// - Con una sola tarea por disco, cada lote toma el cerrojo del árbitro al
+//   entrar y al salir (nada más); en discos sin turno (SSD, NVMe…) solo se
+//   mira si la tarea está en el árbitro, sin cerrojo.
+
+/// Una tarea del proceso con discos exclusivos.
+#[derive(Debug)]
+struct EnTurno {
+    id: IdTarea,
+    /// Sus discos exclusivos, ordenados y sin repetir.
+    discos: Vec<IdDisco>,
+    /// Los mismos, con su clase y modelo (para decir cuál espera).
+    info: Vec<DiscoFisico>,
+    mando: Arc<EstadoMando>,
+    /// Prioridad: menor, antes.
+    rango: u64,
+    /// Tiene el turno (aunque esté cediéndolo: ver `cede`).
+    activa: bool,
+    /// Tiene que ceder el turno: no entra ningún lote suyo nuevo.
+    cede: bool,
+    /// Lotes suyos dentro del backend.
+    en_vuelo: usize,
+    /// Ha tenido el turno alguna vez: si espera, es por prioridad.
+    empezada: bool,
+}
+
+impl EnTurno {
+    fn comparte(&self, otra: &Self) -> bool {
+        self.discos.iter().any(|d| otra.discos.contains(d))
     }
+
+    /// El primero de sus discos que también usa `otra`.
+    fn disco_comun(&self, otra: &Self) -> Option<DiscoFisico> {
+        self.info
+            .iter()
+            .find(|d| otra.discos.contains(&d.id))
+            .cloned()
+    }
+}
+
+#[derive(Debug)]
+struct Turnos {
+    tareas: Vec<EnTurno>,
+    /// Cerrojo entre procesos de cada disco que usa alguna tarea del
+    /// proceso. `None`: no se pudo crear (carpeta sin permisos); ese disco no
+    /// se encadena con otros procesos.
+    cerrojos: Vec<(IdDisco, Option<File>)>,
+    /// Rango de la siguiente que llegue.
+    siguiente: u64,
+    /// El último orden pedido: una tarea que llega después de que la
+    /// interfaz la moviera ocupa el sitio que se le pidió.
+    ultimo_orden: Vec<IdTarea>,
+}
+
+struct Arbitro {
+    turnos: Mutex<Turnos>,
+    cambio: Condvar,
+}
+
+static ARBITRO: Arbitro = Arbitro {
+    turnos: Mutex::new(Turnos {
+        tareas: Vec::new(),
+        cerrojos: Vec::new(),
+        siguiente: 0,
+        ultimo_orden: Vec::new(),
+    }),
+    cambio: Condvar::new(),
+};
+
+/// Cada cuánto vuelve a mirar una tarea que espera (los cerrojos de otros
+/// procesos no avisan, y la cancelación tampoco despierta al árbitro).
+const VUELTA_TURNO: Duration = Duration::from_millis(100);
+
+/// Toma el cerrojo entre procesos de cada disco de `discos` que el proceso
+/// aún no tenga, en orden. `Err` con el disco que tiene otro proceso (los
+/// tomados hasta ahí se quedan).
+fn tomar_cerrojos(
+    cerrojos: &mut Vec<(IdDisco, Option<File>)>,
+    discos: &[IdDisco],
+) -> Result<(), IdDisco> {
     let carpeta = carpeta_cerrojos();
-    let _ = std::fs::create_dir_all(&carpeta);
-    let mut esperando = false;
-    for id in ids {
+    let mut carpeta_creada = false;
+    for id in discos {
+        if cerrojos.iter().any(|(d, _)| d == id) {
+            continue;
+        }
+        if !carpeta_creada {
+            let _ = std::fs::create_dir_all(&carpeta);
+            carpeta_creada = true;
+        }
         let ruta = carpeta.join(format!("disco-{}.lock", id.como_nombre()));
         let Ok(f) = OpenOptions::new()
             .read(true)
@@ -527,38 +623,308 @@ pub(crate) fn esperar_discos(
             .truncate(false)
             .open(&ruta)
         else {
+            cerrojos.push((id.clone(), None));
             continue;
         };
-        loop {
-            match f.try_lock() {
-                Ok(()) => break,
-                Err(TryLockError::WouldBlock) => {}
-                Err(TryLockError::Error(_)) => break,
-            }
-            if mando.cancelado() {
-                if esperando {
-                    mando.marcar_en_cola(false, None);
-                    tick();
-                }
-                return Cerrojos(tomados);
-            }
-            if !esperando {
-                esperando = true;
-                // El disco que se espera, para la interfaz (Fase 3).
-                let disco = discos.iter().find(|d| d.id == *id).cloned();
-                mando.marcar_en_cola(true, disco);
-            }
-            tick();
-            mando.dormir(Duration::from_millis(100));
+        match f.try_lock() {
+            Ok(()) => cerrojos.push((id.clone(), Some(f))),
+            Err(TryLockError::WouldBlock) => return Err(id.clone()),
+            Err(TryLockError::Error(_)) => cerrojos.push((id.clone(), None)),
         }
-        tomados.push(f);
     }
-    if esperando {
-        mando.marcar_en_cola(false, None);
+    Ok(())
+}
+
+/// Pone a las tareas de `orden` (las que estén) en ese orden, en los rangos
+/// que ya ocupaban entre todas: las demás no se mueven.
+fn aplicar_orden(t: &mut Turnos, orden: &[IdTarea]) {
+    let mut indices: Vec<usize> = Vec::new();
+    for id in orden {
+        if let Some(i) = t.tareas.iter().position(|e| e.id == *id)
+            && !indices.contains(&i)
+        {
+            indices.push(i);
+        }
+    }
+    let mut rangos: Vec<u64> = indices.iter().map(|&i| t.tareas[i].rango).collect();
+    rangos.sort_unstable();
+    for (&i, r) in indices.iter().zip(rangos) {
+        t.tareas[i].rango = r;
+    }
+}
+
+/// Reparte los turnos y anota en cada mando su estado. `true` si alguna
+/// tarea ganó, cedió o soltó el turno (hay que despertar a las que esperan).
+fn recalcular(t: &mut Turnos) -> bool {
+    let n = t.tareas.len();
+    let antes_de: Vec<(bool, bool)> = t.tareas.iter().map(|e| (e.activa, e.cede)).collect();
+    let mut orden: Vec<usize> = (0..n).collect();
+    orden.sort_by_key(|&i| t.tareas[i].rango);
+
+    // Quién quiere el turno: en orden de prioridad, la que no choca con
+    // ninguna de las de antes que lo quieren. Una con «Empezar ya» no echa a
+    // la que ya lo tenía, pero sí deja esperando a las que aún no empezaron.
+    let mut quiere = vec![false; n];
+    let mut tras: Vec<Option<usize>> = vec![None; n];
+    let mut elegidas: Vec<usize> = Vec::new();
+    for &i in &orden {
+        let e = &t.tareas[i];
+        if e.mando.cancelado() {
+            continue;
+        }
+        let bloquea = elegidas.iter().copied().find(|&j| {
+            let o = &t.tareas[j];
+            e.comparte(o) && (!o.mando.empezar_ya_pedido() || !e.activa)
+        });
+        if e.mando.empezar_ya_pedido() || bloquea.is_none() {
+            quiere[i] = true;
+            elegidas.push(i);
+        } else {
+            tras[i] = bloquea;
+        }
+    }
+
+    // Las que no lo quieren y lo tenían, ceden; lo sueltan al quedarse sin
+    // lotes dentro.
+    for (i, e) in t.tareas.iter_mut().enumerate() {
+        if !quiere[i] && e.activa {
+            e.cede = true;
+            if e.en_vuelo == 0 {
+                e.activa = false;
+            }
+        }
+    }
+
+    // Las que lo quieren, lo toman cuando las que lo ceden terminan su
+    // fichero (salvo con «Empezar ya») y el proceso tiene los cerrojos.
+    let mut fuera: Vec<Option<IdDisco>> = vec![None; n];
+    for &i in &orden {
+        if !quiere[i] {
+            continue;
+        }
+        if t.tareas[i].activa {
+            t.tareas[i].cede = false;
+            continue;
+        }
+        if !t.tareas[i].mando.empezar_ya_pedido()
+            && let Some(j) = (0..n).find(|&j| {
+                j != i && t.tareas[j].activa && !quiere[j] && t.tareas[i].comparte(&t.tareas[j])
+            })
+        {
+            tras[i] = Some(j);
+            continue;
+        }
+        let discos = t.tareas[i].discos.clone();
+        match tomar_cerrojos(&mut t.cerrojos, &discos) {
+            Ok(()) => {
+                let e = &mut t.tareas[i];
+                e.activa = true;
+                e.cede = false;
+                e.empezada = true;
+            }
+            Err(d) => fuera[i] = Some(d),
+        }
+    }
+
+    // Lo que ve cada tarea: el turno antes que el estado, para que la
+    // interfaz sepa por qué espera en cuanto lo lea.
+    for (i, e) in t.tareas.iter().enumerate() {
+        if e.mando.cancelado() {
+            continue;
+        }
+        if e.activa && !e.cede {
+            e.mando.fijar_turno((None, None));
+            e.mando.marcar_en_cola(false, None);
+        } else if let Some(j) = tras[i] {
+            let o = &t.tareas[j];
+            let espera = if e.empezada {
+                crate::EsperaTurno::Prioridad
+            } else {
+                crate::EsperaTurno::DiscoOcupado
+            };
+            e.mando.fijar_turno((Some(espera), Some(o.id)));
+            e.mando.marcar_en_cola(true, e.disco_comun(o));
+        } else if let Some(d) = &fuera[i] {
+            // Lo tiene otro proceso: sin prioridad, como siempre.
+            e.mando.fijar_turno((None, None));
+            e.mando
+                .marcar_en_cola(true, e.info.iter().find(|x| x.id == *d).cloned());
+        }
+    }
+
+    // Los cerrojos de discos que ya no usa ninguna tarea del proceso.
+    let tareas = &t.tareas;
+    t.cerrojos
+        .retain(|(d, _)| tareas.iter().any(|e| e.discos.contains(d)));
+
+    t.tareas
+        .iter()
+        .zip(antes_de)
+        .any(|(e, a)| (e.activa, e.cede) != a)
+}
+
+/// Algo cambió fuera del árbitro («Empezar ya»): reparte de nuevo.
+pub(crate) fn turnos_cambiados() {
+    let mut t = bloquear(&ARBITRO.turnos);
+    recalcular(&mut t);
+    drop(t);
+    ARBITRO.cambio.notify_all();
+}
+
+/// El orden de prioridad de las tareas de `orden` entre ellas (la primera,
+/// antes). Las que no estén en el árbitro se ignoran (no usan discos con
+/// turno, o aún no han llegado: entonces ocupan su sitio al llegar).
+pub(crate) fn priorizar(orden: &[IdTarea]) {
+    let mut t = bloquear(&ARBITRO.turnos);
+    t.ultimo_orden = orden.to_vec();
+    aplicar_orden(&mut t, orden);
+    recalcular(&mut t);
+    drop(t);
+    ARBITRO.cambio.notify_all();
+}
+
+/// Lote de una tarea dentro del backend; al soltarlo, sale.
+pub(crate) struct EnVuelo(Option<IdTarea>);
+
+impl Drop for EnVuelo {
+    fn drop(&mut self) {
+        let Some(id) = self.0.take() else { return };
+        let mut t = bloquear(&ARBITRO.turnos);
+        let Some(e) = t.tareas.iter_mut().find(|e| e.id == id) else {
+            return;
+        };
+        e.en_vuelo = e.en_vuelo.saturating_sub(1);
+        if e.en_vuelo == 0 && e.cede {
+            // Terminó su fichero: suelta el turno.
+            recalcular(&mut t);
+            drop(t);
+            ARBITRO.cambio.notify_all();
+        }
+    }
+}
+
+/// Antes de cada lote: espera a que la tarea tenga el turno (si usa discos
+/// con turno). `None` si se cancela mientras espera.
+pub(crate) fn entrar_lote(mando: &EstadoMando) -> Option<EnVuelo> {
+    let Some(&id) = mando.turno.get() else {
+        return Some(EnVuelo(None));
+    };
+    let mut t = bloquear(&ARBITRO.turnos);
+    loop {
+        if mando.cancelado() {
+            return None;
+        }
+        let Some(e) = t.tareas.iter_mut().find(|e| e.id == id) else {
+            return Some(EnVuelo(None));
+        };
+        if e.activa && !e.cede {
+            e.en_vuelo += 1;
+            return Some(EnVuelo(Some(id)));
+        }
+        t = match ARBITRO.cambio.wait_timeout(t, VUELTA_TURNO) {
+            Ok((g, _)) => g,
+            Err(p) => p.into_inner().0,
+        };
+        if recalcular(&mut t) {
+            ARBITRO.cambio.notify_all();
+        }
+    }
+}
+
+/// La tarea está en el árbitro mientras viva este valor; al soltarlo sale,
+/// el turno pasa a la siguiente y el proceso suelta los cerrojos de los
+/// discos que ya no usa (el sistema los suelta solo si el proceso muere).
+#[derive(Debug, Default)]
+pub(crate) struct Cerrojos(Option<IdTarea>);
+
+impl Drop for Cerrojos {
+    fn drop(&mut self) {
+        let Some(id) = self.0.take() else { return };
+        let mut t = bloquear(&ARBITRO.turnos);
+        t.tareas.retain(|e| e.id != id);
+        recalcular(&mut t);
+        drop(t);
+        ARBITRO.cambio.notify_all();
+    }
+}
+
+/// Da de alta la tarea `id` en el árbitro con sus discos exclusivos `ids` y
+/// espera su turno. Mientras espera, el estado es `en_cola` (con el disco
+/// que espera) y `tick` se llama cada 100 ms como mucho (para emitir los
+/// cambios de estado); al tenerlo, vuelve. Si la tarea se cancela, deja de
+/// esperar.
+///
+/// Un cerrojo entre procesos que no se puede crear (carpeta sin permisos)
+/// no se espera: la tarea sigue sin encadenarse en ese disco con otros
+/// procesos.
+pub(crate) fn esperar_discos(
+    id: IdTarea,
+    ids: &[IdDisco],
+    discos: &[DiscoFisico],
+    mando: &Arc<EstadoMando>,
+    mut tick: impl FnMut(),
+) -> Cerrojos {
+    if ids.is_empty() {
+        return Cerrojos::default();
+    }
+    let info = ids
+        .iter()
+        .map(|i| {
+            discos
+                .iter()
+                .find(|d| d.id == *i)
+                .cloned()
+                .unwrap_or_else(|| DiscoFisico::nuevo(i.0.clone(), ClaseDisco::Desconocido))
+        })
+        .collect();
+    {
+        let mut t = bloquear(&ARBITRO.turnos);
+        let rango = t.siguiente;
+        t.siguiente += 1;
+        t.tareas.push(EnTurno {
+            id,
+            discos: ids.to_vec(),
+            info,
+            mando: Arc::clone(mando),
+            rango,
+            activa: false,
+            cede: false,
+            en_vuelo: 0,
+            empezada: false,
+        });
+        if t.ultimo_orden.contains(&id) {
+            let orden = t.ultimo_orden.clone();
+            aplicar_orden(&mut t, &orden);
+        }
+    }
+    let guarda = Cerrojos(Some(id));
+    let _ = mando.turno.set(id);
+    let mut esperando = false;
+    loop {
+        let mut t = bloquear(&ARBITRO.turnos);
+        if recalcular(&mut t) {
+            ARBITRO.cambio.notify_all();
+        }
+        if mando.cancelado() || t.tareas.iter().any(|e| e.id == id && e.activa) {
+            break;
+        }
+        esperando = true;
+        drop(match ARBITRO.cambio.wait_timeout(t, VUELTA_TURNO) {
+            Ok((g, _)) => g,
+            Err(p) => p.into_inner().0,
+        });
         tick();
     }
-    Cerrojos(tomados)
+    if esperando {
+        if mando.cancelado() {
+            mando.marcar_en_cola(false, None);
+        }
+        tick();
+    }
+    guarda
 }
+
+// --- fin R6 ---
 
 #[cfg(all(test, feature = "pruebas"))]
 mod tests {

@@ -603,6 +603,21 @@ pub enum CuerpoEvento {
     /// Resumen de la vista previa (solo con `simular`), justo antes de
     /// `fin`. Fase 3.
     VistaPrevia(ResumenVistaPrevia),
+    // --- R6: turnos entre copias (fase3-rediseno §2.5) ---
+    /// Turno en un disco HDD o USB que la tarea comparte con otra copia de
+    /// este proceso. Sale al cambiar, justo antes del `estado`: con `espera`
+    /// cuando la tarea pasa a `en_cola` por otra copia del proceso, y sin
+    /// ella cuando recupera el turno. Si quien tiene el disco es otro
+    /// proceso, no sale (solo el `estado` `en_cola` con su `disco`).
+    Turno {
+        /// Por qué espera; ausente cuando ya tiene el turno.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        espera: Option<EsperaTurno>,
+        /// La copia que va antes en ese disco (16 dígitos hex).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        por: Option<String>,
+    },
+    // --- fin R6 ---
     /// Último evento de toda tarea.
     Fin(Informe),
     // --- R1: cola viva (rediseño §2.4) ---
@@ -704,6 +719,24 @@ pub struct FraccionLimitante {
 }
 
 // --- fin R1 ---
+
+// --- R6: turnos entre copias (fase3-rediseno §2.5) ---
+
+/// Por qué una tarea `en_cola` espera su turno en un disco que comparte con
+/// otra copia del mismo proceso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EsperaTurno {
+    /// Aún no ha empezado: otra copia tiene el disco y va antes.
+    DiscoOcupado,
+    /// Estaba copiando y otra copia pasó delante (`Motor::priorizar`): se
+    /// pausó sola al terminar el fichero en curso y sigue sola, sin perder
+    /// nada, cuando le vuelva el turno.
+    Prioridad,
+}
+
+// --- fin R6 ---
 
 // --- Discos físicos (Fase 2, §3.4) ---
 

@@ -62,6 +62,9 @@ pub use evento::{
     DiscosRuta, EspacioPrevisto, EstadoTarea, Evento, Fase, IdenticosPrevistos, MetricasMotor,
     ProblemasPrevistos, Progreso, ResumenVistaPrevia, TipoAviso, VERSION_EVENTOS,
 };
+// --- R6: turnos entre copias ---
+pub use evento::EsperaTurno;
+// --- fin R6 ---
 pub use informe::{Informe, Resultado, ResumenAcciones};
 pub use limitante::{HISTERESIS, Histeresis, Limitante, Reparto, decidir as decidir_limitante};
 pub use mando::Mando;

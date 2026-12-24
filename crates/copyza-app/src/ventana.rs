@@ -103,6 +103,17 @@ fn nombre_de(r: &RutaEvento) -> String {
 
 /// Fila de una copia con lo desplegado en `abiertos`.
 pub fn tarjeta(t: &InstantaneaTarea, abiertos: Abiertos, idioma: Idioma) -> TarjetaUi {
+    tarjeta_entre(t, &[], abiertos, idioma)
+}
+
+/// Como [`tarjeta`], con las demás copias (`todas`): si espera su turno a
+/// otra, el texto dice a cuál.
+pub fn tarjeta_entre(
+    t: &InstantaneaTarea,
+    todas: &[InstantaneaTarea],
+    abiertos: Abiertos,
+    idioma: Idioma,
+) -> TarjetaUi {
     let es = idioma == Idioma::Es;
     let terminada = t.terminada();
     let resultado = t.informe.as_ref().map(|i| i.resultado);
@@ -125,7 +136,17 @@ pub fn tarjeta(t: &InstantaneaTarea, abiertos: Abiertos, idioma: Idioma) -> Tarj
     };
 
     let titulo = titulo(t, idioma);
-    let estado = estado(t, idioma);
+    // --- R6: espera su turno a otra copia de la aplicación ---
+    let turno = t.turno.filter(|_| en_cola);
+    let por = turno
+        .and_then(|x| x.por)
+        .and_then(|id| todas.iter().find(|o| o.id == id))
+        .map(|o| self::titulo(o, idioma));
+    let estado = match turno {
+        Some(x) => textos::espera_turno(x.espera, por.as_deref(), idioma),
+        None => estado(t, idioma),
+    };
+    // --- fin R6 ---
     // El tiempo solo cuenta mientras la copia avanza (§3.1: en pausa, en cola
     // o esperando no hay cuenta atrás; lo dice el estado).
     let cuenta = t.estado == EstadoTarea::EnCurso && !terminada;
@@ -245,7 +266,10 @@ pub fn tarjeta(t: &InstantaneaTarea, abiertos: Abiertos, idioma: Idioma) -> Tarj
         problemas: problemas(t, idioma).into(),
         errores: i32::try_from(t.errores_total).unwrap_or(i32::MAX),
         conflictos: i32::try_from(t.conflictos_pendientes).unwrap_or(i32::MAX),
-        en_espera: if en_cola {
+        en_espera: if let Some(x) = turno {
+            // --- R6 ---
+            textos::espera_turno_detalle(x.espera, por.as_deref(), idioma).into()
+        } else if en_cola {
             textos::en_espera(&textos::en_cola(t.disco_en_cola.as_ref(), idioma), idioma).into()
         } else {
             SharedString::new()
@@ -300,6 +324,8 @@ pub fn tarjeta(t: &InstantaneaTarea, abiertos: Abiertos, idioma: Idioma) -> Tarj
         exportado: SharedString::new(),
         // --- F: Supr con confirmación ---
         mover: t.operacion == Some(Operacion::Mover),
+        // --- R6 ---
+        empezar_ya: turno.is_some(),
     }
 }
 
@@ -669,6 +695,10 @@ thread_local! {
 /// Lleva una instantánea a la ventana. `apertura` dice cómo se abre una
 /// copia nueva (ajustes, «Cada copia nueva se abre»).
 pub fn aplicar(ui: &VentanaPrincipal, inst: &Instantanea, idioma: Idioma, apertura: Apertura) {
+    // --- R6: en el orden de la columna (la prioridad entre copias) ---
+    let ordenada = en_orden(inst);
+    let inst = ordenada.as_ref().unwrap_or(inst);
+    // --- fin R6 ---
     let nuevas = con_fracciones(ui, |fracciones| {
         con_modelo(ui, |modelo| {
             aplicar_filas(modelo, fracciones, inst, idioma, apertura)
@@ -814,7 +844,7 @@ fn aplicar_filas(
             if vieja.generacion == generacion(t.generacion) {
                 continue;
             }
-            let mut nueva = tarjeta(t, Abiertos::de_fila(&vieja), idioma);
+            let mut nueva = tarjeta_entre(t, &inst.tareas, Abiertos::de_fila(&vieja), idioma);
             nueva.exportado = vieja.exportado.clone();
             // Con la barra aparte, la mayoría de los tics no cambian nada
             // más que la barra: la fila se deja como está y no se repinta.
@@ -822,6 +852,10 @@ fn aplicar_filas(
                 modelo.set_row_data(i, nueva);
             }
         }
+        Vec::new()
+    } else if mismas_en_otro_orden(modelo, inst) {
+        // --- R6: la columna cambió de orden ---
+        reordenar_filas(modelo, fracciones, inst, idioma);
         Vec::new()
     } else {
         let viejas: Vec<TarjetaUi> = modelo.iter().collect();
@@ -833,13 +867,13 @@ fn aplicar_filas(
                 let id = id_texto(t.id);
                 match viejas.iter().find(|f| f.id == id) {
                     Some(v) => {
-                        let mut f = tarjeta(t, Abiertos::de_fila(v), idioma);
+                        let mut f = tarjeta_entre(t, &inst.tareas, Abiertos::de_fila(v), idioma);
                         f.exportado = v.exportado.clone();
                         f
                     }
                     None => {
                         nuevas.push(t.id);
-                        tarjeta(t, Abiertos::de_apertura(apertura), idioma)
+                        tarjeta_entre(t, &inst.tareas, Abiertos::de_apertura(apertura), idioma)
                     }
                 }
             })
@@ -901,7 +935,7 @@ pub fn desplegar(ui: &VentanaPrincipal, id: &str, que: Desplegable, abierto: boo
             let u = u.borrow();
             let u = u.as_ref()?;
             let t = u.inst.tareas.iter().find(|t| id_texto(t.id) == id)?;
-            Some(tarjeta(t, abiertos, u.idioma))
+            Some(tarjeta_entre(t, &u.inst.tareas, abiertos, u.idioma))
         });
         let mut nueva = rehecha.unwrap_or_else(|| TarjetaUi {
             grafica_abierta: abiertos.grafica,
@@ -1027,3 +1061,104 @@ fn resumen(ui: &VentanaPrincipal, inst: &Instantanea, idioma: Idioma) {
         ui.set_hay_activas(activas > 0);
     }
 }
+
+// --- R6: el orden de la columna (prioridad entre copias, fase3-rediseno §2.5) ---
+
+thread_local! {
+    /// El orden que el usuario dio a la columna (arrastrando o con Alt+↑/↓).
+    /// Las copias que no están en él van detrás, en el orden en que
+    /// llegaron: es también el orden de llegada del motor. Vacío mientras el
+    /// usuario no mueva ninguna.
+    static ORDEN: RefCell<Vec<IdTarea>> = const { RefCell::new(Vec::new()) };
+}
+
+/// La instantánea en el orden de la columna; `None` si ya lo está.
+fn en_orden(inst: &Instantanea) -> Option<Instantanea> {
+    ORDEN.with(|o| {
+        let o = o.borrow();
+        if o.is_empty() {
+            return None;
+        }
+        let sitio = |id: IdTarea| o.iter().position(|x| *x == id).unwrap_or(usize::MAX);
+        let mut indices: Vec<usize> = (0..inst.tareas.len()).collect();
+        indices.sort_by_key(|&i| sitio(inst.tareas[i].id));
+        if indices.iter().enumerate().all(|(k, &i)| k == i) {
+            return None;
+        }
+        Some(Instantanea {
+            generacion: inst.generacion,
+            tareas: indices.iter().map(|&i| inst.tareas[i].clone()).collect(),
+        })
+    })
+}
+
+/// Mueve la copia `id` delante de `antes` (vacío: al final) en la columna y
+/// la redibuja en el acto. Devuelve el orden nuevo de todas, para
+/// `Motor::priorizar`, o `None` si no cambió nada (o no están).
+pub fn mover_copia(ui: &VentanaPrincipal, id: &str, antes: &str) -> Option<Vec<IdTarea>> {
+    let id = id_de_texto(id)?;
+    let antes = if antes.is_empty() {
+        None
+    } else {
+        Some(id_de_texto(antes)?)
+    };
+    if antes == Some(id) {
+        return None;
+    }
+    let (orden, inst, idioma) = ULTIMA.with(|u| {
+        let u = u.borrow();
+        let u = u.as_ref()?;
+        let mut orden: Vec<IdTarea> = u.inst.tareas.iter().map(|t| t.id).collect();
+        let i = orden.iter().position(|x| *x == id)?;
+        let viejo = orden.clone();
+        orden.remove(i);
+        let j = match antes {
+            Some(a) => orden.iter().position(|x| *x == a)?,
+            None => orden.len(),
+        };
+        orden.insert(j, id);
+        (orden != viejo).then(|| (orden, u.inst.clone(), u.idioma))
+    })?;
+    ORDEN.with(|o| *o.borrow_mut() = orden.clone());
+    // Ninguna es nueva: cómo se abriría una nueva no cuenta.
+    aplicar(ui, &inst, idioma, Apertura::default());
+    Some(orden)
+}
+
+/// `true` si el modelo tiene las mismas copias que `inst`, en otro orden.
+fn mismas_en_otro_orden(modelo: &VecModel<TarjetaUi>, inst: &Instantanea) -> bool {
+    modelo.row_count() == inst.tareas.len()
+        && inst
+            .tareas
+            .iter()
+            .all(|t| modelo.iter().any(|f| f.id == id_texto(t.id)))
+}
+
+/// Reescribe las filas en el orden nuevo sin rehacer la lista: las entradas
+/// de la columna siguen siendo las mismas y la que tiene el foco no lo pierde
+/// (lo pasa a la que se movió: `pedir-foco` y `enfocar-al-crear`).
+fn reordenar_filas(
+    modelo: &VecModel<TarjetaUi>,
+    fracciones: &VecModel<f32>,
+    inst: &Instantanea,
+    idioma: Idioma,
+) {
+    let viejas: Vec<TarjetaUi> = modelo.iter().collect();
+    for (i, t) in inst.tareas.iter().enumerate() {
+        let id = id_texto(t.id);
+        let Some(v) = viejas.iter().find(|f| f.id == id) else {
+            continue;
+        };
+        let mut f = tarjeta_entre(t, &inst.tareas, Abiertos::de_fila(v), idioma);
+        f.exportado = v.exportado.clone();
+        if modelo.row_data(i).as_ref() != Some(&f) {
+            modelo.set_row_data(i, f);
+        }
+        let x = fraccion(t);
+        if fracciones.row_data(i) != Some(x) {
+            fracciones.set_row_data(i, x);
+        }
+    }
+}
+
+// --- fin R6 ---

@@ -38,6 +38,14 @@ pub(crate) struct EstadoMando {
     /// Cola viva de la tarea: las órdenes de cola se aplican en ella.
     pub(crate) cola: crate::cola_viva::ColaViva,
     // --- fin R1 ---
+    // --- R6: turnos entre copias ---
+    /// La tarea, si usa discos con turno (HDD o USB): la pone
+    /// `cola_discos::esperar_discos` al darla de alta en el árbitro. Vacía,
+    /// los lotes no miran el turno.
+    pub(crate) turno: std::sync::OnceLock<crate::IdTarea>,
+    /// «Empezar ya»: salta el turno de sus discos.
+    empezar_ya: AtomicBool,
+    // --- fin R6 ---
 }
 
 #[derive(Debug, Default)]
@@ -59,7 +67,20 @@ struct Interno {
     /// aplicar (`Some(None)`: quitarlo).
     limite_pedido: Option<Option<u64>>,
     // --- fin R1 ---
+    // --- R6: turnos entre copias ---
+    /// El último turno anotado (por qué espera y quién va antes).
+    turno: TurnoAnotado,
+    /// Turno aún sin emitir (lo vacía el coordinador con
+    /// [`EstadoMando::tomar_turno`]).
+    turno_pendiente: Option<TurnoAnotado>,
+    // --- fin R6 ---
 }
+
+// --- R6: turnos entre copias ---
+/// Por qué espera su turno y qué copia va antes (`None, None`: tiene el
+/// turno o no espera a otra copia del proceso).
+pub(crate) type TurnoAnotado = (Option<crate::EsperaTurno>, Option<crate::IdTarea>);
+// --- fin R6 ---
 
 impl Interno {
     fn estado(&self, cancelado: bool) -> EstadoTarea {
@@ -145,6 +166,21 @@ impl Mando {
         self.interno.despertar.notify_all();
         Ok(())
     }
+
+    // --- R6: turnos entre copias (fase3-rediseno §2.5) ---
+    /// «Empezar ya»: la tarea salta su turno en los discos HDD o USB que
+    /// comparte con otras copias de este proceso y copia a la vez que la que
+    /// los tenga, como si el disco no fuera exclusivo. Con otros procesos (la
+    /// CLI, otra instancia) no hay prioridad: si el disco lo tiene otro
+    /// proceso, sigue esperando. Idempotente; sin efecto si la tarea no
+    /// espera ningún turno.
+    pub fn empezar_ya(&self) -> Result<(), ErrorMotor> {
+        self.comprobar_viva()?;
+        self.interno.empezar_ya.store(true, Ordering::Release);
+        crate::cola_discos::turnos_cambiados();
+        Ok(())
+    }
+    // --- fin R6 ---
 }
 
 // --- R1: cola (rediseño §2.3 y §2.7) ---
@@ -341,4 +377,26 @@ impl EstadoMando {
         let cancelado = self.cancelado();
         bloquear(&self.estado).estado(cancelado)
     }
+
+    // --- R6: turnos entre copias ---
+    /// `true` si se pidió «Empezar ya».
+    pub(crate) fn empezar_ya_pedido(&self) -> bool {
+        self.empezar_ya.load(Ordering::Acquire)
+    }
+
+    /// Anota el turno (lo llama el árbitro de `cola_discos`). Solo queda
+    /// pendiente de emitir si cambió.
+    pub(crate) fn fijar_turno(&self, turno: TurnoAnotado) {
+        let mut e = bloquear(&self.estado);
+        if e.turno != turno {
+            e.turno = turno;
+            e.turno_pendiente = Some(turno);
+        }
+    }
+
+    /// El turno anotado desde la última llamada, si cambió.
+    pub(crate) fn tomar_turno(&self) -> Option<TurnoAnotado> {
+        bloquear(&self.estado).turno_pendiente.take()
+    }
+    // --- fin R6 ---
 }

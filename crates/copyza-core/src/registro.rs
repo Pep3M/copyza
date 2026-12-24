@@ -248,6 +248,12 @@ pub enum Suceso {
         /// Resultado.
         resultado: Resultado,
     },
+    // --- R6: turnos entre copias ---
+    /// Cambio de prioridad: otra copia pasó delante en un disco que
+    /// comparten y esta se pausó sola al terminar el fichero en curso (la
+    /// vuelta sale como `Estado { en_curso }`).
+    CambioPrioridad,
+    // --- fin R6 ---
 }
 
 impl Suceso {
@@ -488,6 +494,12 @@ impl Recogida {
                     libre: *libre,
                 },
             ),
+            // --- R6: turnos entre copias ---
+            CuerpoEvento::Turno {
+                espera: Some(crate::EsperaTurno::Prioridad),
+                ..
+            } => self.punto(t, None, Suceso::CambioPrioridad),
+            // --- fin R6 ---
             _ => {}
         }
     }
