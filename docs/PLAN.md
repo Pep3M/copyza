@@ -94,6 +94,16 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Metas de la interfaz que no se cumplen en Linux: CPU de la interfaz copiando (4,2 % y 7,1 % frente a 2 y 4 %), memoria con 10 tareas (276 MiB) y tras 100 copias (+48 MiB), `grandes` al 97,6 % de la CLI, latencia p99 de 16-28 ms y binario de 27,6 MiB (meta 20); causa y siguiente paso de cada una en [benchmarks](benchmarks.md#interfaz-fase-3).
 - [ ] Medir la interfaz en Windows y macOS y pasar las pruebas a mano ([protocolo](benchmarks/protocolo.md), caso 7).
 
+- [x] Bocetos del rediseño de la interfaz aprobados: pestañas Copias, Registro y Ajustes; columna de copias con detalle; cola ordenable; gráfica con ejes y cuello de botella ([fase3-rediseno](diseno/fase3-rediseno.md), [bocetos](https://claude.ai/artifact/Mb8KrSJnby1KzGBeNKajcY)).
+- [ ] Rediseño R1: cola viva del motor (orden por peso, grupo de pequeños en paralelo, mover, quitar y meter en el grupo con la copia en marcha, progreso del fichero en curso, capacidad del origen y del destino).
+- [ ] Rediseño R2: registro completo (decisiones, eventos, gráfica de toda la copia, tramos y reparto del cuello, retención por días).
+- [ ] Rediseño R3: ventana nueva con pestañas, columna de copias, detalle y gráfica con ejes.
+- [ ] Rediseño R4: cola en la ventana con arrastrar y soltar, marcar varios, grupo de pequeños plegable y deshacer.
+- [ ] Rediseño R5: pestaña Registro.
+- [ ] Rediseño R6: turnos entre copias con prioridad y «Empezar ya».
+- [ ] Rediseño R7: pestaña Ajustes con las opciones reales, aplicadas en caliente.
+- [ ] Rediseño R8: humo, medidas sin empeorar y protocolo a mano al día.
+
 ### Fase 4: integración con el sistema (3 semanas)
 - [ ] Windows: menú contextual y sustitución opcional de la copia del Explorador (Ctrl+C / Ctrl+V).
 - [ ] macOS: Finder Sync Extension o Servicios con «Copiar con Copyza».
