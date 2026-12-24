@@ -2,6 +2,9 @@
 #
 # - `comando`: argumentos; `{origen}` y `{destino}` se sustituyen por rutas absolutas.
 #   Convención: `{destino}` no existe y la herramienta lo crea con el contenido de `{origen}`.
+#   `{diarios}` es una carpeta de copyza-bench para los diarios y el historial de Copyza
+#   (`copyza cp --diarios {diarios}`), que se vacía tras cada copia: sin ella, cada copia
+#   medida dejaría una entrada en el historial del usuario (y un diario si se corta).
 # - `sistemas`: linux, macos, windows.
 # - `codigos_ok`: códigos de salida que cuentan como éxito (Robocopy devuelve 1 si copió algo).
 # - `entorno`: variables de entorno de la herramienta.
@@ -15,62 +18,62 @@
 nombre = "copyza"
 descripcion = "Copyza con sus valores por defecto: clona si puede y relee sin caché lo copiado por flujo (--verificar=normal)"
 sistemas = ["linux", "macos", "windows"]
-comando = ["copyza", "cp", "{origen}", "{destino}"]
+comando = ["copyza", "cp", "--diarios", "{diarios}", "{origen}", "{destino}"]
 
 [[herramienta]]
 nombre = "copyza-sin-verificar"
 descripcion = "Copyza sin relectura del destino (--verificar=ninguna; puede usar copy_file_range)"
 sistemas = ["linux", "macos", "windows"]
-comando = ["copyza", "cp", "--verificar=ninguna", "{origen}", "{destino}"]
+comando = ["copyza", "cp", "--diarios", "{diarios}", "--verificar=ninguna", "{origen}", "{destino}"]
 
 [[herramienta]]
 nombre = "copyza-verificar-completa"
 descripcion = "Copyza con --verificar (completa): relee sin caché también origen y destino de los clonados"
 sistemas = ["linux", "macos", "windows"]
-comando = ["copyza", "cp", "--verificar", "{origen}", "{destino}"]
+comando = ["copyza", "cp", "--diarios", "{diarios}", "--verificar", "{origen}", "{destino}"]
 
 [[herramienta]]
 nombre = "copyza-sin-clonar"
 descripcion = "Copyza obligado a copiar los datos con su flujo propio (--estrategia flujo): lectura única con hash y relectura sin caché"
 sistemas = ["linux", "macos", "windows"]
-comando = ["copyza", "cp", "--estrategia", "flujo", "{origen}", "{destino}"]
+comando = ["copyza", "cp", "--diarios", "{diarios}", "--estrategia", "flujo", "{origen}", "{destino}"]
 
 [[herramienta]]
 nombre = "copyza-flujo-sin-verificar"
 descripcion = "Copyza con flujo propio y sin relectura del destino (--estrategia flujo --verificar=ninguna): el coste de la verificación por diferencia con copyza-sin-clonar"
 sistemas = ["linux", "macos", "windows"]
-comando = ["copyza", "cp", "--estrategia", "flujo", "--verificar=ninguna", "{origen}", "{destino}"]
+comando = ["copyza", "cp", "--diarios", "{diarios}", "--estrategia", "flujo", "--verificar=ninguna", "{origen}", "{destino}"]
 
 [[herramienta]]
 nombre = "copyza-fichero"
 descripcion = "Copyza con fsync de cada fichero y carpeta (--sincronizacion fichero), el comportamiento de la Fase 1"
 sistemas = ["linux", "macos", "windows"]
-comando = ["copyza", "cp", "--sincronizacion", "fichero", "{origen}", "{destino}"]
+comando = ["copyza", "cp", "--diarios", "{diarios}", "--sincronizacion", "fichero", "{origen}", "{destino}"]
 
 [[herramienta]]
 nombre = "copyza-sin-metadatos"
 descripcion = "Copyza sin copiar fechas, permisos, ACL, xattrs ni flujos alternativos (--sin-metadatos): el coste de los metadatos por diferencia con copyza"
 sistemas = ["linux", "macos", "windows"]
-comando = ["copyza", "cp", "--sin-metadatos", "{origen}", "{destino}"]
+comando = ["copyza", "cp", "--diarios", "{diarios}", "--sin-metadatos", "{origen}", "{destino}"]
 
 [[herramienta]]
 nombre = "copyza-sin-admin"
 descripcion = "Copyza como sin ser administrador (COPYZA_WINDOWS_SIN_VOLUMEN): sin vaciar el volumen, cada fichero se sincroniza por su cuenta, de uno en uno"
 sistemas = ["windows"]
-comando = ["copyza", "cp", "{origen}", "{destino}"]
+comando = ["copyza", "cp", "--diarios", "{diarios}", "{origen}", "{destino}"]
 entorno = { COPYZA_WINDOWS_SIN_VOLUMEN = "1" }
 
 [[herramienta]]
 nombre = "copyza-orden-fisico"
 descripcion = "Copyza leyendo el origen en orden físico aunque no sea un disco duro (--orden-fisico si); con un HDD de origen, comparar con copyza-sin-orden-fisico"
 sistemas = ["linux", "macos", "windows"]
-comando = ["copyza", "cp", "--orden-fisico", "si", "{origen}", "{destino}"]
+comando = ["copyza", "cp", "--diarios", "{diarios}", "--orden-fisico", "si", "{origen}", "{destino}"]
 
 [[herramienta]]
 nombre = "copyza-sin-orden-fisico"
 descripcion = "Copyza leyendo el origen en el orden del escaneo aunque sea un disco duro (--orden-fisico no)"
 sistemas = ["linux", "macos", "windows"]
-comando = ["copyza", "cp", "--orden-fisico", "no", "{origen}", "{destino}"]
+comando = ["copyza", "cp", "--diarios", "{diarios}", "--orden-fisico", "no", "{origen}", "{destino}"]
 
 [[herramienta]]
 nombre = "cp"

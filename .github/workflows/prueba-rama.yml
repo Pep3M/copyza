@@ -71,7 +71,10 @@ jobs:
           timeout 30 xvfb-run -a target/debug/copyza-app --salir-tras-primer-fotograma | tee humo.txt
           grep -q '^PRIMER_FOTOGRAMA ' humo.txt
       # Bandeja, notificaciones, vigilia e instancia única de verdad (fase3
-      # §7.G). La aplicación sale sola y el script mata lo que quede.
+      # §7.G). La aplicación sale sola y el script mata lo que quede. En Linux,
+      # con el bus mínimo de humo/bus-minimo.conf (el mismo que humo/local.sh
+      # en el portátil): sin carpetas de servicios, en el bus no se activa ni
+      # el portal ni AT-SPI, solo está la bandeja falsa del script.
       - id: escritorio
         continue-on-error: true
         timeout-minutes: 15
@@ -79,7 +82,7 @@ jobs:
         run: |
           cargo build -p copyza-app --locked
           if [ "$RUNNER_OS" = Linux ]; then
-            PATH="/usr/bin:$PATH" xvfb-run -a dbus-run-session -- bash crates/copyza-app/humo/escritorio.sh target/debug/copyza-app
+            PATH="/usr/bin:$PATH" xvfb-run -a dbus-run-session --config-file=crates/copyza-app/humo/bus-minimo.conf -- bash crates/copyza-app/humo/escritorio.sh target/debug/copyza-app
           else
             bash crates/copyza-app/humo/escritorio.sh target/debug/copyza-app
           fi

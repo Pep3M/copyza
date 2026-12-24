@@ -11,16 +11,22 @@ compilado en release: cargo build --release -p copyza-app -p copyza-cli):
     flock ~/copyza-bench/.cerrojo python3 crates/copyza-app/medir/medir.py \
         --fases velocidad --corpus ~/copyza-bench/corpus --destino ~/copyza-destino
 
-Dónde corre la ventana: en un **sway sin pantalla** (WLR_BACKENDS=headless,
-renderizador pixman), con su propio XDG_RUNTIME_DIR, su propio bus de sesión
-(dbus-daemon aparte, con la bandeja y las notificaciones falsas de
-humo/bandeja_falsa.py) y carpetas de ajustes, diarios e historial temporales.
-Así ninguna ventana roba el foco, nada sale en la bandeja ni en las
-notificaciones del escritorio y no se toca el historial del usuario. La
-aplicación usa su renderizador por defecto (software), que pinta igual en un
-compositor que en otro; lo que cambia es el compositor (sus idas y vueltas al
-crear la ventana), por eso `--escritorio-real` repite el arranque en caliente
-en el escritorio de verdad (10 ventanas que se cierran solas en ~0,1 s).
+Dónde corre la ventana: en un **Xvfb** (1920×1080, sin gestor de ventanas),
+con su propio bus de sesión (dbus-daemon con humo/bus-minimo.conf: sin carpetas
+de servicios, así que no arranca ni el portal ni AT-SPI, que sin Wayland
+revientan y dejan volcados; la bandeja y las notificaciones son las falsas de
+humo/bandeja_falsa.py) y con HOME y las carpetas XDG (ajustes, estado con
+diarios e historial, datos y caché) temporales. Así ninguna ventana sale en el
+escritorio ni roba el foco, nada sale en la bandeja ni en las notificaciones
+del usuario y no se toca su historial. La aplicación usa su renderizador por
+defecto (software). Lo normal es lanzarlo con humo/local.sh, que además limpia
+el entorno y mira `coredumpctl` antes y después:
+
+    crates/copyza-app/humo/local.sh medir [opciones de medir.py]
+
+`--escritorio-real` repite el arranque en caliente en el escritorio de verdad
+(10 ventanas que se cierran solas en ~0,1 s): solo a mano y a propósito,
+nunca desde un agente.
 
 Qué mide (cada fase, en sesiones que salen solas en menos de ~30 s):
 
@@ -31,12 +37,15 @@ Qué mide (cada fase, en sesiones que salen solas en menos de ~30 s):
              más, como en el spike).
   reposo     PSS y CPU (proceso e hilo de la interfaz) con la ventana abierta y
              sin copias; 3 sesiones.
-  copia      Una copia limitada a 5 MB/s con el nivel 1 y con el nivel 2 (el
-             gráfico): CPU del hilo de la interfaz y del puente durante 10 s, PSS
-             y fluidez (duración de los fotogramas, latencia entrega → fotograma,
+  copia      Una copia limitada a 5 MB/s abierta «Simple», «Con gráfica» y
+             «Con gráfica y cola» (y con gráfica y «reducir movimiento»): CPU
+             del hilo de la interfaz y del puente durante 10 s, PSS y fluidez
+             (duración de los fotogramas, latencia entrega → fotograma,
              intervalo entre fotogramas con cambios); 3 sesiones de cada.
-  oculta     La misma copia con la ventana cerrada (oculta en la bandeja falsa):
-             CPU durante 10 s.
+             Con --ajustes-viejos (binarios de antes del rediseño), los niveles
+             1 y 2 en su lugar.
+  oculta     La misma copia con la ventana cerrada (oculta en la bandeja falsa,
+             con COPYZA_MEDIR_OCULTAR_MS, como su X): CPU durante 10 s.
   diez       10 copias a la vez (mandadas por la instancia única): PSS y CPU.
   cien       PSS en reposo antes y después de 100 copias pequeñas seguidas,
              dejando abiertas sus tarjetas y cerrando cada una al terminar.
@@ -158,28 +167,30 @@ def expulsar_cache(rutas):
 
 
 # ---------------------------------------------------------------------------
-# Entorno aislado: sway sin pantalla, bus de sesión propio y carpetas temporales
+# Entorno aislado: Xvfb, bus de sesión propio y carpetas temporales
 # ---------------------------------------------------------------------------
 
 class Entorno:
-    def __init__(self, app, real=False):
+    def __init__(self, app, real=False, ajustes_viejos=False):
         self.app = app
+        self.ajustes_viejos = ajustes_viejos
         self.procesos = []
-        # La ruta del socket de Wayland no puede pasar de 108 bytes: va en
-        # el XDG_RUNTIME_DIR del usuario, no en una carpeta temporal larga.
-        base_run = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-        self.dir = tempfile.mkdtemp(prefix="czm.", dir=base_run)
+        self.dir = tempfile.mkdtemp(prefix="czm.")
         self.datos = tempfile.mkdtemp(prefix="copyza-medir-")
-        for d in ("run", "config/copyza", "estado"):
+        for d in ("run", "home", "config/copyza", "estado", "datos", "cache"):
             os.makedirs(os.path.join(self.dir, d), mode=0o700)
         self.env = {k: v for k, v in os.environ.items()
-                    if k not in ("DISPLAY", "WAYLAND_DISPLAY", "SWAYSOCK",
+                    if k not in ("DISPLAY", "WAYLAND_DISPLAY", "SWAYSOCK", "XAUTHORITY",
                                  "HYPRLAND_INSTANCE_SIGNATURE", "SLINT_BACKEND",
-                                 "COPYZA_RENDERIZADOR", "COPYZA_LIMITE")}
+                                 "COPYZA_RENDERIZADOR", "COPYZA_LIMITE",
+                                 "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE")}
         self.env.update({
+            "HOME": os.path.join(self.dir, "home"),
             "XDG_RUNTIME_DIR": os.path.join(self.dir, "run"),
             "XDG_CONFIG_HOME": os.path.join(self.dir, "config"),
             "XDG_STATE_HOME": os.path.join(self.dir, "estado"),
+            "XDG_DATA_HOME": os.path.join(self.dir, "datos"),
+            "XDG_CACHE_HOME": os.path.join(self.dir, "cache"),
             "LANGUAGE": "es_ES",
             "NO_AT_BRIDGE": "1",
         })
@@ -190,7 +201,7 @@ class Entorno:
                 if k in os.environ:
                     self.real_env[k] = os.environ[k]
         self._bus()
-        self._sway()
+        self._xvfb()
 
     def _lanzar(self, orden, **kw):
         p = subprocess.Popen(orden, start_new_session=True, **kw)
@@ -198,23 +209,9 @@ class Entorno:
         return p
 
     def _bus(self):
-        # Sin carpetas de servicios: nada se arranca solo en este bus (ni el
-        # portal, que hablaría con el compositor del usuario, ni AT-SPI).
-        conf = os.path.join(self.dir, "bus.conf")
-        with open(conf, "w") as f:
-            f.write(f"""<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <type>session</type>
-  <listen>unix:dir={self.dir}</listen>
-  <auth>EXTERNAL</auth>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-""")
+        # Sin carpetas de servicios (humo/bus-minimo.conf): nada se arranca
+        # solo en este bus, ni el portal ni AT-SPI.
+        conf = os.path.join(AQUI, "../humo/bus-minimo.conf")
         self.bus_log = open(os.path.join(self.dir, "bus.log"), "w")
         p = self._lanzar(["dbus-daemon", f"--config-file={conf}", "--nofork",
                           "--print-address=1"],
@@ -226,41 +223,32 @@ class Entorno:
                      cwd=self.dir)
         esperar(lambda: "LISTA" in leer(self.bandeja_log.name), 10, "la bandeja falsa")
 
-    def _sway(self):
-        # Con un socket de más de 108 bytes, sway aborta al arrancar (y deja
-        # un volcado): se comprueba antes de lanzarlo.
-        run = self.env["XDG_RUNTIME_DIR"]
-        if len(run) + len("/wayland-10.lock") > 100:
-            raise RuntimeError(f"ruta demasiado larga para el socket de Wayland: {run}")
-        cfg = os.path.join(self.dir, "sway.cfg")
-        with open(cfg, "w") as f:
-            f.write("xwayland disable\nswaybg_command -\n"
-                    "output HEADLESS-1 resolution 1920x1080@60Hz\n")
-        env = dict(self.env, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
-                   WLR_LIBINPUT_NO_DEVICES="1")
-        self.sway_log = open(os.path.join(self.dir, "sway.log"), "w")
-        self.sway = self._lanzar(["sway", "-c", cfg], env=env, stdout=self.sway_log,
-                                 stderr=subprocess.STDOUT)
-        run = self.env["XDG_RUNTIME_DIR"]
-        esperar(lambda: glob.glob(f"{run}/wayland-*[0-9]") and glob.glob(f"{run}/sway-ipc.*"),
-                10, "sway sin pantalla")
-        self.env["WAYLAND_DISPLAY"] = os.path.basename(glob.glob(f"{run}/wayland-*[0-9]")[0])
-        self.env["SWAYSOCK"] = glob.glob(f"{run}/sway-ipc.*")[0]
+    def _xvfb(self):
+        # -displayfd: Xvfb elige un número libre y lo escribe al estar listo.
+        r, w = os.pipe()
+        self.xvfb_log = open(os.path.join(self.dir, "xvfb.log"), "w")
+        self._lanzar(["Xvfb", "-displayfd", str(w), "-screen", "0", "1920x1080x24",
+                      "-nolisten", "tcp", "-noreset"],
+                     env=self.env, stdout=self.xvfb_log, stderr=subprocess.STDOUT,
+                     pass_fds=(w,))
+        os.close(w)
+        with os.fdopen(r) as f:
+            numero = f.readline().strip()
+        if not numero:
+            raise RuntimeError("no arrancó Xvfb")
+        self.env["DISPLAY"] = f":{numero}"
 
-    def ajustes(self, **campos):
+    def ajustes(self, apertura="con_grafica", **campos):
+        base = {"version": 1, "al_terminar": "nada"}
+        if self.ajustes_viejos:
+            # Antes del rediseño: los niveles de la tarjeta.
+            base["nivel_por_defecto"] = {"simple": "normal"}.get(apertura, "detallado")
+        else:
+            base["apertura"] = apertura
         with open(os.path.join(self.dir, "config/copyza/ajustes.json"), "w") as f:
-            json.dump(dict({"version": 1, "al_terminar": "nada"}, **campos), f)
+            json.dump(dict(base, **campos), f)
 
     def cerrar(self):
-        # sway se cierra con `swaymsg exit` y se le espera: un sway que aborta
-        # deja un volcado, y cada volcado es un crash visible para el usuario.
-        if getattr(self, "sway", None) and "SWAYSOCK" in self.env:
-            subprocess.run(["swaymsg", "exit"], env=self.env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=10)
-            try:
-                self.sway.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                pass
         for p in reversed(self.procesos):
             try:
                 os.killpg(p.pid, signal.SIGTERM)
@@ -445,15 +433,17 @@ def fase_reposo(ent, rutas):
     return out
 
 
-def sesion_copia(ent, nivel, cerrar_ventana=False, reducir_movimiento=False):
-    ent.ajustes(nivel_por_defecto=nivel, reducir_movimiento=reducir_movimiento)
+def sesion_copia(ent, apertura, cerrar_ventana=False, reducir_movimiento=False):
+    ent.ajustes(apertura, reducir_movimiento=reducir_movimiento)
     origen = crear_origen(ent.datos, "origen-copia", 40, 4 << 20)  # 160 MB
     destino = tempfile.mkdtemp(dir=ent.datos)
-    s = Sesion(ent, [origen, destino], {"COPYZA_LIMITE": str(LIMITE)}, salir_ms=17000)
+    extra = {"COPYZA_LIMITE": str(LIMITE)}
+    if cerrar_ventana:
+        extra["COPYZA_MEDIR_OCULTAR_MS"] = "3000"
+    s = Sesion(ent, [origen, destino], extra, salir_ms=17000)
     s.esperar("PRIMER_FOTOGRAMA")
     time.sleep(3)
     if cerrar_ventana:
-        subprocess.run(["swaymsg", "kill"], env=ent.env, stdout=subprocess.DEVNULL, check=True)
         time.sleep(1.5)
     r = medir_cpu(s.proc.pid, 10)
     r["fluidez"] = s.terminar()
@@ -465,11 +455,14 @@ def fase_copia(ent):
     out = {}
     # Con «reducir movimiento», la barra salta en cada tic en vez de
     # deslizarse: dice cuánto de la CPU es la animación.
-    for nombre, nivel, quieto in (("normal", "normal", False),
-                                  ("detallado", "detallado", False),
-                                  ("normal_sin_movimiento", "normal", True),
-                                  ("detallado_sin_movimiento", "detallado", True)):
-        out[nombre] = resumir([sesion_copia(ent, nivel, reducir_movimiento=quieto)
+    casos = [("simple", "simple", False),
+             ("con_grafica", "con_grafica", False),
+             ("con_grafica_y_cola", "con_grafica_y_cola", False),
+             ("con_grafica_sin_movimiento", "con_grafica", True)]
+    if ent.ajustes_viejos:  # no había cola
+        casos = [c for c in casos if c[1] != "con_grafica_y_cola"]
+    for nombre, apertura, quieto in casos:
+        out[nombre] = resumir([sesion_copia(ent, apertura, reducir_movimiento=quieto)
                                for _ in range(3)])
         print(f"  copia, {nombre}: {out[nombre]}", flush=True)
     return out
@@ -477,7 +470,7 @@ def fase_copia(ent):
 
 def fase_oculta(ent):
     antes = leer(ent.bandeja_log.name).count("NOTIFICACION")
-    out = resumir([sesion_copia(ent, "normal", cerrar_ventana=True) for _ in range(3)])
+    out = resumir([sesion_copia(ent, "simple", cerrar_ventana=True) for _ in range(3)])
     # La primera vez que se oculta, la aplicación lo dice con una notificación.
     out["ocultada_en_la_bandeja"] = leer(ent.bandeja_log.name).count("NOTIFICACION") > antes
     print(f"  oculta: {out}", flush=True)
@@ -664,18 +657,20 @@ def main():
     ap.add_argument("--repeticiones-velocidad", type=int, default=5)
     ap.add_argument("--carga-maxima", type=float, default=3.0,
                     help="no empieza cada fase hasta que la carga de 1 min baje de esto")
+    ap.add_argument("--ajustes-viejos", action="store_true",
+                    help="ajustes con los niveles de antes del rediseño, para comparar binarios viejos")
     ap.add_argument("--salida")
     args = ap.parse_args()
     if not os.path.exists(args.app):
         sys.exit(f"falta {args.app}: cargo build --release -p copyza-app -p copyza-cli")
 
-    # Con SIGTERM (un `timeout`, por ejemplo) también se cierran sway, el bus
+    # Con SIGTERM (un `timeout`, por ejemplo) también se cierran Xvfb, el bus
     # y la aplicación, y se borran las carpetas temporales.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("interrumpido"))
     fases = args.fases.split(",")
-    resultados = {"app": args.app, "fecha": time.strftime("%Y-%m-%d %H:%M"),
+    resultados = {"app": args.app, "pantalla": "xvfb", "fecha": time.strftime("%Y-%m-%d %H:%M"),
                   "carga_al_empezar": os.getloadavg()[0]}
-    ent = Entorno(args.app, real=args.escritorio_real)
+    ent = Entorno(args.app, real=args.escritorio_real, ajustes_viejos=args.ajustes_viejos)
     ent.env.update(dict(e.split("=", 1) for e in args.extra))
     resultados["extra"] = args.extra
     try:

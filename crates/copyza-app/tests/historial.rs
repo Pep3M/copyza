@@ -239,6 +239,17 @@ impl Lanzado {
     }
 }
 
+/// Sin nada que lanzar, con los diarios en la carpeta del test: con
+/// `carpeta_diarios: None`, abrir una copia cancelada busca su diario en la
+/// carpeta de diarios del usuario (y redb reescribe la cabecera de cada uno
+/// al abrirlo).
+fn acciones_en(t: &Path) -> Acciones {
+    Acciones {
+        carpeta_diarios: Some(t.join("diarios")),
+        ..Acciones::ninguna()
+    }
+}
+
 fn conectar_en(v: &VentanaHistorial, h: Historial, escritorio: Arc<EscritorioFalso>, a: Acciones) {
     conectar(
         v,
@@ -288,7 +299,7 @@ fn sin_copias_lo_dice() {
         &v,
         h,
         Arc::new(EscritorioFalso::nuevo()),
-        Acciones::ninguna(),
+        acciones_en(t.path()),
     );
     abrir(&v);
     mostrar(&v);
@@ -322,7 +333,7 @@ fn lista_busca_filtra_abre_exporta_y_borra() {
     let escritorio =
         Arc::new(EscritorioFalso::nuevo().con_respuesta_dialogo(Some(vec![informes.clone()])));
     let v = ventana();
-    conectar_en(&v, h.clone(), escritorio.clone(), Acciones::ninguna());
+    conectar_en(&v, h.clone(), escritorio.clone(), acciones_en(t.path()));
     abrir(&v);
     mostrar(&v);
     let g = v.global::<HistorialUi<'_>>();
@@ -444,7 +455,7 @@ fn detalle_con_registro_completo() {
         &v,
         h,
         Arc::new(EscritorioFalso::nuevo()),
-        Acciones::ninguna(),
+        acciones_en(t.path()),
     );
     abrir(&v);
     mostrar(&v);
@@ -589,7 +600,7 @@ fn recargar_ve_las_copias_nuevas() {
         &v,
         h.clone(),
         Arc::new(EscritorioFalso::nuevo()),
-        Acciones::ninguna(),
+        acciones_en(t.path()),
     );
     abrir(&v);
     let g = v.global::<HistorialUi<'_>>();
@@ -626,7 +637,7 @@ fn cinco_mil_copias() {
         &v,
         h,
         Arc::new(EscritorioFalso::nuevo()),
-        Acciones::ninguna(),
+        acciones_en(t.path()),
     );
     abrir(&v);
     mostrar(&v);
@@ -672,7 +683,7 @@ fn la_ventana_principal_abre_y_cierra_el_registro() {
         &v,
         h,
         con_escritorio(Arc::new(EscritorioFalso::nuevo())),
-        lanzado.acciones(None),
+        lanzado.acciones(Some(t.path().join("diarios"))),
         Idioma::Es,
         ZONA,
         Trabajos::EnLinea,

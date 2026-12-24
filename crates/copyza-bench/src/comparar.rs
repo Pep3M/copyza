@@ -361,6 +361,19 @@ fn sin_prefijo_literal(s: &str) -> String {
     }
 }
 
+/// Carpeta de diarios (e historial) de Copyza para las copias que mide
+/// copyza-bench: el `{diarios}` de los comandos. Está junto a la de estado
+/// de Copyza (mismo disco, así que el diario cuesta lo mismo que en una copia
+/// normal) pero no es la suya: las tandas no dejan diarios ni entradas en el
+/// historial del usuario. Una por proceso, y se vacía tras cada copia.
+fn carpeta_diarios_bench() -> PathBuf {
+    copyza_core::carpeta_diarios_por_defecto()
+        .and_then(|d| d.parent()?.parent().map(Path::to_path_buf))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("copyza-bench")
+        .join(format!("diarios-{}", std::process::id()))
+}
+
 /// Ejecuta la herramienta y devuelve el tiempo (con el `sync` final según
 /// `sync`) y la CPU del hijo (sin la del `sync`).
 fn medir(
@@ -370,15 +383,43 @@ fn medir(
     sync: MetodoSync,
 ) -> Result<(f64, Option<Cpu>), String> {
     let padre = destino.parent().unwrap_or(destino);
+    let diarios = h
+        .comando
+        .iter()
+        .any(|a| a.contains("{diarios}"))
+        .then(carpeta_diarios_bench);
     let args: Vec<String> = h
         .comando
         .iter()
         .map(|a| {
-            a.replace("{origen}", &texto_ruta(origen))
+            let a = a
+                .replace("{origen}", &texto_ruta(origen))
                 .replace("{destino}", &texto_ruta(destino))
-                .replace("{padre_destino}", &texto_ruta(padre))
+                .replace("{padre_destino}", &texto_ruta(padre));
+            match &diarios {
+                Some(d) => a.replace("{diarios}", &texto_ruta(d)),
+                None => a,
+            }
         })
         .collect();
+    let resultado = ejecutar_medido(h, &args, padre, sync);
+    if let Some(d) = &diarios {
+        borrar(d);
+        // La de copyza-bench, si quedó vacía (otro copyza-bench a la vez
+        // tendría la suya dentro).
+        if let Some(p) = d.parent() {
+            let _ = fs::remove_dir(p);
+        }
+    }
+    resultado
+}
+
+fn ejecutar_medido(
+    h: &Herramienta,
+    args: &[String],
+    padre: &Path,
+    sync: MetodoSync,
+) -> Result<(f64, Option<Cpu>), String> {
     let cpu_antes = cpu_hijos();
     let inicio = Instant::now();
     let salida = Command::new(&args[0])
@@ -726,6 +767,20 @@ mod tests {
         assert!(comando("copyza-fichero").contains("--sincronizacion fichero"));
         assert!(comando("copyza-orden-fisico").contains("--orden-fisico si"));
         assert!(comando("copyza-sin-orden-fisico").contains("--orden-fisico no"));
+    }
+
+    /// Ninguna copia medida escribe en los diarios ni en el historial del
+    /// usuario: todas las de Copyza llevan `--diarios {diarios}`.
+    #[test]
+    fn las_copias_de_copyza_no_tocan_el_historial_del_usuario() {
+        let c: Catalogo = toml::from_str(CATALOGO).unwrap();
+        for h in c.herramienta.iter().filter(|h| h.comando[0] == "copyza") {
+            assert!(
+                h.comando.join(" ").contains("--diarios {diarios}"),
+                "{} sin --diarios {{diarios}}",
+                h.nombre
+            );
+        }
     }
 
     #[cfg(unix)]

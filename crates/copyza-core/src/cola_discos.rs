@@ -480,14 +480,23 @@ impl Backend for BackendEnCola {
 
 // ---- cerrojos entre tareas ----
 
+/// Con la feature `pruebas` (solo en los binarios de los tests), la de
+/// [`crate::pruebas::VARIABLE_CERROJOS`] o una de la carpeta temporal: los
+/// tests no dejan sus cerrojos en el `XDG_RUNTIME_DIR` del usuario ni, sin
+/// él, junto a sus diarios.
+#[cfg(feature = "pruebas")]
+pub(crate) fn carpeta_cerrojos() -> PathBuf {
+    std::env::var_os(crate::pruebas::VARIABLE_CERROJOS).map_or_else(
+        || std::env::temp_dir().join("copyza-pruebas-cerrojos"),
+        PathBuf::from,
+    )
+}
+
 /// Carpeta de los cerrojos de disco: `$XDG_RUNTIME_DIR/copyza` y, si no
 /// existe (macOS, sesiones sin systemd), `copyza/cerrojos` en la carpeta de
 /// estado del usuario (junto a los diarios) o en la temporal.
+#[cfg(not(feature = "pruebas"))]
 pub(crate) fn carpeta_cerrojos() -> PathBuf {
-    #[cfg(feature = "pruebas")]
-    if let Some(d) = std::env::var_os(crate::pruebas::VARIABLE_CERROJOS) {
-        return PathBuf::from(d);
-    }
     if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(d).join("copyza");
     }

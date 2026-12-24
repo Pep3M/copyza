@@ -178,3 +178,41 @@ Los ficheros compartidos (`evento.rs`, `mando.rs`, `opciones.rs`, `coordinador.r
 - **Al crear el worktree, copia el `.cargo/config.toml` del repositorio principal** (`jobs = 4`, `debug = "line-tables-only"`). No se commitea.
 - **Ningún volcado de memoria:** ni `abort()`, ni pánicos en `Drop`, ni compositores anidados que no salgan limpios. Se comprueba con `coredumpctl list` antes y después.
 - **Antes de entregar:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, las pruebas de los crates tocados y `prueba-rama` en verde.
+
+## 5. Cierre (R8, 2026-12-24)
+
+**Medidas.** Las de §7.L de [fase3](fase3.md) repetidas en release con la ventana nueva y, en las mismas condiciones, con la de antes del rediseño (`6f413e5`). La tabla completa y las causas están en [benchmarks.md](../benchmarks.md#linux-tras-el-rediseño-2026-12-24), «Linux: tras el rediseño».
+
+- **Igual que antes**: arranque (56 ms en caliente, 93 ms en frío), CPU en reposo (0,0 % de la interfaz), CPU con la ventana oculta (0,1 %), intervalo entre fotogramas con la gráfica, respuesta de pausar y cancelar, y lo que crece la memoria tras 100 copias.
+- **Mejor**: con 10 copias a la vez, la interfaz gasta 4,5 % en vez de 11,0 %, porque solo se pinta el detalle de la copia elegida.
+- **Peor, por poco y justificado**:
+  - CPU de la interfaz copiando: 2,5-2,6 % en «Simple» (antes 2,19 %), 3,8-4,0 % «Con gráfica» (antes 2,89 %) y 4,2-4,3 % «Con gráfica y cola», que no existía. Cada fotograma pinta más cosas, repartidas por toda la ventana: la gráfica con ejes, las capacidades y la franja, las barras finas, las casillas del cuello y la cola. «Con gráfica y cola» pasa 0,2-0,3 puntos de la meta de 4 %, y «Con gráfica» se queda justo en ella.
+  - Memoria con una copia: +5-6 MiB, hasta 63,9 MiB, aún por debajo de 70. Unos 2 MiB son del motor (la cola viva), 2 MiB de la ventana en reposo y el resto, de la gráfica y la cola.
+  - El fotograma más largo pasa de 5 a 28-31 ms (uno por sesión; la meta es 100 ms).
+  - La latencia p99 es de 16-33 ms según la tanda (antes, 17 ms; la meta es 20 ms); la mediana sigue en 4 ms.
+  - El binario crece 3,9 MiB.
+- **Siguiente paso, el mismo que dejó L**: cada entrega del puente pinta dos fotogramas (ya pasaba antes del rediseño). Con uno solo, la gráfica y la cola deberían volver por debajo de la meta (sin comprobar).
+- **Medida corregida**: en «Simple» con la copia frenada, la latencia p99 salía de 204 ms porque `medir.rs` contaba las entregas que no cambian nada visible (el motor avanza a saltos de bloque). Ahora cuenta la última entrega antes de cada fotograma: p99 29,3 ms.
+
+**Humo y medidas sin volcados.** `dbus-run-session` a secas activa xdg-desktop-portal (y su -hyprland o -gtk) y at-spi-bus-launcher, que sin Wayland revientan y dejan volcados; en Omarchy, cada uno sale como un crash.
+- `crates/copyza-app/humo/local.sh` (`humo` y `medir`) corre todo en Xvfb:
+  - sin el `WAYLAND_DISPLAY` del usuario;
+  - con `humo/bus-minimo.conf`, sin carpetas de servicios;
+  - con HOME y las carpetas XDG temporales;
+  - comparando `coredumpctl` antes y después.
+- `medir.py` usa Xvfb en vez del sway sin pantalla. La fase «oculta» cierra la ventana con `COPYZA_MEDIR_OCULTAR_MS`, como su X.
+- `prueba-rama.yml` usa el mismo bus mínimo para `escritorio.sh`.
+- Ningún volcado en las tandas de R8.
+
+**Tests y herramientas que escribían en las carpetas del usuario.**
+- **Los diarios de `~/.local/state/copyza/diarios`** no los dejó ningún test. Son 58 copias canceladas o cortadas del 20 y el 21 de diciembre: tandas de `copyza cp` lanzadas a mano por agentes sin `--diarios`, hacia `~/copyza-bench/destino-h`, `~/copyza-bench/verif-agente/discreto`, `/dev/shm/copyza-hash/dst` y carpetas temporales. Su fecha de modificación es de hoy porque algo abre los diarios, y redb reescribe la cabecera de cada uno al abrirlo. Lo hacían los tests de `copyza-app/tests/historial.rs`, que abrían copias canceladas con `carpeta_diarios: None`, así que la vista buscaba su diario en la carpeta del usuario. También lo hace la propia aplicación al arrancar, cuando busca «Copias sin terminar». Arreglado en los tests: llevan su propia carpeta.
+- **Las 89 entradas de prueba del historial** son de las tandas de copyza-bench (`destino-r1` y `destino-r2`) y de una copia cancelada hacia una carpeta temporal. Arreglado: las entradas de Copyza en `herramientas.toml` llevan `--diarios {diarios}`, una carpeta de copyza-bench que se vacía tras cada copia, y un test lo comprueba.
+- **Cerrojos de disco**: los tests de copyza-core dejaban sus cerrojos (`disco-prueba_*.lock`) en `$XDG_RUNTIME_DIR/copyza`, la carpeta de las copias de verdad, y sin `XDG_RUNTIME_DIR` los dejaban en `~/.local/state/copyza/cerrojos`. Con la feature `pruebas`, ahora van a la carpeta temporal.
+- **Comprobado**: todos los tests del workspace, crate a crate y bajo el cerrojo, con un HOME vigilado, con un diario y el historial de canario e inotify. Después del arreglo, ningún cambio ni acceso.
+
+**Protocolo a mano.** P12 a P16 en el caso 7 de [protocolo.md](../benchmarks/protocolo.md): pestañas y atajos; varias copias, arrastre en la columna y «Empezar ya»; la cola (arrastrar, el grupo, quitar y deshacer); Registro; y Ajustes con el límite en caliente.
+
+**Pendiente.**
+- Los dos fotogramas por entrega.
+- La velocidad de la GUI frente a la CLI con la cola viva (`medir.py --fases velocidad`; no se repitió: el A/B del motor ya lo midieron R1, R2 y R6).
+- Las pruebas a mano P12-P16 en las tres plataformas.

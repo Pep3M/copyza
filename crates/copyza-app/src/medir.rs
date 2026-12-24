@@ -15,6 +15,10 @@
 //!   milisegundos del primer fotograma pulsa «Pausar todas», 1 s después
 //!   «Reanudar todas» y 1 s después «Cancelar todas» (los mismos callbacks
 //!   que los botones), y dice cuánto tardó cada cosa en verse.
+//! - Con `COPYZA_MEDIR_OCULTAR_MS=MS`, a los MS milisegundos del primer
+//!   fotograma pide cerrar la ventana, como su X (con una copia en marcha y
+//!   bandeja, se oculta en ella). Sirve en cualquier pantalla, también en un
+//!   Xvfb sin gestor de ventanas.
 //! - `FLUIDEZ {json}` y `FIN <ns>`: al salir. Sale a los
 //!   `COPYZA_MEDIR_SALIR_MS` milisegundos del primer fotograma o, con
 //!   `COPYZA_MEDIR_SALIR_AL_TERMINAR=N`, cuando hay N tareas terminadas.
@@ -25,7 +29,13 @@
 //! ms puesto entonces). La latencia va de la entrega del puente (cuando llama
 //! a `upgrade_in_event_loop`) al final del primer fotograma tras aplicar esa
 //! instantánea (el primero que *empieza* después de aplicarla); el
-//! intervalo, entre dos de esos fotogramas seguidos.
+//! intervalo, entre dos de esos fotogramas seguidos. Si llega otra entrega
+//! antes de que empiece ese fotograma, la anterior no cambió nada visible
+//! (Slint no pinta sin cambios: pasa en «Simple» con una copia frenada, cuyo
+//! motor avanza a saltos de bloque) y cuenta la nueva; antes se contaba la
+//! vieja hasta el siguiente cambio y salían latencias de 200 ms que no lo
+//! eran. Un hilo de la interfaz parado sigue contando: la entrega se apunta
+//! al llamar a `upgrade_in_event_loop`, no al aplicarla.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -47,6 +57,7 @@ struct Config {
     salir_ms: Option<u64>,
     salir_al_terminar: Option<usize>,
     respuesta_ms: Option<u64>,
+    ocultar_ms: Option<u64>,
     cerrar_terminadas: bool,
 }
 
@@ -66,6 +77,7 @@ fn config() -> Option<&'static Config> {
                 salir_al_terminar: num("COPYZA_MEDIR_SALIR_AL_TERMINAR")
                     .map(|n: u64| usize::try_from(n).unwrap_or(usize::MAX)),
                 respuesta_ms: num("COPYZA_MEDIR_RESPUESTA"),
+                ocultar_ms: num("COPYZA_MEDIR_OCULTAR_MS"),
                 cerrar_terminadas: std::env::var_os("COPYZA_MEDIR_CERRAR_TERMINADAS").is_some(),
             })
         })
@@ -162,7 +174,7 @@ pub fn aplicada(ui: &VentanaPrincipal, inst: &Instantanea, antes: Option<u64>) {
             e.aplicar_ms.push(ms_entre(a, ahora));
         }
         if entregada != 0 {
-            e.latencia_pendiente.get_or_insert(entregada);
+            e.latencia_pendiente = Some(entregada);
         }
         let mut cerrar = Vec::new();
         for t in &inst.tareas {
@@ -309,6 +321,17 @@ pub fn primer_fotograma(ui: &VentanaPrincipal) {
         slint::Timer::single_shot(Duration::from_millis(ms), move || {
             if let Some(ui) = debil.upgrade() {
                 salir_ya(&ui);
+            }
+        });
+    }
+    if let Some(ms) = c.ocultar_ms {
+        let debil = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(ms), move || {
+            if let Some(ui) = debil.upgrade() {
+                // Como la X de la ventana: pasa por `on_close_requested`.
+                let _ = ui
+                    .window()
+                    .dispatch_event_with_result(slint::platform::WindowEvent::CloseRequested);
             }
         });
     }

@@ -280,6 +280,22 @@ Cada prueba es independiente; si una falla, se anota y se sigue. **Qué devolver
 | P9 | Favoritos con una memoria USB | L, W, M | J |
 | P10 | Lector de pantalla | L (Orca), W (Narrador), M (VoiceOver) | K |
 | P11 | «Reducir movimiento» del sistema | L, W, M | K |
+| P12 | Ventana nueva: pestañas y atajos | L, W, M | R3, R8 |
+| P13 | Varias copias: columna, arrastre y «Empezar ya» | L, W, M (un HDD o una memoria USB) | R3, R6 |
+| P14 | La cola: arrastrar, el grupo, quitar y deshacer | L, W, M | R4 |
+| P15 | Registro | L, W, M | R5 |
+| P16 | Ajustes, con el límite en caliente | L, W, M | R7 |
+
+Las pruebas P12 a P16 son las de la ventana del rediseño ([diseno/fase3-rediseno](../diseno/fase3-rediseno.md)). Desde ella, donde las anteriores dicen «tarjeta» se lee «detalle de la copia» y «nivel 2» es «Con gráfica»: los niveles (Ctrl+1 a Ctrl+3 sobre la tarjeta) ya no existen, y Ctrl+1, Ctrl+2 y Ctrl+3 cambian de pestaña.
+
+**Humo y medidas en el portátil, sin pantalla.** Antes de las pruebas a mano en Linux, y siempre que un agente toque la ventana, se pasa [`crates/copyza-app/humo/local.sh`](../../crates/copyza-app/humo/local.sh): `local.sh humo` (primer fotograma y `escritorio.sh`, como `prueba-rama.yml`) y `local.sh medir [opciones de medir.py]` (las medidas de [benchmarks.md](../benchmarks.md#interfaz-fase-3)). Corre en Xvfb, sin el `WAYLAND_DISPLAY` del usuario, con un bus de sesión mínimo (`humo/bus-minimo.conf`: sin carpetas de servicios, así que no arranca ni el portal ni AT-SPI, que sin Wayland revientan y dejan volcados) y con HOME y las carpetas XDG temporales; al final compara `coredumpctl` con lo que había al empezar y falla si hay algún volcado nuevo. **No lanzar `dbus-run-session` a secas ni abrir ventanas en el Hyprland del usuario**: cada volcado de los servicios que arranca sale en Omarchy como un crash.
+
+```sh
+cargo build -p copyza-app && crates/copyza-app/humo/local.sh humo
+cargo build --release -p copyza-app -p copyza-cli && crates/copyza-app/humo/local.sh medir --salida linux.json
+```
+
+**Copias a mano con la CLI** (también desde un agente): con `--diarios <carpeta temporal>`, o con `HOME` y `XDG_STATE_HOME` temporales. Sin eso, cada copia deja una entrada en el historial del usuario (la pestaña Registro) y, si se corta, un diario que la ventana ofrece reanudar.
 
 ### P1. Arranque y memoria (Windows y macOS)
 
@@ -367,3 +383,50 @@ Es el protocolo del paquete K (§7.K de [diseno/fase3](../diseno/fase3.md)):
 1. Activarlo en el sistema: Linux, `gsettings set org.gnome.desktop.interface enable-animations false` (o el ajuste de accesibilidad del escritorio; con xdg-desktop-portal ≥ 1.20, `org.freedesktop.appearance reduced-motion`); Windows, Configuración → Accesibilidad → Efectos visuales → «Efectos de animación» desactivado; macOS, Ajustes del Sistema → Accesibilidad → Pantalla → «Reducir movimiento».
 2. Abrir Copyza **después** de cambiarlo (se lee al arrancar) con la copia frenada: la barra salta de valor en valor en lugar de deslizarse y al desplegar un nivel (Ctrl+3) la tarjeta cambia de alto de golpe.
 3. Desactivarlo, volver a abrir: la barra se desliza y el despliegue se anima. Volver a dejar el ajuste del sistema como estaba (Linux: `gsettings reset org.gnome.desktop.interface enable-animations`).
+
+### P12. Ventana nueva: pestañas y atajos
+
+1. Abrir `copyza-app` sin argumentos: tres pestañas, **Copias**, **Registro** y **Ajustes**; a la derecha, la velocidad total y «+ Nueva copia». Sin copias, Copias enseña la zona para soltar y los favoritos.
+2. Ctrl+1, Ctrl+2 y Ctrl+3 van a cada pestaña; Ctrl+RePág y Ctrl+AvPág, a la de al lado; Ctrl+H, a Registro, y Ctrl+, a Ajustes. Con Tab se llega a todo y el foco se ve.
+3. Lanzar la copia frenada de la preparación. La pestaña Copias lleva el número de copias en marcha («Copias 1») y, con una sola copia, no hay columna a la izquierda: el detalle ocupa todo.
+4. El detalle: título y ruta, Pausar y Cancelar; la barra total con porcentaje, bytes, ficheros, velocidad y lo que falta; las barras finas del **fichero grande en curso** y del **grupo de pequeños**; la **gráfica de los últimos 60 s** con ejes (MB/s y tiempo), la velocidad real, las capacidades del origen y del destino en discontinua y la franja de qué frenaba; la fila «Origen lee / Por fichero / Destino escribe» con la que frena resaltada y su frase; y el desplegable «Detalles técnicos». Al frenar con `COPYZA_LIMITE`, la frase dice que frena el límite.
+5. Pausar: la barra se para, el botón pasa a Reanudar y la velocidad total baja a 0 en un par de segundos. Reanudar sigue donde iba.
+
+### P13. Varias copias: columna, arrastre y «Empezar ya»
+
+Los turnos solo aplican a discos que no ganan nada copiando dos cosas a la vez: **HDD y memorias USB**. En un SSD o NVMe las copias van a la vez y no hay «Empezar ya».
+
+1. Lanzar dos copias frenadas hacia el **mismo** HDD o memoria USB (dos `copyza-app <ORIGEN> <DESTINO_n>` seguidos: la segunda se suma a la ventana abierta). Aparece la columna a la izquierda con una entrada por copia (título, barra fina y estado o lo que falta); la segunda dice «En espera» y su detalle explica que usa el mismo disco.
+2. **Empezar ya**: en el detalle de la que espera, «Empezar ya». Arranca sin esperar y las dos copian a la vez.
+3. **Arrastrar en la columna**: con otra pareja de copias hacia el mismo disco, arrastrar la que espera por encima de la que copia. La de arriba arranca; la otra termina el fichero que llevaba y pasa a «En espera por prioridad» (sin perder nada). Con el teclado: foco en una entrada de la columna, Alt+↑ y Alt+↓. Al terminar la de arriba, la otra sigue sola.
+4. La × de una entrada cancela esa copia (si es un movimiento, pide confirmación); Ctrl+↑ y Ctrl+↓ eligen la copia de al lado. Con una sola copia, la columna vuelve a desaparecer.
+
+### P14. La cola: arrastrar, el grupo, quitar y deshacer
+
+Preparar un origen con ficheros grandes y pequeños, por ejemplo `copyza-bench corpus --dir <ORIGEN> --conjunto mezcla --escala 0.1`, y lanzarlo frenado a 5 MB/s. En Ajustes, «Cada copia nueva se abre» → **Con gráfica y cola** (o desplegar «Cola» en el detalle).
+
+1. Arriba, fijas: el **fichero grande en curso** con su barra y el grupo **«Ficheros pequeños · EN PARALELO»** con su número, su peso y su barra; se pliega y se despliega. Debajo, los grandes pendientes por peso, de mayor a menor, con su posición. La lista va fluida al bajar con la rueda aunque tenga miles de filas.
+2. **Arrastrar** una fila por su asa: sale una línea de inserción y la zona «al final»; al soltarla, el fichero queda en su sitio nuevo y, al llegarle el turno, se copia en ese orden. Marcar tres filas y arrastrar una: se mueven las tres. Aparece «Volver al orden automático»; pulsarlo devuelve el orden por peso.
+3. **El grupo**: soltar un grande sobre el grupo morado lo mete en él (su número sube); arrastrar un hijo del grupo a la cola normal lo saca. Con teclado: marcar con la casilla y «Meter en pequeños» o «Sacar de pequeños».
+4. **Quitar y deshacer**: marcar dos filas y «Quitar de la copia». No pide confirmación: sale «2 quitados de la copia» con **Deshacer**; pulsarlo los devuelve a su sitio. Quitar otros dos y dejar pasar el aviso: quedan en «Quitados», de donde «Devolver» (o «Devolver todos») los repone. Al terminar, el informe los cuenta como saltados por ti y no están en el destino.
+5. **Con teclado**, sin ratón: Tab hasta la cola, flechas, RePág, AvPág, Inicio y Fin para moverse, Espacio para marcar, Supr para quitar los marcados y Esc para desmarcar, y en la barra Al principio, Al final, Meter en pequeños, Sacar de pequeños, Quitar de la copia y Desmarcar. El lector de pantalla (P10) lee cada fila con su nombre, peso y posición.
+6. Las filas ya empezadas o terminadas no se mueven: si se suelta una que justo empezó, vuelve sola a su sitio en la siguiente instantánea (como mucho, un cuarto de segundo).
+
+### P15. Registro
+
+Hace falta haber hecho unas cuantas copias: una completa, una cancelada y una con errores (por ejemplo, con un fichero sin permiso de lectura en el origen).
+
+1. Pestaña **Registro** (Ctrl+2): a la izquierda, las copias agrupadas por día, con el buscador y los filtros **Todas**, **Con errores** y **Canceladas**. Buscar por un trozo de la carpeta o del disco filtra mientras se escribe.
+2. Al elegir una copia: el resultado; Repetir, Reintentar errores, Seguir donde se quedó (solo en la cancelada), Exportar y Borrar; las cinco cifras (copiado, ficheros, velocidad media, pico y verificación); la **gráfica de toda la copia** con la media, las marcas de pausa y cancelación, la franja de cuellos y el reparto en %; y las pestañas **Errores** (con Reintentar y Abrir carpeta), **Decisiones** y **Eventos**.
+3. «Repetir» abre la nueva copia con los mismos orígenes y destino; «Reintentar errores», solo con los ficheros que fallaron; «Seguir donde se quedó» reanuda la cancelada sin volver a copiar lo hecho.
+4. «Exportar» deja el informe (y el manifiesto, si lo hubo) en la carpeta elegida; «Borrar» quita la entrada del registro.
+5. Una copia hecha con una versión anterior de Copyza sale con el aviso de que no guardaba la gráfica, las decisiones ni los eventos.
+
+### P16. Ajustes, con el límite en caliente
+
+1. Pestaña **Ajustes** (Ctrl+3): una columna de grupos y, a la derecha, filas «etiqueta y ayuda | control». No hay botón de guardar: cada cambio se guarda solo («Los cambios se guardan solos y valen desde ya»).
+2. **Límite en caliente**: con la copia frenada **sin** `COPYZA_LIMITE` (que manda sobre el ajuste) y la velocidad en cientos de MB/s, escribir 5 en «Límite de velocidad» (MB/s). En un par de segundos la gráfica baja a ~5 MB/s **en la copia que ya va**; borrar el valor la deja otra vez sin límite. Un valor que no es un número da su aviso en la misma fila y no cambia nada.
+3. «Cada copia nueva se abre» (Simple, Con gráfica, Con gráfica y cola), verificación, orden de la cola, «Cuenta como pequeño por debajo de» y el manifiesto valen **desde la copia siguiente**: lanzar otra y comprobarlo (por ejemplo, con orden «como en el origen» la cola sale en el orden de la carpeta, y con el umbral en 0 no hay grupo de pequeños).
+4. «Guardar las copias durante» 30 días, 90 días, 1 año o siempre: al acortarlo, las copias más antiguas desaparecen ya del Registro y lo dice.
+5. Tema (el del sistema, claro, oscuro) cambia al momento; el idioma, desde el próximo arranque. Cerrar y volver a abrir: todo sigue como se dejó.
+6. «Al terminar cada copia» y «Cada tanda, cuando terminen todas» ofrecen lo mismo que en P5 y P6.

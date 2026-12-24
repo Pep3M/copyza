@@ -44,6 +44,8 @@ El resumen sale en Markdown por la salida estándar y el detalle, en JSON, en `b
 
 Para medir en otras máquinas (Windows, macOS, HDD, USB o entre dos discos) está el [protocolo](benchmarks/protocolo.md), con los comandos de cada caso y qué devolver. En la CI, el flujo manual «Comparativas» ([bench.yml](../.github/workflows/bench.yml)) corre copyza-bench en los tres sistemas (ver «Fase 2 en la CI»).
 
+**Los diarios y el historial de las copias medidas no van a los del usuario.** Las entradas de Copyza del catálogo llevan `--diarios {diarios}`: copyza-bench lo cambia por una carpeta propia junto a la de estado (en Linux, `~/.local/state/copyza-bench/diarios-<pid>`, en el mismo disco que la de Copyza, así que el diario cuesta lo mismo), que vacía tras cada copia. Hasta el 2026-12-24 no era así, y cada tanda dejaba una entrada por copia en la pestaña Registro del usuario (y un diario por cada copia cortada). En un catálogo propio, añadir `--diarios {diarios}` a cada `copyza cp`; para las copias a mano con la CLI, `--diarios <carpeta temporal>` o `HOME` y `XDG_STATE_HOME` temporales.
+
 El catálogo de copiadores está en [crates/copyza-bench/herramientas.toml](../crates/copyza-bench/herramientas.toml). Los marcados como `manual` (Explorador, Finder y TeraCopy) no se pueden cronometrar bien desde fuera: se miden con `--herramienta <nombre>` cuando lo permiten, o a mano, con cronómetro y tres repeticiones.
 
 ## Línea base (Fase 0)
@@ -456,3 +458,56 @@ Estado: ✓ cumplido, ✗ no cumplido (con la causa y el siguiente paso) o **pen
 2. **Arranque frente al spike**: 56-64 ms frente a 178-200 ms del spike con FemtoVG; es el renderizador por software (decisión del paquete A) y esperar a pintar para todo lo demás (§2.5).
 3. **La memoria de una copia es del motor**: la ventana en reposo ocupa 28 MiB y una copia la sube a 63-64 MiB, lo mismo que suma la CLI sola (36 MiB) a su propio reposo. Con la ventana oculta, la interfaz suelta su búfer de pintado (~8 MiB). Lo que no cumple (10 tareas, 100 copias) es memoria del motor y de glibc, no de Slint.
 4. **Volcados**: ninguno durante las medidas. Al preparar el entorno, un primer `sway` sin pantalla abortó al arrancar (14:44:55) porque la ruta de su socket pasaba de 108 bytes; desde entonces medir.py pone el socket en el `XDG_RUNTIME_DIR` del usuario, comprueba la longitud antes de lanzar sway y lo cierra con `swaymsg exit`, esperando a que salga.
+
+### Linux: tras el rediseño (2026-12-24)
+
+Las medidas de arriba repetidas con la ventana del rediseño ([diseno/fase3-rediseno](diseno/fase3-rediseno.md), paquetes R1 a R7, `main` en `0822557`) y, para comparar en las mismas condiciones, con la de antes del rediseño (`6f413e5`, la de la tabla de arriba), las dos en release y una tras otra. **Cambia el entorno**: desde el paquete R8, `medir.py` no lanza un sway sin pantalla sino un **Xvfb** (1920×1080, sin gestor de ventanas, X11) con el bus de sesión mínimo y HOME y las carpetas XDG temporales, y se lanza con [`humo/local.sh medir`](../crates/copyza-app/humo/local.sh), que comprueba `coredumpctl` antes y después. Con X11 las cifras no son las de sway (la ventana en reposo ocupa 22 MiB y no 28, por ejemplo), así que la comparación que vale es la de las dos columnas de esta tabla, no con la de arriba. Ningún volcado en ninguna de las dos tandas. Carga de 1 min al empezar cada fase, por debajo de 3 (0,5-2,7).
+
+```sh
+cargo build --release -p copyza-app -p copyza-cli
+flock ~/copyza-bench/.cerrojo crates/copyza-app/humo/local.sh medir --salida nuevo.json
+# La de antes del rediseño, con sus ajustes de niveles (sin la fase «oculta»,
+# que necesita COPYZA_MEDIR_OCULTAR_MS):
+flock ~/copyza-bench/.cerrojo crates/copyza-app/humo/local.sh medir --app <worktree de 6f413e5>/target/release/copyza-app \
+    --ajustes-viejos --fases arranque,reposo,copia,diez,cien,motor,respuesta --salida antes.json
+```
+
+Los JSON: [linux-2026-12-24-interfaz-antes.json](benchmarks/linux-2026-12-24-interfaz-antes.json) y [linux-2026-12-24-interfaz-rediseno.json](benchmarks/linux-2026-12-24-interfaz-rediseno.json). «Simple» equivale al nivel 1 de antes y «Con gráfica», al nivel 2; «Con gráfica y cola» no existía.
+
+| Medida | Meta | Antes del rediseño | Con el rediseño | |
+|---|---|---|---|---|
+| Arranque en caliente (mediana de 10) | ≤ 200 ms | 54,7 ms (53-56) | **56,1 ms** (55-58) | = |
+| Arranque en frío (mediana de 10) | ≤ 400 ms | 89,1 ms (86-104) | **93,2 ms** (64-95) | = |
+| Memoria en reposo (PSS) | < 60 MB | 21,8 MiB | **23,7 MiB** | +1,9 MiB |
+| CPU en reposo (proceso / interfaz) | 0,0 % | 0,2 / 0,0 % | **0,2 / 0,0 %** | = |
+| Memoria con una copia, Simple / Con gráfica / Con gráfica y cola | < 70 MB | 57,2 / 57,4 / — MiB | **62,5 / 63,6 / 63,9 MiB** | +5-6 MiB |
+| La misma copia con la CLI (memoria del motor) | — | 36,4 MiB | 38,3 MiB | +1,9 MiB |
+| CPU de la interfaz copiando, Simple | ≤ 2 % | 2,19 % | **2,49-2,59 %** | +0,3-0,4 |
+| CPU de la interfaz copiando, Con gráfica | ≤ 4 % | 2,89 % (sin movimiento, 2,79) | **3,78-3,98 %** (sin movimiento, 3,78) | +0,9-1,1 |
+| CPU de la interfaz copiando, Con gráfica y cola | ≤ 4 % | — | **4,18-4,28 %** | nueva, ✗ por poco |
+| CPU del proceso copiando (Simple / gráfica / cola) | — | 6,4 / 7,3 / — % | 6,8 / 7,7 / 8,6 % | |
+| CPU con la ventana oculta en la bandeja | ≤ 0,3 % | — | **0,1 %** (proceso 4,7 %) | ✓ |
+| CPU del puente | — | 0,0 % | 0,0 % | = |
+| 10 tareas a la vez: memoria / CPU de la interfaz | < 80 MB | 270 MiB / 11,0 % | **291 MiB / 4,5 %** | memoria +20 MiB (motor); CPU −6,5 |
+| 100 copias: crece el reposo (tarjetas abiertas / cerradas) | ≤ 5 MB | +93,7 / +52,4 MiB | **+83,7 / +52,0 MiB** | = |
+| Fotograma más largo durante la copia | ≤ 100 ms | 5,2 ms | **28-31 ms** (p99 3,6-5,4 ms) | ✓, más caro |
+| Latencia entrega → fotograma, p50 / p99 (Con gráfica) | p99 ≤ 20 ms | 2,5 / 17,0 ms | **3,9-4,0 / 16,1-32,5 ms** | p99 ✗ en una de dos tandas |
+| Latencia, p99 Simple / Con gráfica y cola | p99 ≤ 20 ms | 17,1 / — ms | **29,3 / 32,0-33,3 ms** | ✗, ver abajo |
+| Intervalo entre fotogramas con cambios, p99 | ≤ 120 ms | 102,9-111,5 ms | **108,0-111,5 ms** con gráfica; 300 ms en Simple | = con gráfica; Simple, ver abajo |
+| Pausar: se ve / se pinta (mediana) | ≤ 100 ms | 2,0 / 3,8 ms | **4,2 / 7,3 ms** | ✓ |
+| Cancelar: se ve / termina (mediana) | ≤ 100 ms / ≤ 1 s | 17,1 / 17,2 ms | **3,3 / 18,9 ms** | ✓ |
+| Binario release sin símbolos | ≤ 20 MiB | 27,6 MiB (28 915 936 bytes) | **31,5 MiB** (33 000 528 bytes) | +3,9 MiB |
+
+**Qué empeora y por qué.**
+
+1. **CPU con la gráfica (+0,9-1,1 puntos, 3,8-4,0 %) y con la cola (4,2-4,3 %; la meta es 4 %)**. Los fotogramas son igual de frecuentes que antes (2,1-2,3 por entrega del puente, a 10 Hz, como ya pasaba: ver «CPU de la interfaz» arriba) pero cuestan más: p99 de 4,0-4,3 ms con la gráfica y 4,9-5,4 ms con la cola, frente a 1,7 ms. Con el renderizador por software se repinta la zona que cambia. Lo más probable, sin perfilarlo aún, es que el coste venga de que ahora en cada entrega cambian a la vez la velocidad total de la barra de pestañas, la barra total, las dos barras finas, la gráfica con sus ejes, sus etiquetas, las capacidades y la franja, la fila de casillas del cuello y, con la cola abierta, la fila del fichero en curso: son zonas repartidas por toda la ventana y el repintado se acerca a la ventana entera. Es lo que piden los bocetos (§1 de fase3-rediseno). **Siguiente paso**, el mismo que dejó L: averiguar por qué cada entrega pinta dos veces: con un fotograma por entrega se ahorraría buena parte de esta CPU.
+2. **Fotograma más largo, 28-31 ms**: unos pocos por sesión (el p99 se queda en 3,6-5,4 ms) en todos los modos, también con la ventana que luego se oculta; antes, 5 ms. Lejos de la meta de 100 ms.
+3. **Memoria con una copia, +5-6 MiB**: 1,9 MiB del motor (la misma copia con la CLI: la cola viva de R1, con su instantánea de la cola y las capacidades), 1,9 MiB de la ventana en reposo (pestañas, Registro y Ajustes) y 1-2 MiB de la gráfica con ejes y de la cola. Con 10 tareas, +20 MiB del motor por la misma causa; la CPU de la interfaz con 10 tareas baja de 11,0 % a 4,5 % porque ya no hay diez tarjetas pintándose: solo se pinta la copia elegida.
+4. **Latencia p99, 16-33 ms** (antes, 17 ms): la mediana sigue en 4 ms, y en dos tandas «Con gráfica» dio 16 y 32 ms. Lo más probable es que algunas entregas lleguen con el segundo fotograma de la anterior en marcha y esperen uno o dos fotogramas más, ahora más caros (punto 1). No se ha comprobado. **Siguiente paso**: el del punto 1.
+5. **Binario, +3,9 MiB**: las tres pestañas, la cola virtual y la gráfica con ejes (el código que genera Slint). Ya no cumplía (ver arriba).
+
+**Latencia en «Simple».** La primera tanda dio p99 de 204 ms, pero no era la interfaz sino la medida. Con la copia frenada a 5 MB/s, el motor avanza a saltos de bloque: en 36 de cada 66 progresos no ha copiado nada nuevo, tanto el de antes como el de ahora (comprobado con `copyza cp --limite 5000000 --json`).
+- **Qué pasaba**: la vista de «Simple» no cambia y Slint no pinta, así que `medir.rs` esperaba al siguiente cambio y lo apuntaba como latencia de la entrega vieja. En una sesión, de 121 entregas solo 83 llegaron a pintarse. La ventana de antes pintaba siempre porque su tarjeta enseñaba cifras que cambiaban en cada entrega.
+- **Corregido en R8**: si llega otra entrega antes de que empiece el fotograma, cuenta la nueva (`medir.rs`, «Fluidez»). Un hilo de la interfaz parado sigue contando, porque la entrega se apunta al llamar a `upgrade_in_event_loop`.
+- **Con la corrección**, «Simple» da un p99 de 29,3 ms (la segunda tanda, solo de la fase de copia, en `copia_segunda_tanda` del JSON). En los modos con gráfica nada cambia, porque cada entrega pinta: la gráfica avanza siempre.
+- **El intervalo p99 de 300 ms en «Simple»** sale de lo mismo: pasan hasta 300 ms sin nada nuevo que pintar, y no es la interfaz parada (el fotograma más largo es de 28 ms).

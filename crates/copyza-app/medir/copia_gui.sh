@@ -6,7 +6,7 @@
 # aplicación copia ORIGEN *dentro* de una carpeta, así que se copia a una
 # carpeta temporal al lado y se renombra (mismo volumen: instantáneo). Sale
 # cuando termina la copia (COPYZA_MEDIR_SALIR_AL_TERMINAR=1). Lo lanza
-# medir.py --fases velocidad, dentro de su sway sin pantalla.
+# medir.py --fases velocidad, dentro de su Xvfb.
 set -eu
 app=$1 origen=$2 destino=$3
 tmp="$(dirname "$destino")/.copyza-app-$$"

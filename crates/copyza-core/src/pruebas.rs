@@ -1107,9 +1107,9 @@ impl Backend for BackendConFallos {
 /// tests no dependen del disco de la máquina.
 pub const VARIABLE_CLASE_DISCO: &str = "COPYZA_PRUEBAS_CLASE_DISCO";
 
-/// Variable de entorno: carpeta de los cerrojos de disco entre tareas (en
-/// lugar de `$XDG_RUNTIME_DIR/copyza`), para que los tests no choquen con
-/// copias de verdad.
+/// Variable de entorno: carpeta de los cerrojos de disco entre tareas. Sin
+/// ella, los tests usan `copyza-pruebas-cerrojos` en la carpeta temporal, y
+/// nunca la de las copias de verdad (`$XDG_RUNTIME_DIR/copyza`).
 pub const VARIABLE_CERROJOS: &str = "COPYZA_PRUEBAS_CERROJOS";
 
 /// Variable de entorno: milisegundos que tarda de más cada fichero copiado
@@ -1125,7 +1125,8 @@ pub const PREFIJO_DISCO_SIMULADO: &str = "prueba:";
 /// identificador es `prueba:<pid>-<nombre>`, también el nombre de su cerrojo
 /// entre tareas: el nombre conviene que sea único por test, y el número de
 /// proceso evita que dos ejecuciones a la vez de los tests (otra copia del
-/// repositorio, otra terminal) compartan los cerrojos de `$XDG_RUNTIME_DIR`.
+/// repositorio, otra terminal) compartan los cerrojos (en la carpeta temporal,
+/// ver [`VARIABLE_CERROJOS`]).
 pub fn disco_simulado(nombre: &str, clase: copyza_io::ClaseDisco) -> copyza_io::DiscoFisico {
     copyza_io::DiscoFisico::nuevo(
         format!("{PREFIJO_DISCO_SIMULADO}{}-{nombre}", std::process::id()),
