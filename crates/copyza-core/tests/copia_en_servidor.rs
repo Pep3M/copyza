@@ -116,15 +116,16 @@ fn en_red_pide_la_copia_en_el_servidor_y_recuerda_si_no_la_hay() {
 }
 
 #[test]
-fn clonar_va_antes_que_la_copia_en_el_servidor() {
+fn la_copia_en_el_servidor_va_antes_que_clonar() {
+    // En un recurso de red el clonado casi nunca funciona (Samba sobre ext4,
+    // un NAS sin reflink) y, si el servidor puede, la copia en el servidor
+    // ya clona por su cuenta: se pide directamente.
     let b = BackendDeRed::nuevo(Soporte::Probar, Soporte::Probar);
     let (pedidas, ev) = copiar(&b);
-    // El planificador va por delante de los ejecutores: lo planificado antes
-    // de que el primer clonado degrade sigue pidiendo clonar.
-    assert_eq!(pedidas.first(), Some(&Estrategia::Clonar), "{pedidas:?}");
+    assert!(!pedidas.contains(&Estrategia::Clonar), "{pedidas:?}");
     assert_eq!(
         ev.first(),
-        Some(&(Accion::Clonar, MotivoEstrategia::ClonadoDisponible))
+        Some(&(Accion::EnNucleo, MotivoEstrategia::CopiaEnServidor))
     );
 }
 

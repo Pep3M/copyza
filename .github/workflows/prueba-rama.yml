@@ -120,10 +120,18 @@ jobs:
           grep cifs /proc/self/mountinfo
       - id: minio
         continue-on-error: true
+        # MinIO ya no publica imágenes en Docker Hub (2025): las de quay.io,
+        # fijadas. El cubo se crea con la CLI de AWS que traen los runners.
+        env:
+          AWS_ACCESS_KEY_ID: copyzaprueba
+          AWS_SECRET_ACCESS_KEY: copyza-secreto-de-prueba
+          AWS_REGION: us-east-1
         run: |
-          docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=copyzaprueba -e MINIO_ROOT_PASSWORD=copyza-secreto-de-prueba minio/minio server /data
+          for imagen in quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z quay.io/minio/minio:latest; do
+            docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=copyzaprueba -e MINIO_ROOT_PASSWORD=copyza-secreto-de-prueba "$imagen" server /data && break
+          done
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:9000/minio/health/live && break; sleep 1; done
-          docker run --rm --network host --entrypoint sh minio/mc -c 'mc alias set local http://127.0.0.1:9000 copyzaprueba copyza-secreto-de-prueba && mc mb local/copyza-prueba'
+          aws --endpoint-url http://127.0.0.1:9000 s3 mb s3://copyza-prueba
       - id: smb
         continue-on-error: true
         env:

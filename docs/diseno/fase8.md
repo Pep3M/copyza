@@ -315,8 +315,11 @@ viajan por la red dos veces.
     ser SMB.
   - **macOS**: `copyfile` en SMB hace copia en el servidor si el servidor
     la ofrece; se responde «probar» (sin comprobar en un Mac con NAS).
-- El planificador, en `auto`, prueba primero clonar y luego, si el backend
-  dice que el servidor copia, pide `EnNucleo` aunque haya que verificar,
+- El planificador, en `auto`, si el backend dice que el servidor copia,
+  pide `EnNucleo` **antes que clonar** (en la primera prueba contra Samba,
+  clonar fallaba y todo acababa en flujo: en un recurso de red el clonado
+  casi nunca funciona, y si el servidor puede clonar ya lo hace él dentro
+  de su copia) y aunque haya que verificar,
   con el motivo nuevo `MotivoEstrategia::CopiaEnServidor` (sale en
   `--detalle` y en `--json`). La verificación no cambia: se relee el destino
   entero y se compara con el hash del origen.

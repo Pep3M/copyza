@@ -1576,10 +1576,13 @@ impl<'a> Planificador<'a> {
                 });
             // --- fin F8B ---
             let auto = || {
-                if puede_clonar {
-                    (Accion::Clonar, MotivoEstrategia::ClonadoDisponible)
-                } else if en_servidor {
+                // F8B: en un recurso de red, la copia en el servidor antes que
+                // clonar: el clonado casi nunca funciona ahí (Samba sobre ext4,
+                // NAS sin reflink) y, si el servidor puede, ya clona él.
+                if en_servidor {
                     (Accion::EnNucleo, MotivoEstrategia::CopiaEnServidor)
+                } else if puede_clonar {
+                    (Accion::Clonar, MotivoEstrategia::ClonadoDisponible)
                 } else if self.ctx.peticion.opciones.verificacion == Verificacion::Ninguna && nucleo
                 {
                     (Accion::EnNucleo, MotivoEstrategia::SinVerificacion)
