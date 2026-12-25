@@ -7,8 +7,8 @@ name: Release
 # actualizaciones firmado y los manifiestos de winget, Scoop, Homebrew, AUR y
 # Flathub, y crea un release BORRADOR (se publica a mano).
 #
-# Modo prueba (workflow_dispatch desde cualquier rama, `prueba` marcado, que es
-# lo de por defecto): todo igual pero sin crear el release; lo generado queda
+# Modo prueba (workflow_dispatch con `prueba` marcado, que es lo de por
+# defecto, o push a una rama prueba-release/**): todo igual pero sin crear el release; lo generado queda
 # en los artefactos del run. Las pruebas de los paquetes no rompen el run en
 # modo prueba (cada fallo es un correo): su resultado sale en las líneas
 # «RESULTADO» del resumen.
@@ -27,6 +27,10 @@ name: Release
 on:
   push:
     tags: ['v*']
+    # Para probar el flujo antes de que esté en main (workflow_dispatch solo
+    # existe para los flujos de la rama principal): `git push origin
+    # HEAD:prueba-release/<algo>`. Desde una rama siempre es modo prueba.
+    branches: ['prueba-release/**']
   workflow_dispatch:
     inputs:
       prueba:
