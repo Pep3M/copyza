@@ -422,6 +422,14 @@ pub(crate) fn volumen(ruta: &Path) -> io::Result<InfoVolumen> {
         "exFAT" => TipoSistemaFicheros::Exfat,
         otro => TipoSistemaFicheros::Otro(otro.to_owned()),
     };
+    // --- F8B: en una carpeta compartida, el nombre es el del sistema de
+    // ficheros del servidor («NTFS»): lo que cuenta es que se llega por SMB.
+    let tipo = if es_smb(&f) {
+        TipoSistemaFicheros::Smb
+    } else {
+        tipo
+    };
+    // --- fin F8B ---
     let es_carpeta = f.metadata()?.is_dir();
     let absoluta = std::path::absolute(ruta)?;
     let carpeta = if es_carpeta {
@@ -1223,4 +1231,22 @@ pub(crate) fn adelantar_escritura(_ruta: &Path) -> io::Result<()> {
 /// El sistema no da una cifra barata de lo pendiente de escribir.
 pub(crate) fn bytes_sucios() -> Option<u64> {
     None
+}
+
+// --- F8B: copia en el servidor (docs/diseno/fase8.md §8) ---
+/// SMB: `CopyFile2` pide al servidor la copia (`FSCTL_SRV_COPYCHUNK`, u ODX
+/// si el almacenamiento lo admite) por su cuenta, sin opciones.
+pub(crate) fn copia_en_servidor(_destino: &InfoVolumen) -> crate::Soporte {
+    crate::Soporte::Probar
+}
+// --- fin F8B ---
+
+/// Si el fichero se abre por SMB (`FileRemoteProtocolInfo` con
+/// `WNNC_NET_SMB`). En un volumen local la consulta falla: no es SMB.
+fn es_smb(f: &File) -> bool {
+    /// `WNNC_NET_SMB` (de `Win32_Storage_InstallableFileSystems`, que no se
+    /// activa solo por esto).
+    const WNNC_NET_SMB: u32 = 0x0002_0000;
+    info::<sf::FILE_REMOTE_PROTOCOL_INFO>(f, sf::FileRemoteProtocolInfo)
+        .is_ok_and(|i| i.Protocol == WNNC_NET_SMB)
 }

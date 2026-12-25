@@ -354,6 +354,11 @@ pub(crate) struct Contexto {
     pub fichero_actual: Mutex<Option<PathBuf>>,
     /// Parejas de volúmenes donde el clonado degradó a flujo.
     pub no_clona: Mutex<HashSet<(IdVolumen, IdVolumen)>>,
+    // --- F8B ---
+    /// Parejas de volúmenes donde la copia en el núcleo degradó a flujo (el
+    /// servidor no copia por su cuenta, o EXDEV): no se vuelve a pedir.
+    pub no_en_servidor: Mutex<HashSet<(IdVolumen, IdVolumen)>>,
+    // --- fin F8B ---
     /// Reintentos con su plazo (y trabajos devueltos por falta de espacio).
     pub reintentos: Mutex<Vec<(Instant, Lote)>>,
     pub aviso_cache: AtomicBool,

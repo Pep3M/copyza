@@ -490,6 +490,12 @@ impl Backend for BackendEnCola {
         self.interior.capacidades(origen, destino)
     }
 
+    // --- F8B ---
+    fn copia_en_servidor(&self, origen: &InfoVolumen, destino: &InfoVolumen) -> copyza_io::Soporte {
+        self.interior.copia_en_servidor(origen, destino)
+    }
+    // --- fin F8B ---
+
     fn copiar_lote(&self, lote: &[Trabajo], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
         // --- R6: el turno de los discos entre copias del proceso ---
         let Some(_vuelo) = entrar_lote(&self.mando) else {

@@ -1033,6 +1033,10 @@ impl Backend for BackendConFallos {
         self.interior.capacidades(origen, destino)
     }
 
+    fn copia_en_servidor(&self, origen: &InfoVolumen, destino: &InfoVolumen) -> Soporte {
+        self.interior.copia_en_servidor(origen, destino)
+    }
+
     fn copiar_lote(&self, lote: &[Trabajo], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
         for t in lote {
             let efecto = self.reglas.efecto(OpFallo::Copiar, &t.origen);
@@ -1331,6 +1335,10 @@ impl Backend for BackendConLatencia {
 
     fn capacidades(&self, origen: &InfoVolumen, destino: &InfoVolumen) -> Capacidades {
         self.interior.capacidades(origen, destino)
+    }
+
+    fn copia_en_servidor(&self, origen: &InfoVolumen, destino: &InfoVolumen) -> Soporte {
+        self.interior.copia_en_servidor(origen, destino)
     }
 
     fn copiar_lote(&self, lote: &[Trabajo], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {

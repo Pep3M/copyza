@@ -1568,9 +1568,18 @@ impl<'a> Planificador<'a> {
             let nucleo = caps.is_some_and(|c| c.en_nucleo != Soporte::No);
             let no_clona = crate::util::bloquear(&self.ctx.no_clona).contains(&par);
             let puede_clonar = mismo && clonar && !no_clona;
+            // --- F8B: copia en el servidor (NFS 4.2 COPY, SMB copychunk) ---
+            let en_servidor = nucleo
+                && !crate::util::bloquear(&self.ctx.no_en_servidor).contains(&par)
+                && self.info_origen(e).is_some_and(|o| {
+                    self.ctx.backend.copia_en_servidor(&o, &self.info_destino) != Soporte::No
+                });
+            // --- fin F8B ---
             let auto = || {
                 if puede_clonar {
                     (Accion::Clonar, MotivoEstrategia::ClonadoDisponible)
+                } else if en_servidor {
+                    (Accion::EnNucleo, MotivoEstrategia::CopiaEnServidor)
                 } else if self.ctx.peticion.opciones.verificacion == Verificacion::Ninguna && nucleo
                 {
                     (Accion::EnNucleo, MotivoEstrategia::SinVerificacion)

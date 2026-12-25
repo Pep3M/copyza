@@ -365,6 +365,7 @@ pub(crate) fn nuevo_contexto(
         fatal: Mutex::new(None),
         fichero_actual: Mutex::new(None),
         no_clona: Mutex::default(),
+        no_en_servidor: Mutex::default(),
         reintentos: Mutex::default(),
         aviso_cache: AtomicBool::new(false),
         destino_raiz,

@@ -403,3 +403,12 @@ pub(crate) fn adelantar_escritura(_ruta: &Path) -> io::Result<()> {
 pub(crate) fn bytes_sucios() -> Option<u64> {
     None
 }
+
+// --- F8B: copia en el servidor (docs/diseno/fase8.md §8) ---
+/// smbfs y NFS: `fcopyfile` (o el `clonefile` que se prueba antes). Si el
+/// servidor copia por su cuenta lo decide el cliente de Apple; se prueba y el
+/// motor recuerda si degradó a flujo.
+pub(crate) fn copia_en_servidor(_destino: &InfoVolumen) -> crate::Soporte {
+    crate::Soporte::Probar
+}
+// --- fin F8B ---

@@ -528,6 +528,11 @@ fn copiar(
                 {
                     ctx.emitir_estrategia(Accion::Flujo, MotivoEstrategia::ClonadoNoSoportado);
                 }
+                // --- F8B: la copia en el núcleo degradó a flujo ---
+                if pieza.estrategia == Estrategia::EnNucleo && h.via != Via::EnNucleo {
+                    bloquear(&ctx.no_en_servidor).insert(pieza.par);
+                }
+                // --- fin F8B ---
                 let huella = if h.datos_entregados {
                     obs.hashes[i].take().map(HashEnFlujo::finalizar)
                 } else {

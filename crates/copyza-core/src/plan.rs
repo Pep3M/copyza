@@ -55,6 +55,12 @@ pub enum MotivoEstrategia {
     /// La estrategia forzada no es posible para esta pareja de volúmenes: se
     /// copian los datos con flujo propio.
     ForzadaNoPosible,
+    // --- F8B: copia en el servidor (fase8 §8) ---
+    /// Origen y destino en el mismo tipo de sistema de ficheros de red (NFS
+    /// 4.2, SMB 2/3): copia en el núcleo, que pide al servidor que copie sin
+    /// pasar los datos por la red. Se verifica igual.
+    CopiaEnServidor,
+    // --- fin F8B ---
 }
 
 impl MotivoEstrategia {
@@ -74,6 +80,9 @@ impl MotivoEstrategia {
             Self::Forzada => "Estrategia elegida por el usuario.",
             Self::ForzadaNoPosible => {
                 "La estrategia forzada no es posible aquí: se copian los datos con flujo propio."
+            }
+            Self::CopiaEnServidor => {
+                "Origen y destino en la red: el servidor copia sin pasar los datos por la red."
             }
         }
     }

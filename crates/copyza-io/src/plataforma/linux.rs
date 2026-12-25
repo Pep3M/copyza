@@ -453,3 +453,90 @@ mod tests {
         assert_eq!(bloques.ok(), Some(0), "tmpfs no debe reservar páginas");
     }
 }
+
+// --- F8B: copia en el servidor (docs/diseno/fase8.md §8) ---
+
+/// Si `copy_file_range` hacia `destino` lo puede copiar el servidor: NFS
+/// 4.2 o SMB 2/3. Lo dicen las opciones del montaje en
+/// `/proc/self/mountinfo` (la línea con el `st_dev` del volumen), que se
+/// leen una vez por volumen y proceso.
+pub(crate) fn copia_en_servidor(destino: &InfoVolumen) -> crate::Soporte {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static VISTOS: OnceLock<Mutex<HashMap<u64, crate::Soporte>>> = OnceLock::new();
+    let vistos = VISTOS.get_or_init(Mutex::default);
+    let dev = destino.id.0;
+    if let Ok(v) = vistos.lock()
+        && let Some(s) = v.get(&dev)
+    {
+        return *s;
+    }
+    let s = match fs::read_to_string("/proc/self/mountinfo") {
+        Ok(m) => soporte_por_montaje(&m, rustix::fs::major(dev), rustix::fs::minor(dev)),
+        Err(_) => crate::Soporte::Probar,
+    };
+    if let Ok(mut v) = vistos.lock() {
+        v.insert(dev, s);
+    }
+    s
+}
+
+/// La regla, sobre el texto de `mountinfo`: `nfs4` con `vers=4.2`, o `cifs`
+/// con una versión que no sea la 1.0. Si no se encuentra el montaje, se
+/// prueba (y el motor recuerda si degradó).
+pub(crate) fn soporte_por_montaje(mountinfo: &str, major: u32, minor: u32) -> crate::Soporte {
+    let buscado = format!("{major}:{minor}");
+    for linea in mountinfo.lines() {
+        let mut campos = linea.split(' ');
+        if campos.nth(2) != Some(buscado.as_str()) {
+            continue;
+        }
+        let Some((_, despues)) = linea.split_once(" - ") else {
+            continue;
+        };
+        let mut d = despues.split(' ');
+        let tipo = d.next().unwrap_or("");
+        let _fuente = d.next();
+        let opciones = d.next().unwrap_or("");
+        let vers = opciones
+            .split(',')
+            .find_map(|o| o.strip_prefix("vers="))
+            .unwrap_or("");
+        return match tipo {
+            "nfs" | "nfs4" if vers.is_empty() || vers == "4.2" => crate::Soporte::Probar,
+            "nfs" | "nfs4" => crate::Soporte::No,
+            "cifs" | "smb3" if vers == "1.0" => crate::Soporte::No,
+            "cifs" | "smb3" => crate::Soporte::Probar,
+            _ => crate::Soporte::No,
+        };
+    }
+    crate::Soporte::Probar
+}
+
+#[cfg(test)]
+mod tests_servidor {
+    use super::soporte_por_montaje;
+    use crate::Soporte;
+
+    const MONTAJES: &str = "\
+22 1 259:2 / / rw,relatime shared:1 - btrfs /dev/nvme0n1p2 rw,ssd
+40 22 0:52 / /mnt/nfs42 rw,relatime shared:20 - nfs4 nas:/srv rw,vers=4.2,rsize=1048576,addr=10.0.0.2
+41 22 0:53 / /mnt/nfs40 rw,relatime shared:21 - nfs4 nas:/srv rw,vers=4.0,addr=10.0.0.2
+42 22 0:54 / /mnt/nfs3 rw,relatime shared:22 - nfs nas:/srv rw,vers=3,addr=10.0.0.2
+43 22 0:55 / /mnt/smb3 rw,relatime shared:23 - cifs //nas/datos rw,vers=3.1.1,cache=strict
+44 22 0:56 / /mnt/smb1 rw,relatime shared:24 - cifs //viejo/datos rw,vers=1.0,cache=strict
+";
+
+    #[test]
+    fn versiones_que_copian_en_el_servidor() {
+        assert_eq!(soporte_por_montaje(MONTAJES, 0, 52), Soporte::Probar);
+        assert_eq!(soporte_por_montaje(MONTAJES, 0, 53), Soporte::No);
+        assert_eq!(soporte_por_montaje(MONTAJES, 0, 54), Soporte::No);
+        assert_eq!(soporte_por_montaje(MONTAJES, 0, 55), Soporte::Probar);
+        assert_eq!(soporte_por_montaje(MONTAJES, 0, 56), Soporte::No);
+        assert_eq!(soporte_por_montaje(MONTAJES, 259, 2), Soporte::No);
+        // No está: se prueba.
+        assert_eq!(soporte_por_montaje(MONTAJES, 0, 99), Soporte::Probar);
+    }
+}
+// --- fin F8B ---

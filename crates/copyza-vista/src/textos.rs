@@ -125,6 +125,9 @@ pub fn motivo_estrategia(m: MotivoEstrategia, idioma: Idioma) -> &'static str {
         (MotivoEstrategia::ForzadaNoPosible, _) => {
             "The forced strategy is not possible here: the data is copied with our own stream."
         }
+        (MotivoEstrategia::CopiaEnServidor, _) => {
+            "Source and destination on the network: the server copies without sending the data over the network."
+        }
         (_, Idioma::En) => "Strategy chosen by the engine.",
     }
 }

@@ -52,6 +52,16 @@ pub trait Backend: Send + Sync {
     /// Capacidades entre dos volúmenes. Barato: sin E/S.
     fn capacidades(&self, origen: &InfoVolumen, destino: &InfoVolumen) -> Capacidades;
 
+    // --- F8B: copia en el servidor (docs/diseno/fase8.md §8) ---
+    /// Si la copia en el núcleo ([`Estrategia::EnNucleo`]) entre estos dos
+    /// volúmenes la puede hacer el servidor de ficheros sin pasar los datos
+    /// por la red: NFS 4.2 (`COPY`) y SMB 2/3 (`FSCTL_SRV_COPYCHUNK`). Por
+    /// defecto, no. Barato: como mucho, una consulta que se recuerda.
+    fn copia_en_servidor(&self, _origen: &InfoVolumen, _destino: &InfoVolumen) -> Soporte {
+        Soporte::No
+    }
+    // --- fin F8B ---
+
     /// Copia cada trabajo del lote a su temporal (ver [`Trabajo`] y las reglas
     /// de [`Observador`]). Nunca devuelve error: cada resultado va a
     /// `obs.terminado`. Si un trabajo falla, borra su temporal.
@@ -112,6 +122,12 @@ impl Backend for BackendBloqueante {
         }
     }
 
+    // --- F8B ---
+    fn copia_en_servidor(&self, origen: &InfoVolumen, destino: &InfoVolumen) -> Soporte {
+        copia_en_servidor(origen, destino)
+    }
+    // --- fin F8B ---
+
     fn copiar_lote(&self, lote: &[Trabajo], buffers: &mut PoolDeBuffers, obs: &mut dyn Observador) {
         for t in lote {
             match copiar_uno(t, buffers, obs) {
@@ -154,6 +170,26 @@ fn soporte_clonado(tipo: &TipoSistemaFicheros) -> Soporte {
         _ => Soporte::No,
     }
 }
+
+// --- F8B: copia en el servidor ---
+/// Copia en el servidor entre dos volúmenes de red del mismo tipo:
+///
+/// - Linux: `copy_file_range` la pide al servidor en NFS 4.2 (`COPY`) y en
+///   SMB 2/3 (`cifs`, `FSCTL_SRV_COPYCHUNK`). Con NFS de antes de 4.2 o
+///   SMB 1 no hay: se mira la versión en las opciones del montaje.
+/// - Windows: `CopyFile2` usa copychunk (y ODX) por su cuenta en SMB 2/3.
+/// - macOS: `fcopyfile` en smbfs; si el servidor copia o no lo decide el
+///   cliente de Apple (sin verificar: la CI no tiene SMB en macOS).
+pub fn copia_en_servidor(origen: &InfoVolumen, destino: &InfoVolumen) -> Soporte {
+    match (&origen.tipo, &destino.tipo) {
+        (TipoSistemaFicheros::Nfs, TipoSistemaFicheros::Nfs)
+        | (TipoSistemaFicheros::Smb, TipoSistemaFicheros::Smb) => {
+            plataforma::copia_en_servidor(destino)
+        }
+        _ => Soporte::No,
+    }
+}
+// --- fin F8B ---
 
 fn soporte_huecos(tipo: &TipoSistemaFicheros) -> Soporte {
     match tipo {
