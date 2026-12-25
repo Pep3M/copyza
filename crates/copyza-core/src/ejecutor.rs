@@ -321,6 +321,14 @@ impl Observador for ObsCopia<'_> {
     }
 
     fn terminado(&mut self, id: IdTrabajo, resultado: Result<Hecho, ErrorIo>) {
+        // Fase 6: el optimizador mide con los ficheros según los termina el
+        // backend, no al cerrar el lote (a golpes de un lote entero).
+        if resultado.is_ok() {
+            self.ctx
+                .c
+                .ficheros_terminados
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if let Some(r) = usize::try_from(id.0)
             .ok()
             .and_then(|i| self.resultados.get_mut(i))

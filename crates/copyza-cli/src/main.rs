@@ -586,6 +586,16 @@ struct ArgsAvanzadas {
     #[arg(long, value_name = "TAMAÑO", value_parser = formato::tamano_desde_texto)]
     umbral_pequeno: Option<u64>,
     // --- fin R1 ---
+    // --- Fase 6: optimizador ---
+    /// No ajustar hilos ni bloque midiendo: el perfil del disco toda la copia (para
+    /// comparar)
+    #[arg(long)]
+    sin_optimizar: bool,
+
+    /// Guarda en FICHERO (JSON) las decisiones del optimizador con su motivo
+    #[arg(long, value_name = "FICHERO")]
+    decisiones: Option<PathBuf>,
+    // --- fin Fase 6 ---
 }
 
 #[derive(Args, Debug)]
@@ -881,6 +891,7 @@ fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
             .unwrap_or(copyza_core::Opciones::default().umbral_pequeno),
         eventos_cola: a.cola.cola,
         // --- fin R1 ---
+        optimizar: !a.avanzadas.sin_optimizar,
         ..copyza_core::Opciones::default()
     };
     if let Some(s) = a.avanzadas.sincronizacion {
@@ -944,6 +955,7 @@ fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
             simular: a.simular,
             diarios: a.diarios,
             manifiesto,
+            decisiones: a.avanzadas.decisiones,
         },
     )
 }
@@ -1006,6 +1018,7 @@ fn verificar(a: ArgsVerificar) -> u8 {
             simular: false,
             diarios: None,
             manifiesto: None,
+            decisiones: None,
         },
     );
     // --- F8A ---
@@ -1080,6 +1093,7 @@ fn reanudar(mut a: ArgsReanudar) -> u8 {
             simular: false,
             diarios: a.diarios,
             manifiesto: None,
+            decisiones: None,
         },
     )
 }

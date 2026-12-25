@@ -238,6 +238,12 @@ pub struct Opciones {
     /// mucho cada 250 ms). La GUI lo pide siempre; la CLI, con `--cola`.
     pub eventos_cola: bool,
     // --- fin R1 ---
+    // --- Fase 6: optimizador adaptativo ---
+    /// El bucle de control ajusta hilos y tamaño de bloque midiendo (por
+    /// defecto, sí). Sin él, la copia usa el perfil del hardware entero; el
+    /// reparto de hilos entre copias y el ajuste por batería siguen.
+    pub optimizar: bool,
+    // --- fin Fase 6 ---
 }
 
 impl Default for Opciones {
@@ -267,6 +273,7 @@ impl Default for Opciones {
             umbral_pequeno: UMBRAL_PEQUENO,
             eventos_cola: false,
             // --- fin R1 ---
+            optimizar: true,
         }
     }
 }

@@ -141,6 +141,57 @@ pub struct MetricasMotor {
     /// disco. Solo donde el sistema lo dice (Linux).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes_por_volcar: Option<u64>,
+    // --- Fase 6: métricas por etapa ---
+    /// Llenado de los buffers entre etapas (la última muestra de las de
+    /// cada 250 ms del optimizador). `None` en los eventos anteriores a la
+    /// Fase 6 y hasta la primera muestra.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buffers: Option<LlenadoBuffers>,
+    // --- fin Fase 6 ---
+}
+
+/// Llenado de los buffers entre las etapas del motor, en % (Fase 6,
+/// `docs/diseno/fase6.md` §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LlenadoBuffers {
+    /// Entre el escáner y el planificador.
+    pub planificacion: u8,
+    /// Entre los ejecutores y el sincronizador (solo con sincronización
+    /// agrupada).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sincronizacion: Option<u8>,
+    /// Entre los ejecutores (o el sincronizador) y los verificadores.
+    pub verificacion: u8,
+    /// Entre los verificadores y el diario.
+    pub diario: u8,
+    /// La etapa con la entrada llena y la salida vacía, si la hay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cuello: Option<copyza_opt::metricas::Etapa>,
+}
+
+impl LlenadoBuffers {
+    /// Desde una muestra del optimizador.
+    pub(crate) fn de(m: &copyza_opt::metricas::MuestraEtapas) -> Self {
+        use copyza_opt::metricas::Etapa;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "de 0 a 100"
+        )]
+        let pct = |e: Etapa| {
+            m.buffers
+                .iter()
+                .find(|b| b.etapa == e)
+                .map(|b| (b.llenado() * 100.0).round() as u8)
+        };
+        Self {
+            planificacion: pct(Etapa::Planificacion).unwrap_or(0),
+            sincronizacion: pct(Etapa::Sincronizacion),
+            verificacion: pct(Etapa::Verificacion).unwrap_or(0),
+            diario: pct(Etapa::Diario).unwrap_or(0),
+            cuello: m.cuello,
+        }
+    }
 }
 
 /// Progreso agregado. Se emite cada `intervalo_progreso_ms`.
@@ -625,6 +676,11 @@ pub enum CuerpoEvento {
     /// `Opciones::eventos_cola`, cuando cambia y como mucho cada 250 ms.
     Cola(EstadoCola),
     // --- fin R1 ---
+    // --- Fase 6: optimizador ---
+    /// Una decisión del optimizador (nivel 3): qué palanca cambió, de qué
+    /// valor a cuál y por qué (`docs/diseno/fase6.md` §8).
+    Ajuste(copyza_opt::Decision),
+    // --- fin Fase 6 ---
 }
 
 // --- R1: cola viva (rediseño §2.1-§2.4) ---
@@ -709,14 +765,8 @@ pub struct EstadoCola {
 }
 
 /// Parte del tiempo de los ejecutores que se lleva un [`Limitante`]
-/// (`Progreso::reparto`).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct FraccionLimitante {
-    /// Qué.
-    pub limitante: Limitante,
-    /// Fracción, de 0 a 1.
-    pub fraccion: f32,
-}
+/// (`Progreso::reparto`); desde la Fase 6, en copyza-opt.
+pub use copyza_opt::FraccionLimitante;
 
 // --- fin R1 ---
 

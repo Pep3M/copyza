@@ -71,6 +71,8 @@ fn un_perfil_da_exactamente_las_opciones_que_dice() {
         orden_cola: Opciones::default().orden_cola,
         umbral_pequeno: Opciones::default().umbral_pequeno,
         eventos_cola: false,
+        // El perfil no toca el optimizador (Fase 6).
+        optimizar: true,
     };
     assert_eq!(o, esperadas);
     assert_eq!(

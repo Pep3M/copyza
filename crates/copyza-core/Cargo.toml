@@ -17,6 +17,8 @@ pruebas = []
 [dependencies]
 copyza-hash.workspace = true
 copyza-io.workspace = true
+# Optimizador (Fase 6): cuello de botella, perfiles, bucle de control, energía.
+copyza-opt.workspace = true
 crossbeam-channel.workspace = true
 redb.workspace = true
 # Registros de recuperación (Fase 8).

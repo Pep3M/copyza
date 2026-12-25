@@ -10,6 +10,17 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Clases de disco (perfiles) y tamaños de bloque.
+copyza-io.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# Batería en Windows (GetSystemPowerStatus).
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

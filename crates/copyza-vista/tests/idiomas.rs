@@ -184,14 +184,14 @@ fn cada_codigo_del_motor_tiene_su_ingles() {
     );
     cubrir!(
         Limitante,
-        "copyza-core/src/limitante.rs",
+        "copyza-opt/src/cuello.rs",
         "Limitante",
         |l, i| textos::limitante(l, Some(ClaseDisco::Hdd), Some(ClaseDisco::Usb), i)
     );
     // --- R3: los nombres cortos de la franja de la gráfica ---
     cubrir!(
         Limitante,
-        "copyza-core/src/limitante.rs",
+        "copyza-opt/src/cuello.rs",
         "Limitante",
         textos::tramo,
         |l| l == Limitante::Cpu

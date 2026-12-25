@@ -113,6 +113,9 @@ pub(crate) struct Contadores {
     pub bytes_copiados: AtomicU64,
     /// Ficheros copiados (o clonados) por los ejecutores.
     pub ficheros_copiados: AtomicU64,
+    /// Ficheros que el backend dio por terminados, según los termina (sin
+    /// esperar al final de su lote): lo que mide el optimizador (Fase 6).
+    pub ficheros_terminados: AtomicU64,
     /// De ellos, los ya confirmados en el diario (cuentan en
     /// `ficheros_hechos`).
     pub ficheros_copiados_confirmados: AtomicU64,
@@ -377,6 +380,8 @@ pub(crate) struct Contexto {
     pub vista_previa: Mutex<crate::ResumenVistaPrevia>,
     /// Tiempo por etapa, para «qué limita la copia» (Fase 3, §3.2).
     pub tiempos: Arc<crate::limitante::TiemposEtapa>,
+    /// Última muestra de las métricas por etapa del optimizador (Fase 6).
+    pub etapas: Mutex<Option<copyza_opt::metricas::MuestraEtapas>>,
     #[cfg(feature = "pruebas")]
     pub fallos: Option<Arc<crate::pruebas::PuntosDeFallo>>,
 }

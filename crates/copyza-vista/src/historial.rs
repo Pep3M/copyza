@@ -1315,6 +1315,7 @@ mod tests_r5 {
                 bytes_s: 50_000_000,
                 t_ms: 5_000,
             }),
+            ajustes: Default::default(),
         }
     }
 

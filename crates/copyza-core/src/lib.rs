@@ -46,6 +46,7 @@ mod planificador;
 // --- R2: registro completo (fase3-rediseno §2.6) ---
 pub mod registro;
 // --- fin R2 ---
+mod optimizador;
 mod ritmo;
 mod ruta;
 mod seguridad;
@@ -95,6 +96,13 @@ pub use historial::{
 // --- R2: registro completo ---
 pub use registro::RegistroCopia;
 // --- fin R2 ---
+// --- Fase 6: optimizador (docs/diseno/fase6.md) ---
+pub use copyza_opt::metricas::Etapa as EtapaMotor;
+pub use copyza_opt::{
+    Decision as DecisionOptimizador, IdPalanca, Motivo as MotivoAjuste, RegistroDecisiones,
+};
+pub use evento::LlenadoBuffers;
+// --- fin Fase 6 ---
 
 // Tipos de los crates de abajo que aparecen en la API pública.
 pub use copyza_hash::{Algoritmo, Huella};

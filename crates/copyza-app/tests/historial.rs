@@ -157,6 +157,7 @@ fn registro() -> RegistroCopia {
             bytes_s: 52_000_000,
             t_ms: 50_000,
         }),
+        ajustes: Default::default(),
     }
 }
 

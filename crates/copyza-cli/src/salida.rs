@@ -41,6 +41,8 @@ pub struct Ejecucion {
     pub diarios: Option<PathBuf>,
     /// `--manifiesto`: recolector, carpeta raíz de las rutas y fichero de salida.
     pub manifiesto: Option<(Recolector, PathBuf, PathBuf)>,
+    /// `--decisiones`: fichero JSON con las decisiones del optimizador.
+    pub decisiones: Option<PathBuf>,
 }
 
 /// Lee todos los eventos de la tarea, los muestra, espera el final y devuelve
@@ -50,8 +52,12 @@ pub fn ejecutar(tarea: Tarea, mut e: Ejecucion) -> u8 {
     let mut humano = (!e.json).then(|| Humano::nuevo(e.orden, e.detalle, e.simular));
     let mut stdout = std::io::stdout().lock();
     let mut avisos_relevantes = 0u64;
+    let mut ajustes = copyza_core::RegistroDecisiones::nuevo();
 
     for ev in tarea.eventos().iter() {
+        if let CuerpoEvento::Ajuste(d) = &ev.cuerpo {
+            ajustes.anotar(d.clone());
+        }
         if let CuerpoEvento::Aviso { aviso, .. } = &ev.cuerpo
             && aviso_relevante(*aviso)
         {
@@ -90,6 +96,17 @@ pub fn ejecutar(tarea: Tarea, mut e: Ejecucion) -> u8 {
     {
         h.sugerir_reanudar(&informe.id_tarea, e.diarios.as_deref());
     }
+
+    // --- Fase 6: decisiones del optimizador (fase6 §8) ---
+    if let Some(ruta) = e.decisiones.take()
+        && let Err(err) = std::fs::write(&ruta, ajustes.a_json() + "\n")
+    {
+        error_general(&format!(
+            "no se pudieron escribir las decisiones en «{}»: {err}",
+            ruta.display()
+        ));
+    }
+    // --- fin Fase 6 ---
 
     if let Some((r, raiz, salida)) = e.manifiesto.take()
         && !e.simular

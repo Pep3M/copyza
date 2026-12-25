@@ -24,6 +24,8 @@ copyza-hash = { path = "crates/copyza-hash" }
 copyza-io = { path = "crates/copyza-io" }
 # Fase 5: copyza-cli → copyza-net → {copyza-core, copyza-io, copyza-hash}.
 copyza-net = { path = "crates/copyza-net" }
+# Fase 6: copyza-core y copyza-net → copyza-opt → copyza-io.
+copyza-opt = { path = "crates/copyza-opt" }
 copyza-shell = { path = "crates/copyza-shell" }
 copyza-vista = { path = "crates/copyza-vista" }
 # Fase 7: versión, actualizaciones firmadas e informe de fallos; lo usan

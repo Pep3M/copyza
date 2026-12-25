@@ -89,6 +89,14 @@ pub struct RegistroCopia {
     /// momento.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pico: Option<PicoVelocidad>,
+    // --- Fase 6: decisiones del optimizador (nivel 3) ---
+    /// Lo que decidió el optimizador, con su motivo (`docs/diseno/fase6.md`
+    /// §8): los valores del perfil, cada prueba, si mejoró o se deshizo, las
+    /// palancas que se desactivaron y los cambios por batería o por haber
+    /// otras copias.
+    #[serde(skip_serializing_if = "copyza_opt::RegistroDecisiones::es_vacio")]
+    pub ajustes: copyza_opt::RegistroDecisiones,
+    // --- fin Fase 6 ---
 }
 
 impl RegistroCopia {
@@ -381,6 +389,8 @@ struct Recogida {
     decididos: HashSet<u64>,
     /// `true` si el usuario eligió una decisión «para todos».
     para_todos: bool,
+    /// Decisiones del optimizador (Fase 6).
+    ajustes: copyza_opt::RegistroDecisiones,
 }
 
 impl Default for Recogida {
@@ -401,6 +411,7 @@ impl Default for Recogida {
             pendientes: HashMap::new(),
             decididos: HashSet::new(),
             para_todos: false,
+            ajustes: copyza_opt::RegistroDecisiones::nuevo(),
         }
     }
 }
@@ -500,6 +511,9 @@ impl Recogida {
                 ..
             } => self.punto(t, None, Suceso::CambioPrioridad),
             // --- fin R6 ---
+            // --- Fase 6 ---
+            CuerpoEvento::Ajuste(d) => self.ajustes.anotar(d.clone()),
+            // --- fin Fase 6 ---
             _ => {}
         }
     }
@@ -659,6 +673,7 @@ impl Recogida {
             tramos_recortados: self.tramos_recortados,
             reparto,
             pico: self.pico,
+            ajustes: self.ajustes.clone(),
         }
     }
 }

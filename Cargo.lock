@@ -1079,6 +1079,7 @@ dependencies = [
  "copyza-core",
  "copyza-hash",
  "copyza-io",
+ "copyza-opt",
  "crossbeam-channel",
  "libc",
  "proptest",
@@ -1147,6 +1148,13 @@ dependencies = [
 [[package]]
 name = "copyza-opt"
 version = "0.9.0-beta.1"
+dependencies = [
+ "copyza-io",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.101.0",
+]
 
 [[package]]
 name = "copyza-shell"

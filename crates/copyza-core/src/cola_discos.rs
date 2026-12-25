@@ -66,14 +66,9 @@ pub(crate) fn clase_efectiva(disco: &DiscoFisico) -> ClaseDisco {
 
 /// Ejecutores a la vez en un disco de esta clase (fase2 §3.5). `ordenado`:
 /// el origen sale en orden físico (paquete F), y un HDD admite 2.
+/// Es el perfil inicial de la Fase 6 ([`copyza_opt::perfil::hilos`]).
 pub(crate) fn paralelismo(clase: ClaseDisco, ordenado: bool) -> usize {
-    match clase {
-        ClaseDisco::Hdd if ordenado => 2,
-        ClaseDisco::Hdd => 1,
-        ClaseDisco::Usb => 2,
-        ClaseDisco::Ssd | ClaseDisco::Red => 4,
-        _ => 8,
-    }
+    copyza_opt::perfil::hilos(clase, ordenado)
 }
 
 /// Orden de lentitud: menor = más lento (manda en una clave).
@@ -116,6 +111,11 @@ pub(crate) struct DiscoEnCola {
     pub bytes_leidos: AtomicU64,
     /// Bytes de los lotes terminados que escribían en este disco.
     pub bytes_escritos: AtomicU64,
+    /// Tope de ejecutores a la vez que pone el optimizador (Fase 6), común
+    /// a todos los discos de la tarea ([`Discos::fijar_tope`]). Se suma a
+    /// los permisos, que cambian el modo discreto y la caída en USB: manda
+    /// el menor.
+    tope: Arc<AtomicUsize>,
 }
 
 impl DiscoEnCola {
@@ -132,7 +132,7 @@ impl DiscoEnCola {
             if mando.cancelado() {
                 return false;
             }
-            if e.0 < e.1 {
+            if e.0 < e.1.min(self.tope.load(Ordering::Relaxed).max(1)) {
                 e.0 += 1;
                 return true;
             }
@@ -237,6 +237,14 @@ pub(crate) struct Discos {
     pub ejecutores: AtomicU64,
     /// Límite de velocidad de la tarea (H: modo discreto).
     pub freno: Arc<crate::limitador::Freno>,
+    // --- Fase 6: optimizador y presupuesto entre copias ---
+    /// Tope de ejecutores a la vez del optimizador (`usize::MAX`: sin tope).
+    tope: Arc<AtomicUsize>,
+    /// Tamaño de bloque del optimizador (0: el del perfil de cada grupo).
+    bloque: AtomicUsize,
+    /// Copias a la vez en el proceso al empezar esta (reparte los hilos).
+    tareas: AtomicUsize,
+    // --- fin Fase 6 ---
 }
 
 impl Discos {
@@ -247,13 +255,66 @@ impl Discos {
             grupos: Mutex::default(),
             ejecutores: AtomicU64::new(0),
             freno: Arc::default(),
+            tope: Arc::new(AtomicUsize::new(usize::MAX)),
+            bloque: AtomicUsize::new(0),
+            tareas: AtomicUsize::new(1),
         }
     }
 
+    // --- Fase 6: optimizador y presupuesto entre copias ---
+
+    /// Copias a la vez en el proceso (al empezar esta tarea): los grupos que
+    /// se creen después reparten los hilos ([`copyza_opt::perfil::hilos_con_tareas`]).
+    pub(crate) fn fijar_tareas(&self, n: usize) {
+        self.tareas.store(n.max(1), Ordering::Relaxed);
+    }
+
+    /// Tope de ejecutores a la vez en cada disco de la tarea (optimizador).
+    pub(crate) fn fijar_tope(&self, n: usize) {
+        self.tope.store(n.max(1), Ordering::Relaxed);
+        for d in bloquear(&self.discos).values() {
+            d.libre.notify_all();
+        }
+    }
+
+    /// Tamaño de bloque del optimizador (0: el del perfil).
+    pub(crate) fn fijar_bloque(&self, n: usize) {
+        self.bloque.store(n, Ordering::Relaxed);
+    }
+
+    /// Tamaño de bloque para un grupo de esta clase: el del optimizador o el
+    /// del perfil.
+    pub(crate) fn bloque(&self, clase: ClaseDisco) -> usize {
+        match self.bloque.load(Ordering::Relaxed) {
+            0 => crate::ritmo::tamano_bloque(clase),
+            n => n,
+        }
+    }
+
+    /// Ejecutores lanzados por el grupo más grande (el máximo del tope).
+    pub(crate) fn max_hilos_grupo(&self) -> usize {
+        bloquear(&self.grupos)
+            .iter()
+            .map(|g| g.hilos())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Clase del primer grupo (la de la copia, casi siempre la única).
+    pub(crate) fn clase_principal(&self) -> Option<ClaseDisco> {
+        bloquear(&self.grupos).first().map(|g| g.clase)
+    }
+
+    // --- fin Fase 6 ---
+
     /// Paralelismo de una clase en esta tarea.
     pub(crate) fn paralelismo(&self, clase: ClaseDisco, ordenado: bool) -> usize {
-        self.hilos_fijos
-            .unwrap_or_else(|| paralelismo(clase, ordenado))
+        self.hilos_fijos.unwrap_or_else(|| {
+            copyza_opt::perfil::hilos_con_tareas(
+                paralelismo(clase, ordenado),
+                self.tareas.load(Ordering::Relaxed),
+            )
+        })
     }
 
     /// Clave de cola de unos discos de origen y de destino: los
@@ -302,6 +363,7 @@ impl Discos {
                             libre: Condvar::new(),
                             bytes_leidos: AtomicU64::new(0),
                             bytes_escritos: AtomicU64::new(0),
+                            tope: Arc::clone(&self.tope),
                         })
                     })
                     .clone();
@@ -401,11 +463,21 @@ pub(crate) fn indice_grupo_actual() -> Option<usize> {
 pub(crate) struct BackendEnCola {
     interior: Arc<dyn Backend>,
     mando: Arc<EstadoMando>,
+    /// Discos de la tarea (el bloque del optimizador, Fase 6).
+    discos: Arc<Discos>,
 }
 
 impl BackendEnCola {
-    pub(crate) fn nuevo(interior: Arc<dyn Backend>, mando: Arc<EstadoMando>) -> Self {
-        Self { interior, mando }
+    pub(crate) fn nuevo(
+        interior: Arc<dyn Backend>,
+        mando: Arc<EstadoMando>,
+        discos: Arc<Discos>,
+    ) -> Self {
+        Self {
+            interior,
+            mando,
+            discos,
+        }
     }
 }
 
@@ -430,7 +502,7 @@ impl Backend for BackendEnCola {
         let Some(g) = grupo_actual() else {
             return self.interior.copiar_lote(lote, buffers, obs);
         };
-        let bloque = crate::ritmo::tamano_bloque(g.clase);
+        let bloque = self.discos.bloque(g.clase);
         if buffers.tamano() != bloque {
             *buffers = PoolDeBuffers::nuevo(bloque, buffers.alineacion());
         }

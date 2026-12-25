@@ -344,9 +344,11 @@ pub(crate) fn nuevo_contexto(
         },
         None => piezas,
     };
+    let discos = Arc::new(Discos::nuevo(peticion_hilos));
     let backend: Arc<dyn Backend> = Arc::new(BackendEnCola::nuevo(
         piezas.backend,
         Arc::clone(&mando.interno),
+        Arc::clone(&discos),
     ));
     Contexto {
         backend,
@@ -369,11 +371,12 @@ pub(crate) fn nuevo_contexto(
         carpetas_comprobadas: Default::default(),
         origenes_movidos: HashSet::new(),
         sinc: Default::default(),
-        discos: Arc::new(Discos::nuevo(peticion_hilos)),
+        discos,
         verificadores: std::sync::atomic::AtomicU32::new(0),
         ritmo: Default::default(),
         vista_previa: Mutex::default(),
         tiempos: Arc::default(),
+        etapas: Mutex::default(),
         #[cfg(feature = "pruebas")]
         fallos: piezas.fallos,
     }
@@ -621,6 +624,9 @@ impl Muestreo {
                 ficheros_por_confirmar: trabajo.map(|x| x.ficheros_por_confirmar),
                 bytes_por_verificar: trabajo.map(|x| x.por_verificar),
                 bytes_por_volcar: trabajo.and_then(|x| x.por_volcar),
+                buffers: bloquear(&ctx.etapas)
+                    .as_ref()
+                    .map(crate::evento::LlenadoBuffers::de),
             },
             // --- R1 ---
             capacidad_lectura: capacidades.lectura,
@@ -795,6 +801,43 @@ fn guardar<T>(
     }
 }
 
+// --- Fase 6: presupuesto de hilos entre copias del proceso (fase6 §10) ---
+
+/// Copias en marcha en el proceso (la ventana lleva varias a la vez).
+static TAREAS_EN_MARCHA: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Cuenta una copia en marcha mientras vive.
+struct EnMarcha;
+
+impl EnMarcha {
+    /// Cuenta esta copia y devuelve cuántas hay con ella.
+    fn nueva() -> (Self, usize) {
+        let n = TAREAS_EN_MARCHA.fetch_add(1, Ordering::SeqCst) + 1;
+        (Self, n)
+    }
+}
+
+impl Drop for EnMarcha {
+    fn drop(&mut self) {
+        TAREAS_EN_MARCHA.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Copias con las que se reparten los hilos. En los tests del motor (que
+/// lanzan muchas copias a la vez en el mismo proceso, de pruebas distintas)
+/// solo si se pide con `COPYZA_PRUEBA_REPARTO`.
+fn tareas_para_reparto(n: usize) -> usize {
+    #[cfg(feature = "pruebas")]
+    {
+        if std::env::var_os("COPYZA_PRUEBA_REPARTO").is_none() {
+            return 1;
+        }
+    }
+    n
+}
+
+// --- fin Fase 6 ---
+
 fn coordinar(
     ctx: Arc<Contexto>,
     prep: Preparada,
@@ -817,6 +860,11 @@ fn coordinar(
         .collect();
     let discos_destino = crate::DiscosRuta::de(&*ctx.sistema, &destino_tarea);
     ctx.ritmo.fijar_discos(&discos_destino.discos);
+    // --- Fase 6: con muchas copias a la vez, menos hilos por copia ---
+    let (_en_marcha, tareas) = EnMarcha::nueva();
+    let tareas = tareas_para_reparto(tareas);
+    ctx.discos.fijar_tareas(tareas);
+    // --- fin Fase 6 ---
     let discos = DiscosTarea {
         origenes: discos_origenes.iter().map(|d| d.discos.clone()).collect(),
         destino: discos_destino.discos.clone(),
@@ -1014,6 +1062,22 @@ fn coordinar(
 
     // Progreso y estado hasta que terminen todos.
     let mut ritmo = crate::ritmo::Ritmo::nuevo(&ctx);
+    // --- Fase 6: optimizador ---
+    let mut optimizador = crate::optimizador::Optimizador::nuevo(
+        &ctx,
+        crate::optimizador::Capacidades {
+            escaneo: 65_536,
+            sincronizacion: if agrupada { 2 * n as u64 } else { 0 },
+            verificacion: if agrupada {
+                2 * crate::sincronizador::MAX_FICHEROS as u64
+            } else {
+                2 * m as u64
+            },
+            diario: 8_192,
+        },
+        tareas,
+    );
+    // --- fin Fase 6 ---
     let mut limitador = crate::limitador::Limitador::nuevo(&ctx);
     let intervalo = Duration::from_millis(op.intervalo_progreso_ms.max(10));
     let mut proximo = Instant::now() + intervalo;
@@ -1031,6 +1095,7 @@ fn coordinar(
             break;
         }
         ritmo.muestrear(&ctx);
+        optimizador.muestrear(&ctx);
         // --- R1: límite en caliente y evento `cola` ---
         if let Some(limite) = ctx.mando.tomar_limite() {
             ctx.discos.freno.fijar_fijo(limite);

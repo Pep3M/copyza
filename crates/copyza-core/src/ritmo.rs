@@ -49,8 +49,9 @@ use crate::evento::TipoAviso;
 /// Tamaño de los buffers de lectura y escritura para un grupo de esta clase
 /// (1 MiB NVMe/SSD, 4 MiB HDD/USB, 8 MiB red; ver
 /// [`copyza_io::tamano_bloque`]).
+/// Es el perfil inicial de la Fase 6 ([`copyza_opt::perfil::bloque`]).
 pub(crate) fn tamano_bloque(clase: ClaseDisco) -> usize {
-    copyza_io::tamano_bloque(clase)
+    copyza_opt::perfil::bloque(clase)
 }
 
 /// Lado del coordinador del detector de una tarea: emite el aviso y aplica
