@@ -24,6 +24,8 @@ pub mod cola;
 pub mod conflictos;
 // --- F: nueva copia, soltar, vista previa y atajos ---
 pub mod entrada;
+// --- Fase 5: equipos emparejados ---
+pub mod equipos;
 // --- G: bandeja, notificaciones, vigilia e instancia única ---
 pub mod bandeja;
 pub mod instancia;

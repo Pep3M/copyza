@@ -15,6 +15,7 @@ Cada caso dice qué preparar, qué ejecutar, cuánto tarda y qué devolver. Se p
 | [7](#7-interfaz-fase-3-pruebas-a-mano) | Linux, Windows y macOS (una memoria USB) | La interfaz: arranque, memoria, bandeja, notificaciones, al terminar, soltar, diálogos, favoritos, lector de pantalla y «reducir movimiento» | 1-1,5 h por máquina |
 | [8](#8-integración-con-el-sistema-fase-4-pruebas-a-mano) | Linux (con Nautilus, Dolphin, Thunar o Nemo), Windows y macOS | Menús de los exploradores, Ctrl+V del Explorador, soltar sobre el icono y desinstalación limpia | 30-45 min por máquina |
 | [9](#9-integridad-avanzada-fase-8-pruebas-a-mano) | Linux, Windows y macOS (una memoria USB; para F3, un disco con sectores dañados o `dm-error`) | Manifiestos con b3sum/sha256sum, reparar, rescate de un disco dañado y espejo (disco desmontado, mayúsculas, volúmenes y enlaces) | 45-60 min por máquina |
+| [10](#10-equipos-emparejados-fase-5-pruebas-a-mano) | Dos equipos de la misma red de casa (cable o wifi) | Descubrimiento mDNS, emparejar con código, copiar por QUIC (velocidad frente a SMB y a rsync por SSH), rechazos, la interfaz | 45-60 min |
 
 ## 0. Preparación (una vez por máquina)
 
@@ -537,3 +538,60 @@ sobre un disco con datos):
 6. **Volumen dentro del destino**: montar una memoria en una carpeta de DESTINO que no esté en ORIGEN (Linux: `mount --bind` o un montaje de verdad). Al aplicar, esa carpeta sale como «no se movió» (otro volumen o punto de montaje ocupado) y su contenido sigue ahí.
 7. **Enlaces**: un enlace simbólico (o una unión en Windows: `mklink /J`) en DESTINO que apunta a una carpeta con datos fuera: al aplicar se mueve el enlace a la cuarentena y la carpeta de fuera queda intacta.
 8. Destino en FAT32 o exFAT (fechas de 2 en 2 s): tras un `--aplicar`, otro `copyza espejo` dice «Nada que hacer» (no vuelve a copiar todo).
+## 10. Equipos emparejados (Fase 5): pruebas a mano
+
+Lo de [diseno/fase5](../diseno/fase5.md) §11-§13 que no se prueba en un solo portátil: el anuncio mDNS en una red de verdad, el emparejamiento entre dos máquinas, la velocidad por cable y por wifi, y los avisos de seguridad. Hacen falta **dos equipos** (A y B) en la misma red, con `copyza` (y `copyza-app` para C6) en los dos. El cortafuegos tiene que dejar pasar **UDP 47017** (el agente) y **47018** (emparejar) en A, y mDNS (UDP 5353) en los dos.
+
+### C1. Descubrir y emparejar
+
+1. En A: `copyza equipos emparejar --esperar`. Dice el puerto y espera.
+2. En B: `copyza equipos emparejar` (sin nada: busca por mDNS al que espera). Si no lo encuentra, `copyza equipos emparejar IP_DE_A`.
+3. Los dos enseñan **el mismo código** de 6 cifras y el nombre del otro. Contestar «s» en los dos: «Emparejado con …».
+4. `copyza equipos` en cada uno: el otro, con su huella corta. Comparar a ojo las huellas (la de «Este equipo» de A es la que B tiene de A).
+5. Repetir el emparejamiento y contestar «n» en uno: los dos dicen que se canceló y `copyza equipos` no cambia (salvo el emparejamiento anterior).
+
+Devolver: si mDNS encontró al otro sin dar la IP, y el sistema y la red (cable, wifi, router).
+
+### C2. Copiar por QUIC y comparar
+
+1. En A: `copyza agent --escuchar --carpeta ~/Recibido` (con la carpeta creada). Dice dónde escucha y qué comparte.
+2. En B: `copyza equipos lista --en-linea`: A sale «en línea».
+3. En B, con la caché caliente (copiar dos veces y medir la segunda), cronometrar:
+
+   ```sh
+   time copyza cp ~/copyza-bench/corpus/pequenos copyza://A/
+   time copyza cp --flujos 1 ~/copyza-bench/corpus/pequenos copyza://A/Recibido/f1/
+   time copyza cp --compresion no ~/copyza-bench/corpus/grandes/pelicula.mkv copyza://A/
+   time rsync -a ~/copyza-bench/corpus/pequenos A:Recibido/rsync/          # si A tiene SSH
+   time copyza cp ~/copyza-bench/corpus/pequenos usuario@A:Recibido/ssh/   # ídem
+   ```
+
+   Y, si A comparte una carpeta por SMB, la misma copia de `pequenos` con el explorador o `cp` hacia ella (el objetivo es ≥ 10× más rápido que SMB con ficheros pequeños).
+4. Modificar un fichero grande en B (añadir texto al principio) y volver a copiarlo con `--si-existe reemplazar`: el resumen dice «no reenviado (ya estaba en la versión anterior)» y casi no viajan datos.
+5. Cortar la wifi (o desenchufar el cable) a mitad de una copia grande y volver a lanzar la misma orden: sigue donde se quedó.
+
+Devolver: los tiempos y las líneas de resumen de cada orden.
+
+### C3. Lo que tiene que rechazar
+
+1. En B: `copyza cp ~/x copyza://A/../etc/` y `copyza cp copyza://A/Recibido/../../.ssh ~/robado`: «fuera de la carpeta compartida» (o «carpeta desconocida»), y nada se escribe ni se lee fuera de `~/Recibido`.
+2. En A: `copyza equipos olvidar B`. Sin reiniciar el agente, en B: `copyza cp ~/x copyza://A/` → «el otro equipo rechazó la conexión: no está emparejado». El agente lo anota en su salida.
+3. Volver a emparejar. En A, mover la identidad a otro sitio (`mv ~/.config/copyza/identidad ~/identidad-a`) y relanzar el agente (crea otra): en B, `copyza cp ~/x copyza://A/` → «la identidad de «A» cambió». Restaurar: parar el agente, `mv ~/identidad-a ~/.config/copyza/identidad`, relanzar.
+4. Desde un tercer equipo C (o una cuenta de usuario distinta en B, que tiene otra identidad) con `copyza://A@IP_DE_A/`: «no es un equipo emparejado».
+
+### C4. mDNS que no molesta
+
+1. Con `COPYZA_SIN_MDNS=1` en B, `copyza cp ~/x copyza://A/` usa la última dirección conocida (la recuerda de C2).
+2. Con `copyza agent --escuchar --sin-mdns` en A, `copyza equipos lista --en-linea` en B ya no lo ve, y `copyza://A@IP_DE_A/` sigue funcionando.
+
+### C5. Wifi y portátil que se duerme
+
+1. Una copia grande de B (portátil, por wifi) a A. A mitad, suspender B 30 s. Al despertar, la copia sigue (latido cada 5 s) o, si pasó del límite de 30 s, falla con «se cortó» y relanzarla sigue donde se quedó.
+
+### C6. La interfaz
+
+1. En B, abrir Copyza → Ajustes → Equipos: «Este equipo» con su huella y A en la lista, «en línea» si el agente de A está en marcha.
+2. Emparejar desde la ventana con un tercer equipo (o volver a emparejar A después de olvidarlo): «Esperar» en uno, «Emparejar» en el otro; el código sale grande en los dos; «Es el mismo» en los dos.
+3. «+ Nueva copia»: bajo los favoritos sale «⇄ A»; con el agente de A parado, atenuada. Pulsarla pone `copyza://A/`. Añadir una carpeta y «Copiar»: el panel dice «Copiando a …» y después el resumen. (No sale tarjeta en la cola: está previsto así, fase5 §13.)
+4. «Olvidar» en Ajustes → Equipos: desaparece de la lista y de la nueva copia.
+5. Con el lector de pantalla: las fichas de los equipos, los botones de emparejar y el código se leen con nombre.

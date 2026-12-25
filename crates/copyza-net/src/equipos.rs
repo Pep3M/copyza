@@ -171,20 +171,26 @@ impl Identidad {
 
     /// Lee la identidad de `carpeta`, o la crea la primera vez.
     pub fn cargar_o_crear(carpeta: &Path) -> Result<Self, ErrorRed> {
+        if let Some(id) = Self::cargar(carpeta)? {
+            return Ok(id);
+        }
+        let id = Self::generar()?;
+        escribir_privado(&carpeta.join(FICHERO_IDENTIDAD), &id.codificar())?;
+        Ok(id)
+    }
+
+    /// Lee la identidad de `carpeta` (`None` si aún no hay).
+    pub fn cargar(carpeta: &Path) -> Result<Option<Self>, ErrorRed> {
         let ruta = carpeta.join(FICHERO_IDENTIDAD);
         match std::fs::read(&ruta) {
-            Ok(d) => Self::decodificar(&d).ok_or_else(|| {
+            Ok(d) => Self::decodificar(&d).map(Some).ok_or_else(|| {
                 ErrorRed::Local(format!(
                     "la identidad de este equipo («{}») está dañada; si la borras se crea \
                      otra y hay que volver a emparejar los equipos",
                     ruta.display()
                 ))
             }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let id = Self::generar()?;
-                escribir_privado(&ruta, &id.codificar())?;
-                Ok(id)
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(ErrorRed::Local(format!(
                 "no se puede leer la identidad de este equipo: {e}"
             ))),

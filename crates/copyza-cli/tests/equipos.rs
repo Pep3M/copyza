@@ -59,8 +59,16 @@ impl Equipo {
         self.raiz.join(rel)
     }
 
+    /// La carpeta de configuración de Copyza con este HOME (la de
+    /// `copyza_net::equipos::carpeta_config`).
     fn config(&self) -> PathBuf {
-        self.ruta("casa/config/copyza")
+        if cfg!(windows) {
+            self.ruta("casa/appdata/Copyza")
+        } else if cfg!(target_os = "macos") {
+            self.ruta("casa/Library/Application Support/Copyza")
+        } else {
+            self.ruta("casa/config/copyza")
+        }
     }
 
     fn orden(&self) -> Command {

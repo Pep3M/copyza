@@ -761,6 +761,8 @@ impl Nueva {
         });
         if !estaba {
             crate::ajustes::al_abrir_nueva();
+            // --- Fase 5: qué equipos emparejados están en línea ---
+            crate::equipos::actualizar();
         }
     }
 
@@ -776,6 +778,8 @@ impl Nueva {
         // --- J: perfil por defecto y destinos al abrir ---
         if abierta {
             crate::ajustes::al_abrir_nueva();
+            // --- Fase 5: qué equipos emparejados están en línea ---
+            crate::equipos::actualizar();
         }
     }
 
@@ -923,6 +927,17 @@ impl Nueva {
     }
 
     fn copiar(&self) {
+        // --- Fase 5: a un equipo emparejado, con `copyza cp` aparte ---
+        let a_equipo = self
+            .destino
+            .borrow()
+            .as_ref()
+            .and_then(|d| d.to_str().map(str::to_owned))
+            .filter(|d| crate::equipos::es_de_equipo(d));
+        if let Some(d) = a_equipo {
+            self.copiar_a_equipo(&d);
+            return;
+        }
         let Some(p) = self.peticion(self.app.opciones_nueva()) else {
             return;
         };
@@ -931,6 +946,49 @@ impl Nueva {
         // --- J: con el «al terminar» del perfil elegido ---
         crate::ajustes::iniciar(&self.app, p, crate::ajustes::Cual::Elegido);
         self.cerrar();
+    }
+
+    /// Copia a `copyza://equipo/…`: lo hace `copyza cp` en otro proceso y el
+    /// resultado sale en el aviso del panel (sin tarjeta en la cola).
+    fn copiar_a_equipo(&self, destino: &str) {
+        let es = matches!(self.idioma, Idioma::Es);
+        let mover = self
+            .ui
+            .upgrade()
+            .is_some_and(|u| u.global::<NuevaUi<'_>>().get_mover());
+        if mover {
+            self.avisar(if es {
+                "Mover a otro equipo aún no está disponible: cópialo y borra después."
+            } else {
+                "Moving to another computer is not available yet: copy it and delete afterwards."
+            });
+            return;
+        }
+        let origenes = self.origenes.borrow().clone();
+        if origenes.is_empty() {
+            self.avisar(if es {
+                "Falta qué copiar."
+            } else {
+                "Nothing to copy yet."
+            });
+            return;
+        }
+        let lanzada = crate::equipos::copiar(&origenes, destino, move |r| {
+            let Some(n) = actual() else { return };
+            let t = match (r, es) {
+                (Ok(resumen), true) => format!("Copiado: {resumen}"),
+                (Ok(resumen), false) => format!("Copied: {resumen}"),
+                (Err(e), true) => format!("La copia al equipo falló: {e}"),
+                (Err(e), false) => format!("The copy to the computer failed: {e}"),
+            };
+            n.avisar(&t);
+        });
+        self.avisar(&match (lanzada, es) {
+            (true, true) => format!("Copiando a {destino}… El resultado saldrá aquí."),
+            (true, false) => format!("Copying to {destino}… The result will show here."),
+            (false, true) => "Falta el programa copyza junto a la aplicación.".to_owned(),
+            (false, false) => "The copyza program is missing next to the application.".to_owned(),
+        });
     }
 
     fn vista_previa(&self) {

@@ -1404,3 +1404,103 @@ msgid "Verificación de las copias: normal"
 msgstr "Verification of the copies: normal"
 
 #. --- fin R7 ---
+
+#: ui/equipos.slint
+msgid "Cancelar el emparejamiento"
+msgstr "Cancel the pairing"
+
+#: ui/equipos.slint
+msgid "Código: {}"
+msgstr "Code: {}"
+
+#: ui/equipos.slint
+msgid "Dirección del otro equipo (opcional)"
+msgstr "Address of the other computer (optional)"
+
+#: ui/equipos.slint
+msgid "Dirección (opcional): 192.168.1.20"
+msgstr "Address (optional): 192.168.1.20"
+
+#: ui/equipos.slint
+msgid "El código es el mismo en los dos equipos: emparejar"
+msgstr "The code is the same on both computers: pair"
+
+#: ui/equipos.slint
+msgid "El código no coincide: no emparejar"
+msgstr "The code does not match: do not pair"
+
+#: ui/equipos.slint
+msgid "Emparejar"
+msgstr "Pair"
+
+#: ui/equipos.slint
+msgid "Emparejar con un equipo que espera"
+msgstr "Pair with a computer that is waiting"
+
+#: ui/equipos.slint
+msgid "En línea · {}"
+msgstr "Online · {}"
+
+#: ui/equipos.slint
+msgid "Equipo: {}"
+msgstr "Computer: {}"
+
+#: ui/equipos.slint
+msgid "Equipos emparejados"
+msgstr "Paired computers"
+
+#: ui/equipos.slint
+msgid "Es el mismo"
+msgstr "It is the same"
+
+#: ui/equipos.slint
+msgid "Esperar"
+msgstr "Wait"
+
+#: ui/equipos.slint
+msgid "Esperar a que otro equipo empareje con este"
+msgstr "Wait for another computer to pair with this one"
+
+#: ui/equipos.slint
+msgid "Este equipo: {}"
+msgstr "This computer: {}"
+
+#: ui/equipos.slint
+msgid "Falta el programa copyza junto a la aplicación: sin él no se puede emparejar ni copiar a otros equipos."
+msgstr "The copyza program is missing next to the application: without it you cannot pair or copy to other computers."
+
+#: ui/equipos.slint
+msgid "No coincide"
+msgstr "It does not match"
+
+#: ui/equipos.slint
+msgid "No se ve en la red · {}"
+msgstr "Not seen on the network · {}"
+
+#: ui/equipos.slint
+msgid "No se ve en la red ahora"
+msgstr "Not seen on the network right now"
+
+#: ui/equipos.slint
+msgid "Olvidar"
+msgstr "Forget"
+
+#: ui/equipos.slint
+msgid "Olvidar el equipo {}"
+msgstr "Forget the computer {}"
+
+#: ui/equipos.slint
+msgid "Para emparejar, pulsa «Esperar» en un equipo y «Emparejar» en el otro (con la dirección del primero si no lo encuentra solo). Los dos enseñarán un código de 6 cifras: confírmalo solo si es el mismo."
+msgstr "To pair, press “Wait” on one computer and “Pair” on the other (with the address of the first one if it does not find it on its own). Both will show a 6-digit code: confirm it only if it is the same."
+
+#: ui/equipos.slint
+msgid "Sin equipos emparejados."
+msgstr "No paired computers."
+
+#: ui/ajustes.slint
+msgid "Equipos"
+msgstr "Computers"
+
+#: ui/ajustes.slint
+msgid "Equipos de la red de casa emparejados con este: salen como destinos en la nueva copia. Cada uno reconoce al otro por su clave; nadie más puede conectarse. El que recibe tiene que tener «copyza agent --escuchar» en marcha."
+msgstr "Computers on the home network paired with this one: they show up as destinations in the new copy. Each one recognizes the other by its key; nobody else can connect. The receiving one must have “copyza agent --escuchar” running."

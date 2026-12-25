@@ -487,6 +487,8 @@ fn todo_lo_interactivo_de_los_ajustes_tiene_nombre() {
         "Perfiles",
         "Destinos favoritos",
         "Registro de copias",
+        // --- Fase 5 ---
+        "Equipos",
     ] {
         seccion(&v, s);
         if s == "Perfiles" {

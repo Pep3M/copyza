@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Equipos emparejados (fase5 §13): en la nueva copia, los que están en línea
+// salen como destinos junto a los favoritos (`EquiposNueva`); en Ajustes, la
+// sección «Equipos» empareja, enseña y olvida (`SeccionEquipos`). Los datos
+// y las órdenes van por el global `EquiposUi`, que conecta src/equipos.rs
+// hablando con `copyza equipos` (la red no entra en este proceso).
+
+import { Tema, Boton, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+import { Ficha } from "destinos.slint";
+import { CampoAjuste } from "perfiles.slint";
+
+export struct EquipoUi {
+    nombre: string,
+    // Huella corta y última dirección conocida.
+    detalle: string,
+    // 1 en línea, 0 no visto, -1 no se sabe (sin mDNS).
+    en-linea: int,
+}
+
+export global EquiposUi {
+    // `false` si no está el programa `copyza` junto a la aplicación.
+    in property <bool> disponible: false;
+    in property <[EquipoUi]> equipos;
+    // Este equipo: «nombre (a1b2-c3d4-…)».
+    in property <string> este;
+    in property <bool> buscando: false;
+    // Emparejar: 0 nada, 1 esperando a otro, 2 buscando a uno que espera,
+    // 3 código que comparar, 4 emparejado, 5 fallido.
+    in property <int> estado: 0;
+    in property <string> codigo;
+    in property <string> mensaje;
+    in-out property <string> direccion;
+    callback actualizar();
+    callback esperar();
+    callback iniciar(string);
+    callback confirmar(bool);
+    callback cancelar();
+    callback olvidar(int);
+    // Copiar a este equipo: pone `copyza://nombre/` de destino.
+    callback usar(string);
+}
+
+// Los equipos en línea, bajo el destino de la nueva copia.
+export component EquiposNueva {
+    in property <string> destino;
+
+    if EquiposUi.disponible && EquiposUi.equipos.length > 0: FlexboxLayout {
+        spacing: Tema.e1;
+        accessible-role: list;
+        accessible-label: @tr("Equipos emparejados");
+        for e in EquiposUi.equipos: Ficha {
+            texto: "⇄ " + e.nombre;
+            nombre: @tr("Equipo: {}", e.nombre);
+            descripcion: e.en-linea == 0 ? @tr("No se ve en la red ahora") : e.detalle;
+            elegida: root.destino == "copyza://" + e.nombre + "/";
+            habilitada: e.en-linea != 0;
+            pulsado => { EquiposUi.usar(e.nombre); }
+        }
+    }
+}
+
+component FilaEquipo {
+    in property <EquipoUi> e;
+    callback olvidar();
+
+    accessible-role: list-item;
+    accessible-label: e.nombre;
+    accessible-description: e.detalle;
+
+    Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.fondo;
+        border-width: 1px;
+        border-color: Tema.borde;
+        HorizontalLayout {
+            padding: Tema.e2;
+            spacing: Tema.e2;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                alignment: center;
+                Text {
+                    text: root.e.nombre;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    font-weight: Tema.peso-semi;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+                Text {
+                    text: root.e.en-linea == 1 ? @tr("En línea · {}", root.e.detalle)
+                        : root.e.en-linea == 0 ? @tr("No se ve en la red · {}", root.e.detalle)
+                        : root.e.detalle;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+            Boton {
+                texto: @tr("Olvidar");
+                nombre: @tr("Olvidar el equipo {}", root.e.nombre);
+                pulsado => { root.olvidar(); }
+            }
+        }
+    }
+}
+
+// La sección «Equipos» de los ajustes.
+export component SeccionEquipos {
+    VerticalLayout {
+        spacing: Tema.e2;
+        if !EquiposUi.disponible: AvisoEnLinea {
+            tipo: TipoAvisoUi.aviso;
+            texto: @tr("Falta el programa copyza junto a la aplicación: sin él no se puede emparejar ni copiar a otros equipos.");
+        }
+        if EquiposUi.disponible && EquiposUi.este != "": Text {
+            text: @tr("Este equipo: {}", EquiposUi.este);
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        if EquiposUi.disponible && EquiposUi.equipos.length == 0: Text {
+            text: @tr("Sin equipos emparejados.");
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        for e[i] in EquiposUi.equipos: FilaEquipo {
+            e: e;
+            olvidar => { EquiposUi.olvidar(i); }
+        }
+
+        // --- Emparejar ---
+        if EquiposUi.disponible && (EquiposUi.estado == 0 || EquiposUi.estado >= 4): VerticalLayout {
+            spacing: Tema.e2;
+            if EquiposUi.mensaje != "": AvisoEnLinea {
+                tipo: EquiposUi.estado == 5 ? TipoAvisoUi.error : TipoAvisoUi.informacion;
+                texto: EquiposUi.mensaje;
+            }
+            Text {
+                text: @tr("Para emparejar, pulsa «Esperar» en un equipo y «Emparejar» en el otro (con la dirección del primero si no lo encuentra solo). Los dos enseñarán un código de 6 cifras: confírmalo solo si es el mismo.");
+                color: Tema.texto-secundario;
+                font-family: Tema.familia;
+                font-size: Tema.texto-pequeno;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            HorizontalLayout {
+                spacing: Tema.e2;
+                CampoAjuste {
+                    nombre: @tr("Dirección del otro equipo (opcional)");
+                    indicacion: @tr("Dirección (opcional): 192.168.1.20");
+                    texto <=> EquiposUi.direccion;
+                }
+                Boton {
+                    texto: @tr("Emparejar");
+                    nombre: @tr("Emparejar con un equipo que espera");
+                    principal: true;
+                    pulsado => { EquiposUi.iniciar(EquiposUi.direccion); }
+                }
+                Boton {
+                    texto: @tr("Esperar");
+                    nombre: @tr("Esperar a que otro equipo empareje con este");
+                    pulsado => { EquiposUi.esperar(); }
+                }
+            }
+        }
+        if EquiposUi.estado == 1 || EquiposUi.estado == 2: HorizontalLayout {
+            spacing: Tema.e2;
+            Text {
+                text: EquiposUi.mensaje;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                wrap: word-wrap;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            Boton {
+                texto: @tr("Cancelar");
+                nombre: @tr("Cancelar el emparejamiento");
+                pulsado => { EquiposUi.cancelar(); }
+            }
+        }
+        if EquiposUi.estado == 3: VerticalLayout {
+            spacing: Tema.e2;
+            Text {
+                text: EquiposUi.mensaje;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: Tema.texto-normal;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            Text {
+                text: EquiposUi.codigo;
+                color: Tema.texto;
+                font-family: Tema.familia;
+                font-size: 28px;
+                font-weight: Tema.peso-semi;
+                horizontal-alignment: center;
+                accessible-role: text;
+                accessible-label: @tr("Código: {}", EquiposUi.codigo);
+            }
+            HorizontalLayout {
+                spacing: Tema.e2;
+                alignment: end;
+                Boton {
+                    texto: @tr("No coincide");
+                    nombre: @tr("El código no coincide: no emparejar");
+                    pulsado => { EquiposUi.confirmar(false); }
+                }
+                Boton {
+                    texto: @tr("Es el mismo");
+                    nombre: @tr("El código es el mismo en los dos equipos: emparejar");
+                    principal: true;
+                    pulsado => { EquiposUi.confirmar(true); }
+                }
+            }
+        }
+    }
+}

@@ -447,6 +447,8 @@ impl App {
             .clone()
             .unwrap_or_else(crate::entrada::con_rfd);
         crate::entrada::conectar(ui, app.clone(), elegir);
+        // --- Fase 5: equipos emparejados ---
+        crate::equipos::conectar(ui, app.idioma());
         // --- G: bandeja, notificaciones e instancia única ---
         // (`conectar_escritorio`, aparte: los tests que no lo piden no lo tienen)
         // --- H: al terminar ---
@@ -782,6 +784,8 @@ impl App {
     pub fn cerrar(&self) {
         // --- F: la vista previa en marcha se para ---
         crate::entrada::cerrar();
+        // --- Fase 5: un emparejamiento a medias se cancela ---
+        crate::equipos::cerrar();
         let c = self.compartido();
         for m in bloquear(&c.mandos).values() {
             // Falla si la tarea ya terminó: no hay nada que cancelar.

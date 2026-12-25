@@ -598,3 +598,43 @@ for conj in pequenos codigo; do
 done
 # Grandes: lo mismo con $C/grandes/registros.log $C/grandes/pelicula.mkv
 ```
+
+## Copia por red (Fase 5, segunda mitad)
+
+### Linux: portátil de desarrollo, dos «equipos» por QUIC en el bucle local (2026-12-25)
+
+Dos equipos en el mismo portátil, cada uno con su HOME y su `XDG_CONFIG_HOME` temporales y emparejados (huellas fijadas en `equipos.json`): `copyza agent --escuchar 0 --direccion 127.0.0.1 --carpeta …` en uno y `copyza cp --compresion no --flujos N ORIGEN copyza://a@127.0.0.1:PUERTO/` en el otro. Sin mDNS (`COPYZA_SIN_MDNS=1`), sin puertos fuera de 127.0.0.1. Mide QUIC (TLS 1.3, ring) más el protocolo y la recepción completa (temporal, `syncfs`, relectura sin caché y BLAKE3, renombrado, diario), no una red de verdad. Corpus con la caché caliente, destino vacío en el mismo Btrfs. Binario release de la rama `fase5b`. Carga de 1 min entre 3 y 5,7 por otros agentes: los grandes se repitieron tres veces y varían mucho (el disco manda); se da la mediana y el intervalo. «Tuberías» es la misma copia por `--agente-local` (la de la primera mitad), medida a la vez.
+
+| Conjunto | QUIC, 1 flujo de datos | QUIC, 4 flujos | QUIC, 8 flujos | QUIC, 4 flujos y zstd | Tuberías (1 flujo) |
+|---|---|---|---|---|---|
+| `pequenos` (100 000 ficheros, 475 MB) | 13,5 s | **11,1 s** (9 000 ficheros/s) | 11,8 s | 19,5 s (307 MB por la red) | 14,0 s |
+| `codigo` (35 000 ficheros, 344 MB) | 5,1 s | **4,9 s** | 5,0 s | 4,9 s (126 MB por la red) | 6,5 s |
+| `registros.log` + `pelicula.mkv` (2 GiB) | 10,1 s, 214 MB/s (9,0-15,3) | **9,6 s, 225 MB/s** (9,5-14,9) | 10,0 s (una vez) | 9,8 s (1,4 GB por la red) | 12,8 s (10,3-22,9) |
+
+Qué dicen:
+
+- **El techo de 148 MB/s de la primera mitad se pasa**: con QUIC los datos van por flujos propios, con un hilo de recepción por flujo y otro para el control, así que incluso con un flujo de datos recibir, escribir y hashear ya no comparten hilo con el manifiesto y las confirmaciones. Con los dos ficheros grandes, 214-240 MB/s; lo que limita ahora es el disco (escribir 2 GiB, sincronizar y releer sin caché en el mismo Btrfs que se lee): 4 flujos no dan más porque solo hay dos ficheros (cada fichero va entero por un flujo, fase5 §11) y el disco ya está lleno.
+- **Ficheros pequeños**: 4 flujos reparten los paquetes y bajan de 13,5 a 11,1 s; 8 no mejoran (el receptor ya agrupa con `syncfs` y el cuello es el sistema de ficheros). QUIC con cifrado va igual o mejor que las tuberías sin cifrar.
+- **zstd** sigue sin compensar en local con `pequenos` (el bucle local es gratis) y empata con `codigo` mandando 2,7× menos: en una wifi es donde gana.
+- **Cifrado**: TLS 1.3 con AES-GCM de ring no se nota a estas velocidades (el reactor de QUIC es un hilo y no llegó a ser el cuello).
+
+**Entre dos equipos de verdad: no medido aquí** (no hay un segundo equipo ni se usa la red de casa). El protocolo de la medida es el caso 10 de [protocolo.md](benchmarks/protocolo.md#10-equipos-emparejados-fase-5-pruebas-a-mano).
+
+#### Guion de la medida (QUIC)
+
+```sh
+B=target/release/copyza; C=~/copyza-bench/corpus
+T=$(mktemp -d -p ~/copyza-bench tmp-f5b.XXXX); D=$T/compartida; mkdir -p $D
+export COPYZA_SIN_MDNS=1
+en() { local n=$1; shift; HOME=$T/$n XDG_CONFIG_HOME=$T/$n/config XDG_STATE_HOME=$T/$n/estado "$@"; }
+# Dos equipos emparejados a mano: cada uno crea su identidad (copyza agent la crea al
+# arrancar; aquí, con un emparejamiento por 127.0.0.1) y fija la huella del otro.
+en a $B equipos emparejar --esperar --direccion 127.0.0.1 --puerto 47018 &   # confirmar con «s»
+en b $B equipos emparejar 127.0.0.1:47018                                    # ídem
+en a $B agent --escuchar 47017 --direccion 127.0.0.1 --carpeta $D &
+for f in 1 4 8; do
+  rm -rf $D/*; time en b $B cp --compresion no --flujos $f $C/pequenos copyza://a@127.0.0.1:47017/
+done
+rm -rf $D/*; time en b $B cp --flujos 4 $C/pequenos copyza://a@127.0.0.1:47017/   # con zstd
+# Lo mismo con codigo y con grandes/registros.log grandes/pelicula.mkv. Al acabar: kill %2; rm -rf $T
+```

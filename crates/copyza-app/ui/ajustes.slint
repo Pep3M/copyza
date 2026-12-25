@@ -14,6 +14,8 @@ import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/
 import { ScrollView } from "std-widgets.slint";
 import { Ficha, DestinosUi } from "destinos.slint";
 import { EditorPerfiles, CampoAjuste } from "perfiles.slint";
+// --- Fase 5: equipos emparejados ---
+import { SeccionEquipos, EquiposUi } from "equipos.slint";
 
 export global AjustesUi {
     in-out property <bool> abierto: false;
@@ -353,7 +355,7 @@ export component PanelAjustes {
     accessible-label: @tr("Ajustes");
 
     // --- R7 ---
-    property <int> secciones: 6;
+    property <int> secciones: 7;
     function ir-a(n: int) {
         AjustesUi.seccion = Math.mod(n + root.secciones, root.secciones);
     }
@@ -465,6 +467,15 @@ export component PanelAjustes {
                         activa: AjustesUi.seccion == 5;
                         pulsada => { root.ir-a(5); }
                         vecina(p) => { root.ir-a(5 + p); }
+                    }
+                    // --- Fase 5: equipos emparejados ---
+                    BotonSeccion {
+                        texto: @tr("Equipos");
+                        indice: 6;
+                        cuenta: root.secciones;
+                        activa: AjustesUi.seccion == 6;
+                        pulsada => { root.ir-a(6); EquiposUi.actualizar(); }
+                        vecina(p) => { root.ir-a(6 + p); }
                     }
                 }
 
@@ -839,6 +850,16 @@ export component PanelAjustes {
                                     cambiado => { AjustesUi.cambiado(); }
                                 }
                             }
+                        }
+
+                        // --- Fase 5: equipos emparejados ---
+                        if AjustesUi.seccion == 6: VerticalLayout {
+                            spacing: Tema.e2;
+                            CabeceraSeccion {
+                                titulo: @tr("Equipos");
+                                intro: @tr("Equipos de la red de casa emparejados con este: salen como destinos en la nueva copia. Cada uno reconoce al otro por su clave; nadie más puede conectarse. El que recibe tiene que tener «copyza agent --escuchar» en marcha.");
+                            }
+                            SeccionEquipos { }
                         }
                     }
                 }

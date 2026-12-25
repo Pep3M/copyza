@@ -16,6 +16,8 @@ import { ListView } from "std-widgets.slint";
 // --- J: destinos favoritos y recientes, y perfil ---
 import { DestinosNueva } from "destinos.slint";
 import { ElegirPerfil, PerfilesUi } from "perfiles.slint";
+// --- Fase 5: equipos emparejados como destinos ---
+import { EquiposNueva } from "equipos.slint";
 
 export struct OrigenUi {
     nombre: string,
@@ -397,6 +399,8 @@ export component PanelNuevaCopia {
             }
             // --- J: destinos favoritos y recientes, y perfil ---
             DestinosNueva { destino: NuevaUi.destino; }
+            // --- Fase 5: equipos emparejados ---
+            EquiposNueva { destino: NuevaUi.destino; }
             if PerfilesUi.perfiles.length > 0: ElegirPerfil { }
             // --- fin J ---
 

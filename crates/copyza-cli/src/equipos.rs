@@ -123,7 +123,9 @@ pub fn ejecutar(a: ArgsEquipos) -> u8 {
 }
 
 fn lista(a: &ArgsLista) -> Result<u8, ErrorRed> {
-    let (c, id) = identidad()?;
+    // Sin crear la identidad: listar no deja nada escrito.
+    let c = carpeta()?;
+    let huella = Identidad::cargar(&c)?.map(|i| i.huella());
     let eq = Equipos::cargar(&c)?;
     let vistos = if a.en_linea && !descubrir::apagado() {
         Some(descubrir::buscar(BUSQUEDA).unwrap_or_default())
@@ -143,7 +145,7 @@ fn lista(a: &ArgsLista) -> Result<u8, ErrorRed> {
             serde_json::json!({
                 "este": true,
                 "nombre": eq.nombre_propio(),
-                "huella": huella_hex(&id.huella()),
+                "huella": huella.as_ref().map(huella_hex),
                 "puerto": eq.puerto_propio(),
             })
         );
@@ -163,9 +165,12 @@ fn lista(a: &ArgsLista) -> Result<u8, ErrorRed> {
     }
     let _ = writeln!(
         out,
-        "Este equipo: {} ({})",
+        "Este equipo: {}{}",
         eq.nombre_propio(),
-        huella_corta(&id.huella())
+        huella
+            .as_ref()
+            .map(|h| format!(" ({})", huella_corta(h)))
+            .unwrap_or_default()
     );
     if eq.equipos.is_empty() {
         let _ = writeln!(

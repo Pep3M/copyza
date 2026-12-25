@@ -3,9 +3,9 @@
 Copiar entre los equipos de casa (portátil, sobremesa, NAS, un servidor) sin pasar por una carpeta compartida, con la misma garantía que en local: lo que aparece con su nombre en el destino está entero y verificado con BLAKE3. Esta fase llega en dos mitades:
 
 - **Primera mitad (hecha)**: el agente `copyza agent` por stdio con destinos SSH como rsync, el protocolo, el empaquetado de ficheros pequeños, la compresión zstd con salto por tipo, la deduplicación por hash y la reanudación por trozo.
-- **Segunda mitad (diseñada aquí, §10-§13)**: delta por trozos definidos por el contenido, QUIC nativo con varios flujos, descubrimiento mDNS con emparejamiento por código y clave fijada, y los equipos emparejados como destinos en la interfaz.
+- **Segunda mitad (hecha, §10-§13)**: delta por trozos definidos por el contenido, QUIC nativo con varios flujos, descubrimiento mDNS con emparejamiento por código y clave fijada, y los equipos emparejados como destinos en la interfaz. Lo que se cambió respecto al diseño previo, con sus razones, está en cada sección; lo que falta, en §14.
 
-Código: `crates/copyza-net` y `crates/copyza-cli/src/remoto.rs`. Pruebas: `crates/copyza-net/tests/red.rs` (en memoria) y `crates/copyza-cli/tests/red.rs` (el agente de verdad por tuberías).
+Código: `crates/copyza-net`, `crates/copyza-cli/src/remoto.rs` y `crates/copyza-cli/src/equipos.rs`. Pruebas: `crates/copyza-net/tests/red.rs`, `delta_y_flujos.rs` (en memoria) y `quic.rs` (por 127.0.0.1), y `crates/copyza-cli/tests/red.rs` (el agente de verdad por tuberías) y `equipos.rs` (dos equipos emparejados por QUIC).
 
 ## 1. Uso
 
@@ -49,7 +49,9 @@ copyza cp (cliente)                                  otro equipo
 | `diario_red` | Diario del receptor en redb para reanudar (§7). |
 | `rutas` | Rutas en el protocolo, validación contra rutas maliciosas y especificaciones `usuario@host:ruta`. |
 
-**Sin async ni tokio.** El motor es de hilos bloqueantes (decidido en la Fase 2) y el transporte también: una tubería o un socket bloqueante en su hilo da el mismo rendimiento con un orden de magnitud menos de dependencias. QUIC (§11) traerá su propio bucle de eventos en un hilo y presentará cada flujo como un `Read`/`Write` bloqueante, así que el resto no cambia.
+**Sin async fuera de QUIC.** El motor es de hilos bloqueantes (decidido en la Fase 2) y el transporte también: una tubería o un socket bloqueante en su hilo da el mismo rendimiento con un orden de magnitud menos de dependencias. QUIC (§11) trae su propio bucle de eventos (tokio) en un hilo y presenta cada flujo como un `Read`/`Write` bloqueante, así que el resto no cambia.
+
+Módulos de la segunda mitad: `cdc` (trozos por contenido, §10), `quic` (transporte QUIC y verificación por huella, §11), `equipos` (identidad y `equipos.json`, §12.2), `emparejar` (§12.3) y `descubrir` (mDNS, §12.5).
 
 **Origen o destino remoto, mismo código.** El agente puede ser receptor (`cp local remoto`) o emisor (`cp remoto local`); el cliente hace el papel contrario. `ABRIR` dice qué papel toca.
 
@@ -85,7 +87,7 @@ Se miró qué había en el árbol de dependencias: **serde_json** (texto: un man
 ### 4.3 Versión y capacidades
 
 - `SALUDO { version_min, version_max, capacidades: u64, programa }`. Cada lado manda el suyo nada más abrir; se usa la versión más alta común y la **intersección** de capacidades. Sin versión común, los dos cierran con `VersionIncompatible` («actualiza copyza en los dos equipos»).
-- Capacidades de la versión 1: `ZSTD`, `DEDUPLICACION`, `REANUDACION`, `PAQUETES`. Reservadas para lo que viene: `DELTA` (§10), `VARIOS_FLUJOS` (§11), `DICCIONARIOS` (Fase 6). Un lado que no conoce un bit no lo anuncia, así que lo nuevo se activa solo cuando los dos lo entienden, sin subir la versión.
+- Capacidades de la versión 1: `ZSTD`, `DEDUPLICACION`, `REANUDACION`, `PAQUETES`, `DELTA` (§10) y `VARIOS_FLUJOS` (§11; solo se anuncia si el transporte tiene varios flujos, es decir, QUIC). Reservada: `DICCIONARIOS` (Fase 6). Un lado que no conoce un bit no lo anuncia, así que lo nuevo se activa solo cuando los dos lo entienden, sin subir la versión.
 - **Tipos de mensaje desconocidos**: de `0x80` en adelante son opcionales y se ignoran; por debajo, error de protocolo. Así se pueden añadir mensajes informativos (métricas para la Fase 6) sin romper a nadie.
 - La **versión** solo sube si cambia el significado de algo que ya existe.
 
@@ -96,9 +98,12 @@ Se miró qué había en el árbol de dependencias: **serde_json** (texto: un man
 | 0x01 | `SALUDO` | ambos | versión mín/máx, capacidades, programa |
 | 0x02 | `ABRIR` | cliente → agente | id de la transferencia y papel del agente: receptor (destino, nº de orígenes, «dentro», opciones de escritura) o emisor (orígenes, compresión, enlaces) |
 | 0x03 | `LISTO` | agente → cliente | vacío (o `ERROR`: origen que no existe, destino imposible) |
+| 0x04 | `FLUJO` | cliente → agente | índice del flujo de datos (1..N), primero de cada flujo extra (§11) |
 | 0x10 | `MANIFIESTO` | E → R | hasta 1000 entradas: id, ruta, tamaño, fecha (s, ns), permisos, clase (fichero con BLAKE3, carpeta, enlace con objetivo) |
 | 0x11 | `FIN_MANIFIESTO` | E → R, y R → E de eco | vacío. El eco dice «todas las respuestas ya salieron» |
 | 0x12 | `RESPUESTA` | R → E | por entrada: `Datos { desde }`, `Nada { ya_esta \| creada \| saltada \| copiada_en_destino }`, `Duplicado { de }` o `Fallida { mensaje }` |
+| 0x13 | `FIRMA` | E → R | trozos del fichero `(longitud, huella de 16 bytes)` para el delta (§10) |
+| 0x14 | `PIDE` | R → E | rangos que faltan para el delta, o «todo» (§10) |
 | 0x20 | `DATOS` | E → R | piezas `(id, desplazamiento, longitud)`, compresión, longitud sin comprimir, cuerpo |
 | 0x21 | `FIN_DATOS` | E → R | vacío: no habrá más datos |
 | 0x22 | `ABANDONO` | E → R | id y motivo: el emisor no puede enviar algo pedido (no se puede leer, cambió de tamaño). Va en orden con los datos |
@@ -197,47 +202,130 @@ Lo que se pide: si se corta la conexión, al relanzar no se reenvía lo confirma
 - **Errores de un fichero** (no se puede leer, no cabe, nombre inválido en el destino, verificación fallida dos veces) van en `CONFIRMACION` o `RESPUESTA`, no paran la copia y salen en el informe con su ruta. **Errores de la conexión** (corte, trama dañada, versión, protocolo) la paran; los de corte y trama son reanudables.
 - Pruebas (`crates/copyza-net/tests/red.rs`): copia completa idéntica y sin temporales; la segunda vez no viaja nada; compresión y salto por extensión; deduplicación en la transferencia y contra el destino; conflictos; **corte** a los 40 B, 3 KB, 200 KB, 3, 13 y 23 MiB (nada a medias con nombre final, y al relanzar `datos enviados + reutilizado = total` y lo recibido del grande no se reenvía); **trama dañada** en cinco posiciones (el agente da `TramaDanada`, nada malo en el destino, y relanzar termina); **versión incompatible**; rutas maliciosas (`../`, absolutas, `a//b`); un «agente» que escribe texto; origen remoto y origen remoto inexistente. En la CLI (`crates/copyza-cli/tests/red.rs`), con el agente de verdad por tuberías: ida, vuelta, fichero como destino y **corte real** de la conexión con relanzamiento (la característica `pruebas` de copyza-net hace que `COPYZA_RED_CORTE=<bytes>` corte la escritura del cliente; no existe en el binario publicado).
 
-## 10. Segunda mitad: delta por trozos definidos por el contenido
+## 10. Delta por trozos definidos por el contenido (hecho)
 
-Para ficheros **modificados** (el destino tiene una versión anterior con la misma ruta y distinto hash): enviar solo lo que cambió, como rsync pero sin su coste de CPU en ficheros enormes.
+Para ficheros **modificados** (el destino tiene una versión anterior con la misma ruta y otro hash): enviar solo lo que cambió, como rsync, pero con trozos definidos por el contenido.
 
-- **Trozos definidos por el contenido** (FastCDC, Gear hash): cortes donde el hash rodante cumple una máscara; tamaño medio 64 KiB, mínimo 16 KiB, máximo 256 KiB. Una inserción al principio solo cambia uno o dos trozos (con bloques fijos cambiarían todos). Implementación propia (~150 líneas) o el crate `fastcdc` (MIT) si pasa cargo-deny; el Gear hash es una tabla de 256 u64 y un desplazamiento.
+- **FastCDC propio** (`cdc.rs`, ~150 líneas, sin dependencia nueva): Gear hash con una tabla de 256 u64 generada con splitmix64 (semilla fija `0x636f_7079_7a61`; un test fija dos valores para que nunca cambie, porque los dos lados tienen que cortar igual), máscara «pequeña» antes de 64 KiB y «grande» después (normalización de FastCDC). Mínimo 16 KiB, medio 64 KiB, máximo 256 KiB. Cada trozo se identifica por su BLAKE3 truncado a 16 bytes. Probado: una inserción al principio cambia como mucho dos trozos. El crate `fastcdc` no aportaba nada que compensara una dependencia.
 - **Protocolo** (capacidad `DELTA`, sin subir la versión):
-  1. En `RESPUESTA`, una variante nueva `Delta { base }`: «tengo una versión anterior; manda tu lista de trozos».
-  2. Mensaje `FIRMA` (E → R): la lista de trozos del origen `(longitud, BLAKE3 truncado a 16 bytes)`. Para 10 GiB son ~160 000 trozos y 3 MiB: el 0,03 %.
-  3. Mensaje `PIDE` (R → E): los índices que el receptor no encuentra en la versión que tiene (la trocea él con el mismo algoritmo y busca por hash).
-  4. `DATOS` con piezas de esos trozos; el receptor monta el temporal copiando de la versión anterior (`copy_file_range`/clonado de rangos si el sistema lo permite) y escribiendo lo nuevo. La verificación final con el BLAKE3 entero no cambia.
-- **Cuándo**: solo con un destino distinto de ≥ 1 MiB; si más de la mitad de los trozos cambian, se manda entero (el receptor lo decide al ver la firma y responde con todos los índices).
-- **Coste**: trocear lee el fichero en los dos lados; con BLAKE3 y Gear a varios GB/s es menos que la red. Las firmas se guardan en la caché de huellas de la Fase 6 por `(ruta, tamaño, fecha)`.
+  1. `RESPUESTA` con `Necesita::Delta` (código 4): «tengo una versión anterior; manda tus trozos».
+  2. `FIRMA` (0x13, E → R) por el flujo de control: `(longitud, huella de 16 bytes)` de cada trozo, en partes de hasta 100 000 trozos; la última lleva `ultima = 1`. Para 10 GiB son ~160 000 trozos y 3 MiB: el 0,03 %.
+  3. El receptor trocea su versión, busca cada trozo por huella y arma un **plan**: segmentos que salen de la versión anterior (desplazamiento en ella) y segmentos que hay que recibir. Responde `PIDE` (0x14, R → E) con los rangos que faltan, ordenados y sin solaparse; `todo = 1` si conviene recibir el fichero entero.
+  4. El emisor valida los rangos (ordenados, dentro del tamaño, como mucho 2²⁰) y envía esas piezas en `DATOS` como cualquier otro trozo. El receptor monta el temporal en orden: copia de la versión anterior lo que tiene (`rellenar`) y escribe lo recibido. **La verificación final no cambia**: BLAKE3 del temporal entero contra el del manifiesto y, si falla, se pide el fichero entero (reintento normal).
+- **Cuándo**: destino existente de ≥ 1 MiB y distinto. Si lo que hay que recibir supera la mitad del fichero, `todo` (el plan no compensa). Si no falta nada (otra disposición de los mismos trozos), el fichero se monta sin datos de la red.
+- **`--si-existe ambos`**: el destino nuevo es `nombre (2)`, pero la base del delta es el fichero original. **`--si-existe saltar`** nunca llega aquí (no se escribe).
+- **Coste**: trocear lee el fichero en los dos lados (a varios GB/s con la caché caliente). La caché de firmas por `(ruta, tamaño, fecha)` queda para la Fase 6.
+- El informe cuenta `bytes_delta` («no reenviado: ya estaba en la versión anterior»).
+- Pruebas (`tests/delta_y_flujos.rs`): inserción y cambio en medio de 8 MiB (llega < 10 % y el resultado es idéntico, con 1 y con 3 flujos), todo cambiado (se envía entero), nada nuevo (se monta sin red), con `ambos`.
 
-## 11. Segunda mitad: QUIC nativo con varios flujos
+## 11. QUIC nativo con varios flujos (hecho)
 
-- **Crate**: `quinn` (MIT/Apache) con `rustls` y el proveedor de cripto `ring` o `aws-lc-rs` (el que menos pese en la comparación de tamaño). Quinn necesita tokio: va **dentro de copyza-net en un hilo propio** con un runtime `current_thread`, y cada flujo se expone como `Read`/`Write` bloqueantes con canales acotados (un `Transporte` más). El motor y el resto del protocolo siguen sin async.
-- **Por qué QUIC**: cifrado, varios flujos sin bloqueo en cabeza de cola (un trozo perdido en wifi no para los demás), control de congestión moderno (BBR en quinn) y migración de conexión (el portátil cambia de wifi y la conexión sigue).
-- **Varios flujos** (capacidad `VARIOS_FLUJOS`): el flujo 0 es el de control (saludo, manifiesto, respuestas, confirmaciones); los datos van por N flujos (4 por defecto; la Fase 6 lo ajusta). El escritor del emisor reparte las unidades entre flujos; los trozos de un mismo fichero van siempre por el mismo flujo (el receptor los necesita en orden para la reanudación por prefijo), y los ficheros se reparten por id. El receptor tiene un hilo lector por flujo que entrega al hilo principal.
-- **Puerto**: UDP 47017 por defecto (configurable). Si el cortafuegos lo bloquea, se recurre a SSH si está configurado.
-- El trait `Transporte` ya tiene `abrir_flujo()` para esto; sin QUIC devuelve `None` y todo va por el principal.
+- **Crates**: `quinn` 0.11 + `rustls` 0.23 con **ring** (no aws-lc-rs: necesita CMake y un compilador de C y pesa más; ring ya compila con `cc`), `rcgen` para el certificado y `tokio` con `rt`, `net`, `time` y `sync`. Todos MIT/Apache/ISC. **tokio solo en copyza-net y en el binario `copyza`**; copyza-app no lo enlaza (§13).
+- **Reactor** (`quic.rs`): un hilo con un runtime `current_thread` que mueve sockets, temporizadores y cifrado. Cada flujo QUIC se presenta como `Read`/`Write` bloqueante: el hilo que lee o escribe llama a `Handle::block_on`, y el reactor, que está en `Runtime::block_on`, hace avanzar la E/S. Así el emisor y el receptor no cambian. Lo que en quinn arranca tareas (`connect`, `Incoming::accept`) se hace dentro del contexto del runtime; fuera, quinn entra en pánico (lo descubrió una prueba, con un volcado: §15).
+- **Transporte**: `ConexionQuic` implementa `Transporte` con `varios_flujos() = true`, `abrir_flujo`/`aceptar_flujo` (flujos bidireccionales) y `cortador` (cierra la conexión: un escritor que falla despierta a todos los demás hilos).
+- **Varios flujos** (capacidad `VARIOS_FLUJOS`, campo `flujos` al final de `ABRIR`, hasta 16): después de `LISTO`, el cliente abre N flujos más; cada uno empieza con el preámbulo y `FLUJO` (0x04, su índice 1..N, sin repetir). El flujo 0 lleva el control (manifiesto, respuestas, firmas, confirmaciones). **Todo lo de un fichero va por el flujo `1 + id % N`** (trozos y `ABANDONO`): el receptor los necesita en orden para la reanudación por prefijo y para el plan del delta. Los paquetes de pequeños se reparten por turno. El emisor tiene un escritor por flujo; el receptor, un hilo por flujo con su propia `Escritura` (temporal, hash, descompresor) y un lector del flujo de control que entrega por un canal.
+- **Cierre ordenado** (`Transporte::despedirse`): en QUIC, cerrar la conexión descarta lo que no se haya entregado. Quien envía lo último (el receptor con `RESUMEN`, o quien manda un `ERROR`) espera hasta 5 s a que el otro, que ya lo leyó, cierre; el otro cierra en cuanto lo lee. Con tuberías no hace nada.
+- **Parámetros**: TLS 1.3 solo; ventanas de 16 MiB por flujo y 64 MiB por conexión (que un flujo no se pare esperando permiso en el bucle local o en 10 GbE); 30 s sin nada = conexión muerta; latido cada 5 s (wifi callada, NAT); como mucho 18 flujos bidireccionales y ninguno unidireccional; 16 saludos a medias como mucho en el servidor.
+- **Puerto**: UDP 47017 el agente, 47018 el emparejamiento (configurables; `puerto` en `equipos.json`).
+- **Medida** (bucle local, [benchmarks.md](../benchmarks.md#copia-por-red-fase-5-segunda-mitad)): QUIC con 4 flujos va como las tuberías o mejor; con ficheros grandes, el techo de un hilo (148 MB/s) se pasa en cuanto hay varios ficheros en flujos distintos. Un fichero solo sigue yendo por un flujo (ver §14).
 
-## 12. Segunda mitad: descubrimiento y emparejamiento
+## 12. Equipos: identidad, emparejamiento y descubrimiento (hecho)
 
-- **mDNS** con `mdns-sd` (Apache/MIT, sin dependencias de C): cada equipo con Copyza abierto (o con `copyza agent --escuchar`) anuncia `_copyza._udp.local` con su nombre, la huella de su clave y el puerto QUIC.
-- **Identidad**: cada equipo genera una vez un par de claves Ed25519 y un certificado autofirmado (`rcgen`), guardados en `<datos>/copyza/identidad` con permisos 0600 (en Windows, DPAPI).
-- **Emparejamiento con código** (como Bluetooth o LocalSend): el equipo A muestra un código de 6 dígitos; en B se escribe. Los dos hacen un intercambio con autenticación por contraseña (**SPAKE2**, crate `spake2`, BSD-3) sobre el código, que no se puede adivinar fuera de línea, y con la clave acordada se autentican las huellas de los certificados. Cada lado **fija** (pin) la huella del otro en `<config>/copyza/equipos.json`.
-- **Conexiones posteriores**: TLS mutuo en QUIC con verificación de la huella fijada (sin autoridades de certificación). Una huella distinta es un error que se enseña («la identidad de “sobremesa” cambió»), nunca se acepta sola.
-- **Permisos**: cada equipo emparejado tiene una lista de carpetas en las que puede escribir y de las que puede leer (por defecto, solo la carpeta «Recibido de Copyza»); el agente lo comprueba en `ABRIR`.
-- CLI: `copyza equipos` (listar, emparejar, olvidar) y rutas `sobremesa:Fotos` con el nombre del equipo emparejado en lugar de `host:`.
+### 12.1 Qué se protege y de quién (modelo de amenazas)
 
-## 13. Segunda mitad: equipos en la interfaz
+Se protege **la red de casa**: wifi compartida, un invitado, un aparato comprometido en la LAN, o alguien en medio (ARP, un punto de acceso falso). No se protege de quien ya controla uno de los dos equipos (puede leer la clave privada; la carpeta de configuración es del usuario y los ficheros van con 0600).
 
-Con **bocetos antes de programar** (regla del proyecto): enseñar opciones y esperar elección.
+| Amenaza | Defensa |
+|---|---|
+| Escuchar lo que se copia | QUIC es TLS 1.3 siempre. **No hay modo sin cifrar** ni opción para desactivarlo. |
+| Un aparato de la LAN que se conecta al agente y lee o escribe | El servidor **exige certificado de cliente** y solo acepta las huellas de `equipos.json` (se relee en cada saludo: olvidar vale para la siguiente conexión). Un desconocido no pasa del saludo TLS: no llega a abrir un flujo ni a enviar una trama. |
+| Suplantar a un equipo emparejado (otra máquina que se anuncia con su nombre, o la misma reinstalada) | El cliente solo acepta la huella fijada. Si cambia: «la identidad de «X» cambió: no es el equipo que se emparejó», nunca se acepta sola; se olvida y se vuelve a emparejar a propósito. |
+| Alguien en medio al emparejar | Código de 6 cifras con compromiso previo (§12.3): acertar es 1 entre un millón por intento y no se puede preparar fuera de línea. Hay que confirmarlo **en los dos** equipos. |
+| Un par emparejado (o comprometido) que pide rutas fuera de lo compartido | Rutas **confinadas a las carpetas compartidas** (§12.4): nada de `..`, rutas absolutas ni enlaces que saquen de ellas. |
+| Agotar memoria antes de autenticar | Antes de fijar la huella, tramas de **4 KiB** como mucho (el emparejamiento); el agente no lee una trama hasta pasar el TLS mutuo. 16 saludos a medias y 8 conexiones a la vez como mucho. |
+| Repetir una sesión grabada | Sin 0-RTT ni reanudación de sesiones TLS: cada conexión hace el saludo completo. |
+| Un anuncio mDNS falso | El anuncio solo dice dónde buscar. Conectar exige la huella; uno falso da, como mucho, «no responde» o «la identidad cambió». |
 
-- «Nueva copia» → selector de destino con una sección «Equipos de casa»: los emparejados (en línea/desconectado por mDNS) y «Emparejar otro…».
-- La copia por red aparece como cualquier otra tarea; en el nivel 2, el cuello de botella dice «red» y se ve el ahorro: «4,1 GB sin enviar: 3,2 por deduplicación, 0,9 por compresión».
-- Los eventos del motor (`progreso`, `fin`) se generan desde `Progreso` e `Informe` de copyza-net, para que la GUI y `--json` los consuman igual que en local.
+Lo que no cubre: la clave privada está en claro en el disco del usuario (en Windows tampoco va con DPAPI todavía: §14), y el cifrado de QUIC con ring no es poscuántico (rustls 0.23.48 marca `ring::default_provider` como obsoleto por eso; el poscuántico solo está en aws-lc-rs). Para copias entre equipos de casa se acepta; si llega a ring, se cambia sin tocar el protocolo.
 
-## 14. Lo que queda fuera de la primera mitad
+### 12.2 Identidad
+
+- Cada equipo genera una vez un par Ed25519 y un certificado autofirmado (`rcgen`), en `<config>/identidad` (formato propio: cabecera `CPZID`, clave PKCS#8 y certificado DER) con permisos 0600 y escritura atómica. `<config>` es la carpeta de `ajustes.json`: `$XDG_CONFIG_HOME/copyza` o `~/.config/copyza` en Linux, `~/Library/Application Support/Copyza` en macOS, `%APPDATA%\Copyza` en Windows.
+- **Huella** = BLAKE3 del certificado. Se enseña corta («a1b2-c3d4-e5f6-0718»).
+- `equipos.json`: el nombre de este equipo (por defecto, el del sistema), el puerto del agente, las carpetas compartidas y los emparejados (`nombre`, `huella`, última `direccion`, `emparejado`). Se guarda de forma atómica con 0600. `copyza equipos lista` no crea la identidad: solo emparejar y el agente.
+
+### 12.3 Emparejamiento con código (comparación, como Bluetooth)
+
+El diseño previo pensaba en SPAKE2 («A enseña un código, en B se escribe»). Se cambió a **comparación de código con compromiso** (lo que hacen Bluetooth LE Secure Connections o Signal con sus números de seguridad): sin una dependencia criptográfica más, con las piezas que ya da TLS, y con la misma resistencia. Las dos personas ven el mismo código en las dos pantallas y lo confirman; nadie escribe nada.
+
+```
+B (inicia)                                         A (espera, ALPN copyza-emparejar/1)
+  QUIC + TLS 1.3, certificados de los dos (aún sin fijar)
+  HOLA {nombre_B, puerto_B, C = H(n_B)}   ─────▶
+                                    ◀─────  NONCE {nombre_A, puerto_A, n_A}
+  REVELA {n_B}                      ─────▶  A comprueba H(n_B) = C
+  código = H(exportador TLS ‖ huella_A ‖ huella_B ‖ n_A ‖ n_B) mod 10⁶   («123 456»)
+  CONFIRMA {sí/no}                  ─────▶
+                                    ◀─────  CONFIRMA {sí/no}
+  Cada uno fija la huella del otro solo si los dos dijeron que sí.
+```
+
+- **Por qué el compromiso**: quien está en medio hace dos sesiones TLS (una con cada uno) con exportadores distintos. Sin `C`, podría probar claves hasta que los dos códigos coincidieran. Con `C`, B fija `n_B` antes de ver nada de A, y A manda `n_A` antes de ver `n_B`: nadie elige el código. El **exportador TLS** (RFC 5705, 32 bytes, etiqueta `EXPORTER-copyza-emparejar`) ata el código a la sesión, y las huellas, a los certificados que se van a fijar.
+- Los nonces son de 32 bytes del generador del sistema (el de ring). Tramas de 4 KiB como mucho. Confirmaciones por turnos (B primero) para que el último mensaje lo lea quien cierra.
+- La espera (`--esperar`) solo se abre a propósito, en su propio puerto y ALPN, y se cierra al terminar. El agente que atiende copias nunca acepta emparejar.
+
+### 12.4 Carpetas compartidas
+
+- El agente que escucha solo lee y escribe dentro de sus **carpetas compartidas**: las de `equipos.json` o `--carpeta` (se puede repetir); sin ninguna, `~/Copyza` (se crea). Cada una se nombra por su último componente («Fotos», «Fotos (2)»…).
+- Una ruta en `copyza://equipo/…` es `Carpeta/sub/…`; vacía, la primera carpeta. `ruta_en_raices`: rechaza `.`, `..`, NUL y `\` en Windows; nombre de carpeta desconocido = error que lista las que hay; después canonicaliza el antecesor más profundo que existe y comprueba que sigue dentro de la carpeta canonicalizada (un enlace simbólico que saque de ella se rechaza).
+- Con el destino confinado, el receptor crea él mismo las carpetas de cada fichero y rechaza componentes que sean enlaces: un emisor malicioso que manda «e → /fuera» y luego «e/x» no escribe fuera. Con el origen confinado, el emisor no sigue enlaces aunque se pida.
+- Pruebas: dentro y fuera de la carpeta, por nombre y subcarpeta, `../`, absolutas, carpeta desconocida, enlace hacia fuera (leer y escribir), emisor malicioso que crea el enlace; por QUIC y con la CLI.
+
+### 12.5 Descubrimiento (mDNS)
+
+- `mdns-sd` (Apache/MIT, sin C): el agente anuncia `_copyza._udp.local.` con su nombre, el puerto y `id` = 16 caracteres de su huella; la espera de emparejar se anuncia aparte con `emp=1`. `copyza cp … copyza://equipo/` busca 1,5 s el anuncio cuya `id` coincide con la huella fijada; si no lo ve, usa la última dirección conocida (y la recuerda cuando la ve).
+- `COPYZA_SIN_MDNS=1` o `--sin-mdns` lo apagan. **Las pruebas no usan mDNS** (no se manda multidifusión a la red de casa): el descubrimiento se prueba con anuncios simulados (`descubrir::interpretar`) y la dirección explícita `copyza://equipo@127.0.0.1:PUERTO/`. La prueba con dos equipos de verdad es el caso 10 de [protocolo.md](../benchmarks/protocolo.md#10-equipos-emparejados-fase-5-pruebas-a-mano).
+
+### 12.6 CLI
+
+```sh
+copyza equipos                                   # este equipo y los emparejados
+copyza equipos lista --en-linea                  # … y cuáles se ven en la red
+copyza equipos emparejar --esperar               # en un equipo
+copyza equipos emparejar [IP[:PUERTO]|NOMBRE]    # en el otro: los dos enseñan el código
+copyza equipos olvidar portatil
+copyza agent --escuchar [PUERTO] [--carpeta DIR]… [--direccion IP] [--sin-mdns]
+copyza cp Fotos copyza://sobremesa/              # a la carpeta compartida por defecto
+copyza cp Fotos copyza://sobremesa/Copyza/2026/  # una subcarpeta
+copyza cp copyza://sobremesa/Copyza/Fotos ~/     # desde el otro
+copyza cp --flujos 8 Fotos copyza://sobremesa@192.168.1.20/
+```
+
+- `--maquina` (emparejar) y `--json` (lista) hablan en líneas JSON para la interfaz: `{"evento":"codigo","codigo":"123 456",…}`, y la confirmación llega por la entrada estándar («s» o «n»).
+- Errores de seguridad (`ErrorRed::Seguridad`): no emparejado, identidad cambiada, rechazado. No se reintentan.
+- Pruebas: `crates/copyza-net/tests/quic.rs` (por 127.0.0.1: copia con 4 flujos; **equipo no emparejado rechazado**; **clave cambiada** rechazada; **ruta fuera de la carpeta** rechazada; el código es el mismo en los dos y fija las huellas de verdad; **código que no se confirma** en uno u otro lado no empareja a nadie; **trama de 64 KiB antes de emparejar** rechazada) y `crates/copyza-cli/tests/equipos.rs` (dos «equipos» con HOME y XDG temporales: emparejar, copiar ida y vuelta, ruta fuera, un tercero sin emparejar, un tercero con el `equipos.json` de otro, olvidar sin reiniciar el agente; y sin confirmar no se empareja).
+
+## 13. Equipos en la interfaz (hecho, mínimo)
+
+El usuario pidió no detenerse a preguntar, así que no hubo bocetos: se usaron las piezas que ya había (`Ficha` de los favoritos, `CampoAjuste`, `Boton`, `AvisoEnLinea`, las secciones de Ajustes) sin rediseñar nada.
+
+- **Nueva copia**: bajo los favoritos y recientes, una ficha «⇄ nombre» por equipo emparejado; atenuada si mDNS no lo ve ahora. Pulsarla pone `copyza://nombre/` de destino (se puede escribir una subcarpeta detrás).
+- **Ajustes → Equipos**: este equipo con su huella corta, los emparejados (en línea o no, huella, dirección, «Olvidar») y emparejar: «Esperar» en uno, «Emparejar» en el otro (con la dirección opcional), el código grande y «Es el mismo» / «No coincide».
+- **Sin tokio ni red en copyza-app**: todo pasa por el `copyza` que va junto a la aplicación (`copyza equipos … --json/--maquina` y `copyza cp`), en procesos aparte. Solo se usa el de al lado (o `COPYZA_CLI`), nunca uno cualquiera del PATH; sin él, la sección dice que falta.
+- **La copia a un equipo** la hace `copyza cp` en otro proceso; el panel dice «Copiando a …» y luego el resumen o el error. **No sale como tarjeta en la cola** ni con gráfica: para eso el motor de la ventana tendría que hablar con copyza-net (§14).
+
+## 14. Lo que queda fuera
 
 - `mv` entre equipos, `--simular`, `--manifiesto`, `--json` y `--limite` con extremos remotos.
-- Atributos extendidos, ACL y flujos alternativos en el destino remoto (sí fecha y permisos). Las fechas de las carpetas en Windows.
+- La copia a un equipo como tarea de la cola de la ventana (progreso, cancelar, reanudar desde el registro). Hoy va por `copyza cp` aparte.
+- Un fichero grande solo va por un flujo: varios ficheros grandes sí reparten, uno solo no pasa del techo de un hilo del receptor. Repartir los trozos de un fichero entre flujos exige escribir fuera de orden (ya se escribe por desplazamiento) y cambiar la reanudación por prefijo a reanudación por rangos.
+- La identidad en Windows sin DPAPI; un nombre de equipo cambiado no se propaga a los ya emparejados (hay que volver a emparejar o editar `equipos.json`).
+- La caché de firmas del delta y de huellas (Fase 6). Atributos extendidos, ACL y flujos alternativos en el destino remoto. Las fechas de las carpetas en Windows.
 - Reanudar a mitad de un fichero tras `kill -9` del agente pierde como mucho los últimos 32 MiB o 2 s de ese fichero.
-- La comparación existente en el destino se hashea en el hilo principal del receptor: con ficheros grandes ya presentes frena un poco el inicio. Pasará a los finalizadores cuando se mida que importa.
+- Si el cortafuegos bloquea UDP, no hay plan B automático por SSH: se usa `usuario@host:` a mano.
+
+## 15. Coste de las dependencias nuevas
+
+- quinn, quinn-proto, quinn-udp, rustls, ring, rcgen, tokio (rt/net/time/sync), mdns-sd, flume y sus dependencias: unas 40 crates más en Cargo.lock. Todas con licencias admitidas por `deny.toml` (MIT, Apache-2.0, ISC; ring es «Apache-2.0 AND ISC»).
+- ring compila C y ensamblador con `cc` (ya estaba en el árbol por zstd). Compilación release de copyza-cli desde limpio, con 4 trabajos: unos 3 min.
+- Un volcado de memoria (SIGABRT) durante el desarrollo: quinn entra en pánico si `connect` se llama fuera del runtime de tokio, y su `Drop` vuelve a entrar en pánico al envenenarse un mutex (pánico en un destructor = aborto). Se corrigió entrando en el runtime antes de esas llamadas; las pruebas lo cubren.
