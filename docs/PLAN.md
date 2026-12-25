@@ -108,7 +108,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Windows: menú contextual y sustitución opcional de la copia del Explorador (Ctrl+C / Ctrl+V). Hechos (verbos en HKCU sin DLL y pegado opcional con gancho de teclado fuera del Explorador), probados en la CI el registro y el portapapeles; falta la prueba a mano del Ctrl+V ([protocolo](benchmarks/protocolo.md), caso 8: I3) y el primer nivel del menú de Windows 11, que exige MSIX (Fase 7).
 - [ ] macOS: Finder Sync Extension o Servicios con «Copiar con Copyza». Servicios de Automator hechos y ejecutados en la CI; falta verlos en el menú de Finder (caso 8: I1).
 - [x] Linux: acciones para Nautilus, Dolphin, Thunar y Nemo, y apertura desde el portal de ficheros.
-- [ ] Registrar Copyza como manejador de arrastrar y soltar a su icono en cada sistema. Hecho en Linux y Windows; en macOS falta Copyza.app con el evento openURLs (Fase 7).
+- [ ] Registrar Copyza como manejador de arrastrar y soltar a su icono en cada sistema. Hecho en Linux y Windows; en macOS, Copyza.app con openURLs hecho en la Fase 7 y probado en la CI (soltar=success); falta la prueba a mano en el Dock.
 - [x] Probar desinstalación limpia, sin dejar el Explorador roto si se quita.
 
 ### Fase 5: red entre equipos de casa (6 semanas)
@@ -135,11 +135,11 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Probar el temporal sin nombre (O_TMPFILE y linkat) para pasar de unos 12 000 a 20 000 ficheros pequeños/s en Btrfs.
 
 ### Fase 7: distribución y lanzamiento (3 semanas)
-- [ ] Windows: instalador MSI o MSIX, versión portable, winget y Scoop, y firma de código.
-- [ ] macOS: DMG universal firmado y notarizado, y Homebrew cask.
-- [ ] Linux: AppImage, Flatpak (Flathub), .deb, .rpm y AUR.
-- [ ] Actualizaciones automáticas opcionales y firmadas.
-- [ ] Web del proyecto con comparativas reales y documentación de la CLI.
+- [ ] Windows: instalador MSI o MSIX, versión portable, winget y Scoop, y firma de código. MSI por usuario, zip portable y plantillas de winget y Scoop hechos y probados en release.yml; falta la firma (secretos de Azure Trusted Signing o SignPath) y MSIX.
+- [ ] macOS: DMG universal firmado y notarizado, y Homebrew cask. Copyza.app universal, DMG y cask hechos; falta la firma y la notarización (cuenta de Apple).
+- [x] Linux: AppImage, Flatpak (Flathub), .deb, .rpm y AUR. Paquetes hechos y probados en release.yml; el envío a Flathub y AUR queda para la publicación.
+- [x] Actualizaciones automáticas opcionales y firmadas (desactivadas por defecto, minisign; falta generar el par de claves, ver [fase7](diseno/fase7.md) §5.2).
+- [x] Web del proyecto con comparativas reales y documentación de la CLI (`web/`; se despliega al activar Pages y la variable `COPYZA_PAGES`).
 - [ ] Beta pública con un canal para informar de fallos.
 - [ ] Versión 1.0.
 
