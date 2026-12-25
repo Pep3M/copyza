@@ -252,6 +252,60 @@ pub fn ejecutar(
         }));
         borrar_todo(&mut fases);
 
+        // Ronda 4 (Linux, Fase 6): temporal con nombre y renombrado frente
+        // a temporal sin nombre (`O_TMPFILE`) y `linkat`, cada uno con una
+        // sincronización del volumen al final, como la agrupada.
+        #[cfg(target_os = "linux")]
+        {
+            fases.push(fase("con nombre: crear, escribir, renombrar", n, h, |i| {
+                let mut f = fs::File::create_new(tmp(i)).map_err(err)?;
+                f.write_all(&datos[i]).map_err(err)?;
+                drop(f);
+                sist.renombrar(&tmp(i), &fin(i), Reemplazo::No)
+                    .map_err(err_io)
+            }));
+            fases.push(una_vez("sincronizar el volumen (una vez)", || {
+                sist.sincronizar_volumen(&base).map_err(err_io)
+            }));
+            borrar_todo(&mut fases);
+            fases.push(fase("sin nombre: O_TMPFILE, escribir, linkat", n, h, |i| {
+                sin_nombre::escribir_y_enlazar(&base, &fin(i), &datos[i]).map_err(err)
+            }));
+            fases.push(una_vez("sincronizar el volumen (una vez)", || {
+                sist.sincronizar_volumen(&base).map_err(err_io)
+            }));
+            borrar_todo(&mut fases);
+            // Como lo haría el motor con la sincronización agrupada: los
+            // datos son duraderos antes de que aparezca el nombre, así que
+            // el descriptor sigue abierto hasta después de sincronizar (la
+            // ronda 3 es lo mismo con nombre).
+            let _ = sin_nombre::subir_limite_descriptores();
+            let abiertos: Vec<std::sync::Mutex<Option<fs::File>>> =
+                (0..n).map(|_| std::sync::Mutex::new(None)).collect();
+            fases.push(fase("sin nombre: O_TMPFILE y escribir", n, h, |i| {
+                let f = sin_nombre::escribir(&base, &datos[i]).map_err(err)?;
+                if let Ok(mut a) = abiertos[i].lock() {
+                    *a = Some(f);
+                }
+                Ok(())
+            }));
+            fases.push(una_vez("sincronizar el volumen (una vez)", || {
+                sist.sincronizar_volumen(&base).map_err(err_io)
+            }));
+            fases.push(fase("sin nombre: linkat", n, h, |i| {
+                let f = abiertos[i]
+                    .lock()
+                    .ok()
+                    .and_then(|mut a| a.take())
+                    .ok_or("sin descriptor")?;
+                sin_nombre::enlazar(&f, &fin(i)).map_err(err)
+            }));
+            fases.push(una_vez("sincronizar el volumen (una vez)", || {
+                sist.sincronizar_volumen(&base).map_err(err_io)
+            }));
+            borrar_todo(&mut fases);
+        }
+
         writeln!(salida, "\n### {h} hilo(s)\n")?;
         writeln!(
             salida,
@@ -285,6 +339,48 @@ pub fn ejecutar(
         let _ = fs::remove_dir_all(&base);
     }
     Ok(())
+}
+
+/// Temporal sin nombre en Linux: `O_TMPFILE` en la carpeta y `linkat` por
+/// `/proc/self/fd` al nombre final (falla con `EEXIST` si ya existe, como
+/// el renombrado sin reemplazo).
+#[cfg(target_os = "linux")]
+mod sin_nombre {
+    use std::io::{self, Write};
+    use std::os::fd::AsRawFd;
+    use std::path::Path;
+
+    use rustix::fs::{AtFlags, CWD, Mode, OFlags};
+
+    pub fn escribir(carpeta: &Path, datos: &[u8]) -> io::Result<std::fs::File> {
+        let fd = rustix::fs::openat(
+            CWD,
+            carpeta,
+            OFlags::TMPFILE | OFlags::WRONLY | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o644),
+        )?;
+        let mut f = std::fs::File::from(fd);
+        f.write_all(datos)?;
+        Ok(f)
+    }
+
+    pub fn enlazar(f: &std::fs::File, fin: &Path) -> io::Result<()> {
+        let proc = format!("/proc/self/fd/{}", f.as_raw_fd());
+        rustix::fs::linkat(CWD, proc.as_str(), CWD, fin, AtFlags::SYMLINK_FOLLOW)?;
+        Ok(())
+    }
+
+    pub fn escribir_y_enlazar(carpeta: &Path, fin: &Path, datos: &[u8]) -> io::Result<()> {
+        enlazar(&escribir(carpeta, datos)?, fin)
+    }
+
+    /// Sube el límite blando de descriptores al duro (hacen falta tantos
+    /// como ficheros esperan a la sincronización).
+    pub fn subir_limite_descriptores() -> Result<(), nix::Error> {
+        use nix::sys::resource::{Resource, getrlimit, setrlimit};
+        let (_, duro) = getrlimit(Resource::RLIMIT_NOFILE)?;
+        setrlimit(Resource::RLIMIT_NOFILE, duro, duro)
+    }
 }
 
 #[cfg(test)]
