@@ -267,7 +267,7 @@ jobs:
             if ([Copyza.Iconos]::ExtractIconEx($ruta, -1, $null, $null, 0) -lt 1) { throw "$exe no lleva icono" }
             $vi = (Get-Item $ruta).VersionInfo
             if ($vi.ProductName -ne 'Copyza' -or -not $vi.LegalCopyright) { throw "$exe sin VERSIONINFO: $($vi | Out-String)" }
-            Write-Host "$exe: icono y $($vi.FileDescription) $($vi.ProductVersion)"
+            Write-Host "${exe}: icono y $($vi.FileDescription) $($vi.ProductVersion)"
           }
           $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'instalar.log' -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content instalar.log -Tail 60; throw "msiexec /i: $($p.ExitCode)" }
