@@ -247,9 +247,13 @@ fn launchd() {
         registrar(Plataforma::MacOs, &t, &e, &o).unwrap(),
         Registro::Launchd
     );
+    // Unida como en el código: en Windows (que simula macOS aquí) el texto
+    // de la orden lleva los separadores tal cual.
     let ruta = dir
         .path()
-        .join("casa/Library/LaunchAgents/org.copyza.programada.0a1b2c3d.plist");
+        .join("casa")
+        .join("Library/LaunchAgents")
+        .join("org.copyza.programada.0a1b2c3d.plist");
     let plist = std::fs::read_to_string(&ruta).unwrap();
     assert_eq!(plist, plist_launchd(&t, &e));
     assert!(plist.contains("<string>/opt/Mis Programas/copyza%1</string>"));
