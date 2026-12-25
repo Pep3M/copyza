@@ -117,11 +117,11 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Empaquetado de ficheros pequeños en flujo continuo y troceado de los grandes.
 - [x] Compresión zstd con salto por tipo de fichero y muestra de compresibilidad.
 - [x] Deduplicación: no enviar lo que el destino ya tiene por hash.
-- [ ] Delta por chunking según el contenido para ficheros modificados.
+- [x] Delta por chunking según el contenido para ficheros modificados.
 - [x] Reanudación por trozo tras cortes de wifi.
-- [ ] Transporte QUIC nativo con varios flujos.
-- [ ] Descubrimiento mDNS y emparejamiento con código y clave fijada.
-- [ ] Interfaz: los equipos emparejados aparecen como destinos.
+- [x] Transporte QUIC nativo con varios flujos.
+- [x] Descubrimiento mDNS y emparejamiento con código y clave fijada.
+- [x] Interfaz: los equipos emparejados aparecen como destinos.
 
 ### Fase 6: optimizador adaptativo (4 semanas)
 - [ ] Métricas por etapa cada 250 ms con ocupación de los buffers entre etapas.
