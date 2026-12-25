@@ -1504,6 +1504,7 @@ msgstr "Computers"
 #: ui/ajustes.slint
 msgid "Equipos de la red de casa emparejados con este: salen como destinos en la nueva copia. Cada uno reconoce al otro por su clave; nadie más puede conectarse. El que recibe tiene que tener «copyza agent --escuchar» en marcha."
 msgstr "Computers on the home network paired with this one: they show up as destinations in the new copy. Each one recognizes the other by its key; nobody else can connect. The receiving one must have “copyza agent --escuchar” running."
+
 #. --- F7: acerca de, actualizaciones e informar de un fallo ---
 #: ui/ajustes.slint
 msgid "Acerca de"
