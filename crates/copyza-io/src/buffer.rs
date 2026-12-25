@@ -1,6 +1,70 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use crate::ClaseDisco;
+
+/// Presupuesto de búferes del proceso por defecto (`docs/diseno/fase6.md`
+/// §10): lo que usa una copia grande sola (8 ejecutores y sus verificadores
+/// con bloques de 1 MiB, o 2 de 4 MiB más la relectura sin caché con
+/// bloques de 8 MiB). Con varias copias a la vez se reparte en lugar de
+/// sumarse: diez copias de la ventana caben en la meta de 80 MB.
+pub const PRESUPUESTO_BUFFERS: usize = 32 << 20;
+
+/// Bloque mínimo al que se encoge un búfer por falta de presupuesto: con
+/// menos, el número de llamadas al sistema empieza a notarse.
+pub const BLOQUE_MINIMO: usize = 256 << 10;
+
+/// Bytes en búferes vivos de todo el proceso.
+static RESERVADO: AtomicUsize = AtomicUsize::new(0);
+/// Presupuesto en vigor (ver [`fijar_presupuesto_buffers`]). En las pruebas
+/// unitarias de este crate, sin tope: corren a la vez en el mismo proceso y
+/// alguna comprueba el tamaño exacto de un búfer.
+#[cfg(not(test))]
+static PRESUPUESTO: AtomicUsize = AtomicUsize::new(PRESUPUESTO_BUFFERS);
+#[cfg(test)]
+static PRESUPUESTO: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+/// Bytes en búferes ([`BufferAlineado`]) vivos ahora en el proceso.
+pub fn memoria_en_buffers() -> usize {
+    RESERVADO.load(Ordering::Relaxed)
+}
+
+/// Cambia el presupuesto de búferes del proceso (por defecto
+/// [`PRESUPUESTO_BUFFERS`]). Es un tope blando: nadie espera por él, pero
+/// pasado el tope los búferes nuevos salen más pequeños (hasta
+/// [`BLOQUE_MINIMO`]) y los pools no se quedan los que les devuelven.
+pub fn fijar_presupuesto_buffers(bytes: usize) {
+    PRESUPUESTO.store(bytes, Ordering::Relaxed);
+}
+
+/// Tamaño de un búfer nuevo de `tamano` con el presupuesto como está: el
+/// mismo si cabe; si no, la mitad, la cuarta parte… sin bajar de
+/// [`BLOQUE_MINIMO`] ni perder la alineación. Nunca bloquea: un hilo que
+/// espera un búfer teniendo otro (el lector adelantado) podría
+/// interbloquearse.
+fn tamano_con_presupuesto(tamano: usize, alineacion: usize) -> usize {
+    encoger(
+        tamano,
+        alineacion,
+        RESERVADO.load(Ordering::Relaxed),
+        PRESUPUESTO.load(Ordering::Relaxed),
+    )
+}
+
+/// [`tamano_con_presupuesto`] con lo reservado y el presupuesto dados.
+fn encoger(tamano: usize, alineacion: usize, reservado: usize, presupuesto: usize) -> usize {
+    let minimo = BLOQUE_MINIMO.max(alineacion).min(tamano);
+    let mut t = tamano;
+    while t > minimo && reservado.saturating_add(t) > presupuesto {
+        let mitad = t / 2;
+        if mitad < minimo || !mitad.is_multiple_of(alineacion.max(1)) {
+            break;
+        }
+        t = mitad;
+    }
+    t
+}
 
 /// Tamaño por defecto de cada buffer de lectura y escritura: 1 MiB, el que se
 /// usó en el spike de E/S.
@@ -39,6 +103,7 @@ impl BufferAlineado {
     pub fn nuevo(longitud: usize, alineacion: usize) -> Self {
         let alineacion = alineacion.max(1).next_power_of_two();
         let crudo = vec![0u8; longitud + alineacion];
+        RESERVADO.fetch_add(crudo.len(), Ordering::Relaxed);
         let desplazamiento = crudo.as_ptr().align_offset(alineacion);
         Self {
             crudo,
@@ -65,6 +130,12 @@ impl BufferAlineado {
     /// Vista mutable.
     pub fn como_slice_mut(&mut self) -> &mut [u8] {
         &mut self.crudo[self.desplazamiento..self.desplazamiento + self.longitud]
+    }
+}
+
+impl Drop for BufferAlineado {
+    fn drop(&mut self) {
+        RESERVADO.fetch_sub(self.crudo.len(), Ordering::Relaxed);
     }
 }
 
@@ -120,16 +191,26 @@ impl PoolDeBuffers {
         Self::nuevo(tamano_bloque_entre(origen, destino), 4096)
     }
 
-    /// Toma un buffer (reutilizado o nuevo).
+    /// Toma un buffer (reutilizado o nuevo). Si el proceso ya pasó su
+    /// presupuesto de búferes ([`fijar_presupuesto_buffers`]), el nuevo
+    /// puede ser más pequeño que [`tamano`](Self::tamano): quien lo usa
+    /// mira siempre su longitud.
     pub fn tomar(&mut self) -> BufferAlineado {
-        self.libres
-            .pop()
-            .unwrap_or_else(|| BufferAlineado::nuevo(self.tamano, self.alineacion))
+        self.libres.pop().unwrap_or_else(|| {
+            BufferAlineado::nuevo(
+                tamano_con_presupuesto(self.tamano, self.alineacion),
+                self.alineacion,
+            )
+        })
     }
 
-    /// Devuelve un buffer para reutilizarlo.
+    /// Devuelve un buffer para reutilizarlo. Se suelta en lugar de
+    /// guardarlo si es de otro tamaño (encogido por el presupuesto) o si el
+    /// proceso está por encima del presupuesto.
     pub fn devolver(&mut self, buffer: BufferAlineado) {
-        if buffer.len() == self.tamano {
+        if buffer.len() == self.tamano
+            && RESERVADO.load(Ordering::Relaxed) <= PRESUPUESTO.load(Ordering::Relaxed)
+        {
             self.libres.push(buffer);
         }
     }
@@ -175,6 +256,33 @@ mod tests {
         let pool = PoolDeBuffers::para_clases(ClaseDisco::Nvme, ClaseDisco::Hdd);
         assert_eq!(pool.tamano(), 4 << 20);
         assert_eq!(pool.alineacion(), 4096);
+    }
+
+    #[test]
+    fn el_presupuesto_encoge_los_buffers_nuevos() {
+        const M: usize = 1 << 20;
+        // Cabe: tal cual.
+        assert_eq!(encoger(M, 4096, 10 * M, 48 * M), M);
+        assert_eq!(encoger(8 * M, 4096, 40 * M, 48 * M), 8 * M);
+        // No cabe: a la mitad, a la cuarta parte…
+        assert_eq!(encoger(8 * M, 4096, 44 * M, 48 * M), 4 * M);
+        assert_eq!(encoger(4 * M, 4096, 47 * M, 48 * M), M);
+        // …sin bajar del mínimo, aunque no quepa nada.
+        assert_eq!(encoger(4 * M, 4096, 100 * M, 48 * M), BLOQUE_MINIMO);
+        // Uno ya menor que el mínimo se queda como está.
+        assert_eq!(encoger(64 << 10, 4096, 100 * M, 48 * M), 64 << 10);
+        // Sin perder la alineación que pide la E/S sin caché.
+        let t = encoger(3 * M, 1 << 20, 100 * M, 48 * M);
+        assert!(t.is_multiple_of(1 << 20) && t <= 3 * M, "{t}");
+    }
+
+    #[test]
+    fn la_cuenta_sigue_a_los_buffers_vivos() {
+        // Otras pruebas reservan y sueltan a la vez: lo único seguro es que,
+        // mientras este vive, la cuenta lo incluye.
+        let b = BufferAlineado::nuevo(64 << 20, 4096);
+        assert!(memoria_en_buffers() >= 64 << 20);
+        drop(b);
     }
 
     #[test]

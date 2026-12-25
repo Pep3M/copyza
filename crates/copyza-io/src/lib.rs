@@ -38,7 +38,8 @@ use std::sync::Arc;
 
 pub use backend::{Backend, BackendBloqueante, Capacidades, Soporte};
 pub use buffer::{
-    BufferAlineado, PoolDeBuffers, TAMANO_BUFFER, tamano_bloque, tamano_bloque_entre,
+    BLOQUE_MINIMO, BufferAlineado, PRESUPUESTO_BUFFERS, PoolDeBuffers, TAMANO_BUFFER,
+    fijar_presupuesto_buffers, memoria_en_buffers, tamano_bloque, tamano_bloque_entre,
 };
 pub use corte::terminar_en_seco;
 pub use dispositivo::{ClaseDisco, DiscoFisico, IdDisco, describir};

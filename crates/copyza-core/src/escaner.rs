@@ -68,8 +68,8 @@ fn resolver(ctx: &Contexto, ruta: &Path, estado: EstadoEntrada) -> Result<Estado
 
 pub(crate) fn escanear(
     ctx: &Contexto,
-    tx: Sender<Entrada>,
-    tx_diario: Option<Sender<Confirmacion>>,
+    tx: Sender<Box<Entrada>>,
+    tx_diario: Option<Sender<Box<Confirmacion>>>,
 ) {
     let seguir = ctx.peticion.opciones.enlaces == Enlaces::Seguir;
     let mut est = Estadisticas {
@@ -83,7 +83,7 @@ pub(crate) fn escanear(
     let enviar_error = |err: ErrorCopia| {
         let conf = ctx.fallo(err, None);
         if let Some(t) = &tx_diario {
-            let _ = t.send(conf);
+            let _ = t.send(Box::new(conf));
         }
     };
     for (i, raiz) in ctx.peticion.origenes.iter().enumerate() {
@@ -185,7 +185,7 @@ pub(crate) fn escanear(
             if !ctx.mando.esperar_si_pausa() {
                 return;
             }
-            if tx.send(entrada).is_err() {
+            if tx.send(Box::new(entrada)).is_err() {
                 return;
             }
             ctx.c.cola_escaneo.fetch_add(1, Ordering::Relaxed);
@@ -235,9 +235,9 @@ pub(crate) fn escanear(
         terminado: true,
     });
     if let Some(t) = &tx_diario {
-        let _ = t.send(Confirmacion {
+        let _ = t.send(Box::new(Confirmacion {
             registros: vec![Registro::EscaneoCompleto],
             ..Confirmacion::default()
-        });
+        }));
     }
 }

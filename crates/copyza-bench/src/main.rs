@@ -8,12 +8,15 @@
 //! copyza-bench run --corpus /ruta/corpus --destino /otro/disco/bench
 //! copyza-bench perfil --origen /ruta/corpus/pequenos --destino /otro/disco/perfil
 //! copyza-bench estimacion trazas/*.jsonl
+//! copyza-bench memoria --trabajo /tmp/memoria --tareas 10
 //! ```
 
 mod calma;
 mod comparar;
 mod corpus;
 mod estimacion;
+#[cfg(target_os = "linux")]
+mod memoria;
 mod perfil;
 mod rng;
 
@@ -127,6 +130,24 @@ enum Orden {
         #[arg(long)]
         serie: bool,
     },
+    /// Memoria e hilos del motor con varias copias a la vez en un proceso (como la
+    /// fase «diez» de medir.py, sin ventana). Solo Linux.
+    Memoria {
+        /// Carpeta de trabajo (origen de 80 MiB y destinos, que se borran).
+        #[arg(long)]
+        trabajo: PathBuf,
+        #[arg(long, default_value_t = 10)]
+        tareas: usize,
+        /// Límite de cada copia, bytes/s (para que sigan en marcha al medir).
+        #[arg(long, default_value_t = 2_500_000)]
+        limite: u64,
+        /// Milisegundos desde que se lanzan hasta que se mide.
+        #[arg(long, default_value_t = 3000)]
+        espera_ms: u64,
+        /// Sin el ajuste de memoria de la ventana (umbral de mmap).
+        #[arg(long)]
+        sin_ajuste: bool,
+    },
 }
 
 fn conjuntos_o_todos(v: Vec<Conjunto>) -> Vec<Conjunto> {
@@ -232,6 +253,25 @@ fn principal() -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
         }
+        #[cfg(target_os = "linux")]
+        Orden::Memoria {
+            trabajo,
+            tareas,
+            limite,
+            espera_ms,
+            sin_ajuste,
+        } => {
+            let m = memoria::ejecutar(
+                &trabajo,
+                tareas.max(1),
+                limite.max(1),
+                std::time::Duration::from_millis(espera_ms),
+                !sin_ajuste,
+            )?;
+            println!("{}", serde_json::to_string(&m).map_err(|e| e.to_string())?);
+        }
+        #[cfg(not(target_os = "linux"))]
+        Orden::Memoria { .. } => return Err("solo en Linux".into()),
         Orden::Estimacion { trazas, serie } => {
             if !estimacion::ejecutar(&trazas, serie, &mut std::io::stdout())? {
                 return Err("el estimador no cumple el criterio en alguna traza".into());

@@ -92,7 +92,7 @@ pub(crate) struct Planificador<'a> {
     discos_origen: HashMap<(u16, IdVolumen), DiscosOrigen>,
     /// Ventana de orden físico (paquete F).
     orden: Orden,
-    tx_diario: Option<Sender<Confirmacion>>,
+    tx_diario: Option<Sender<Box<Confirmacion>>>,
     buffers: PoolDeBuffers,
     simular: bool,
     /// Carpetas del origen `(índice, relativa)` cuya carpeta de destino no se
@@ -167,7 +167,7 @@ impl<'a> Planificador<'a> {
         info_destino: InfoVolumen,
         colas: Option<Lanzadera>,
         discos: DiscosTarea,
-        tx_diario: Option<Sender<Confirmacion>>,
+        tx_diario: Option<Sender<Box<Confirmacion>>>,
     ) -> Self {
         let (decision_global, decisiones) = match &ctx.diario {
             Some(d) if ctx.reanudada => d.decisiones().unwrap_or_default(),
@@ -208,8 +208,8 @@ impl<'a> Planificador<'a> {
     /// planificadas para la fase final.
     pub(crate) fn ejecutar(
         mut self,
-        rx: Receiver<Entrada>,
-        rx_reiny: Receiver<Entrada>,
+        rx: Receiver<Box<Entrada>>,
+        rx_reiny: Receiver<Box<Entrada>>,
     ) -> Vec<CarpetaPlan> {
         let ctx = self.ctx;
         let c = &ctx.c;
@@ -227,7 +227,7 @@ impl<'a> Planificador<'a> {
                 match rx.try_recv() {
                     Ok(e) => {
                         c.cola_escaneo.fetch_sub(1, Ordering::Relaxed);
-                        self.entrar(e);
+                        self.entrar(*e);
                         continue;
                     }
                     Err(TryRecvError::Disconnected) => escaneo_abierto = false,
@@ -236,7 +236,7 @@ impl<'a> Planificador<'a> {
             }
             if let Ok(e) = rx_reiny.try_recv() {
                 c.en_vuelo.fetch_sub(1, Ordering::SeqCst);
-                self.planificar(e);
+                self.planificar(*e);
                 continue;
             }
             // Nada listo: se suelta la ventana de orden y se manda el lote a
@@ -262,7 +262,7 @@ impl<'a> Planificador<'a> {
                     match m {
                         Ok(e) => {
                             c.cola_escaneo.fetch_sub(1, Ordering::Relaxed);
-                            self.entrar(e);
+                            self.entrar(*e);
                         }
                         Err(_) => escaneo_abierto = false,
                     }
@@ -270,7 +270,7 @@ impl<'a> Planificador<'a> {
                 recv(rx_reiny) -> m => {
                     if let Ok(e) = m {
                         c.en_vuelo.fetch_sub(1, Ordering::SeqCst);
-                        self.planificar(e);
+                        self.planificar(*e);
                     }
                 }
                 default(Duration::from_millis(20)) => {}
@@ -378,7 +378,7 @@ impl<'a> Planificador<'a> {
         match &self.tx_diario {
             Some(t) => {
                 self.ctx.c.cola_diario.fetch_add(1, Ordering::Relaxed);
-                if let Err(e) = t.send(conf) {
+                if let Err(e) = t.send(Box::new(conf)) {
                     // El hilo del diario murió: se cuenta igualmente para que
                     // el progreso no se quede colgado.
                     self.ctx.aplicar_cuenta(e.0.cuenta);

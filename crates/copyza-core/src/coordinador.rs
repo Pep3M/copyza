@@ -945,18 +945,21 @@ fn coordinar(
     };
 
     // Canales (§2.1). Todos acotados salvo el de reinyección al planificador
-    // (pocos mensajes; acotarlo podría interbloquear).
-    let (tx_ent, rx_ent) = bounded::<Entrada>(65_536);
+    // (pocos mensajes; acotarlo podría interbloquear). Los mensajes van en
+    // `Box`: un canal acotado reserva sus huecos al crearse, y con los
+    // mensajes en línea (144, 352 y 528 bytes) eran 17 MiB por copia aunque
+    // la cola estuviera vacía (`docs/diseno/fase6.md` §10).
+    let (tx_ent, rx_ent) = bounded::<Box<Entrada>>(65_536);
     // Con sincronización agrupada, el sincronizador suelta un grupo entero
     // de una vez y se pone con el siguiente mientras los verificadores
     // trabajan: la cola tiene que caber al menos un grupo.
-    let (tx_ver, rx_ver) = bounded::<Escrito>(if agrupada {
+    let (tx_ver, rx_ver) = bounded::<Box<Escrito>>(if agrupada {
         2 * crate::sincronizador::MAX_FICHEROS
     } else {
         2 * m
     });
-    let (tx_dia, rx_dia) = bounded::<Confirmacion>(8_192);
-    let (tx_rei, rx_rei) = unbounded::<Entrada>();
+    let (tx_dia, rx_dia) = bounded::<Box<Confirmacion>>(8_192);
+    let (tx_rei, rx_rei) = unbounded::<Box<Entrada>>();
 
     let mut otros: Vec<JoinHandle<Option<()>>> = Vec::new();
     let mut error_lanzar = None;
@@ -991,7 +994,7 @@ fn coordinar(
             );
         }
         let tx_escritos = if agrupada {
-            let (tx_sin, rx_sin) = bounded::<Escrito>(2 * n);
+            let (tx_sin, rx_sin) = bounded::<Box<Escrito>>(2 * n);
             let (c, tv, s) = (Arc::clone(&ctx), tx_ver.clone(), salidas.clone());
             guardar(
                 lanzar_hilo("sincronizador", &ctx, move || {

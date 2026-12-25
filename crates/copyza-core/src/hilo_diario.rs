@@ -46,7 +46,7 @@ const ESPERA_COBERTURA: Duration = Duration::from_millis(500);
 /// hacen que el diario sincronice él mismo.
 const MAX_PENDIENTES: usize = 32_768;
 
-pub(crate) fn hilo_diario(ctx: &Contexto, diario: &Diario, rx: Receiver<Confirmacion>) {
+pub(crate) fn hilo_diario(ctx: &Contexto, diario: &Diario, rx: Receiver<Box<Confirmacion>>) {
     if ctx.sinc.agrupada() {
         hilo_diario_agrupado(ctx, diario, &rx);
         return;
@@ -62,7 +62,7 @@ pub(crate) fn hilo_diario(ctx: &Contexto, diario: &Diario, rx: Receiver<Confirma
                 rx.recv_timeout(VENTANA)
             };
             match primero {
-                Ok(c) => grupo.push(c),
+                Ok(c) => grupo.push(*c),
                 Err(RecvTimeoutError::Disconnected) => abierto = false,
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -70,7 +70,7 @@ pub(crate) fn hilo_diario(ctx: &Contexto, diario: &Diario, rx: Receiver<Confirma
                 let limite = Instant::now() + VENTANA;
                 while grupo.len() < MAX_GRUPO {
                     match rx.recv_deadline(limite) {
-                        Ok(c) => grupo.push(c),
+                        Ok(c) => grupo.push(*c),
                         Err(RecvTimeoutError::Timeout) => break,
                         Err(RecvTimeoutError::Disconnected) => {
                             abierto = false;
@@ -106,7 +106,7 @@ fn carpetas_de(c: &Confirmacion) -> impl Iterator<Item = &PathBuf> {
     c.sincronizar.iter().filter(|p| !p.as_os_str().is_empty())
 }
 
-fn hilo_diario_agrupado(ctx: &Contexto, diario: &Diario, rx: &Receiver<Confirmacion>) {
+fn hilo_diario_agrupado(ctx: &Contexto, diario: &Diario, rx: &Receiver<Box<Confirmacion>>) {
     let mut pendientes: VecDeque<Pendiente> = VecDeque::new();
     let mut posteriores: Vec<Registro> = Vec::new();
     let mut volumenes: HashMap<PathBuf, Option<IdVolumen>> = HashMap::new();
@@ -128,11 +128,11 @@ fn hilo_diario_agrupado(ctx: &Contexto, diario: &Diario, rx: &Receiver<Confirmac
             };
             match primero {
                 Ok(c) => {
-                    anotar(&mut pendientes, c);
+                    anotar(&mut pendientes, *c);
                     let limite = Instant::now() + VENTANA;
                     loop {
                         match rx.recv_deadline(limite) {
-                            Ok(c) => anotar(&mut pendientes, c),
+                            Ok(c) => anotar(&mut pendientes, *c),
                             Err(RecvTimeoutError::Timeout) => break,
                             Err(RecvTimeoutError::Disconnected) => {
                                 abierto = false;

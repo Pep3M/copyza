@@ -222,8 +222,8 @@ pub(crate) fn volumen_de(
 /// llenando.
 pub(crate) fn sincronizador(
     ctx: &Contexto,
-    rx: Receiver<Escrito>,
-    tx_ver: Sender<Escrito>,
+    rx: Receiver<Box<Escrito>>,
+    tx_ver: Sender<Box<Escrito>>,
     s: Salidas,
 ) {
     let (tx_g, rx_g) = bounded::<Vec<Escrito>>(1);
@@ -273,14 +273,14 @@ fn atraso(e: &Escrito) -> u64 {
 }
 
 /// Pasa un fichero a los verificadores.
-fn pasar(ctx: &Contexto, e: Escrito, tx_ver: &Sender<Escrito>) {
+fn pasar(ctx: &Contexto, e: Escrito, tx_ver: &Sender<Box<Escrito>>) {
     sumar(&ctx.c.bytes_sincronizados, atraso(&e));
     ctx.sinc.sale(&e);
     ctx.c.cola_sincronizacion.fetch_sub(1, Ordering::Relaxed);
     ctx.c.cola_verificacion.fetch_add(1, Ordering::Relaxed);
-    if let Err(e) = tx_ver.send(e) {
+    if let Err(e) = tx_ver.send(Box::new(e)) {
         ctx.c.cola_verificacion.fetch_sub(1, Ordering::Relaxed);
-        descartar(ctx, e.0, false);
+        descartar(ctx, *e.0, false);
     }
 }
 
@@ -312,9 +312,9 @@ fn bytes_pendientes(e: &Escrito) -> u64 {
 /// el grupo sigue creciendo: sincronizaciones lentas, grupos más grandes).
 fn recibir(
     ctx: &Contexto,
-    rx: &Receiver<Escrito>,
+    rx: &Receiver<Box<Escrito>>,
     tx_g: &Sender<Vec<Escrito>>,
-    tx_ver: &Sender<Escrito>,
+    tx_ver: &Sender<Box<Escrito>>,
 ) {
     let mut grupo: Vec<Escrito> = Vec::new();
     let mut bytes = 0u64;
@@ -334,7 +334,7 @@ fn recibir(
                 rx.recv_timeout(queda.clamp(Duration::from_millis(1), Duration::from_millis(20)))
             }
         };
-        match r {
+        match r.map(|e| *e) {
             Ok(e) => {
                 if e.sincronizado || ctx.cancelado() {
                     // Ya sincronizado por el ejecutor (≥ 64 MiB), o cancelando
@@ -388,7 +388,7 @@ fn recibir(
 fn sincronizar_grupos(
     ctx: &Contexto,
     rx_g: &Receiver<Vec<Escrito>>,
-    tx_ver: &Sender<Escrito>,
+    tx_ver: &Sender<Box<Escrito>>,
     s: &Salidas,
 ) {
     let mut lento = false;

@@ -58,19 +58,19 @@ use crate::{
 /// tuviera un emisor de su propia cola, esta nunca se cerraría.
 #[derive(Clone)]
 pub(crate) struct Salidas {
-    pub diario: Option<Sender<Confirmacion>>,
-    pub reinyectar: Sender<Entrada>,
+    pub diario: Option<Sender<Box<Confirmacion>>>,
+    pub reinyectar: Sender<Box<Entrada>>,
 }
 
 fn borrar_temporal(ctx: &Contexto, ruta: &Path) {
     let _ = ctx.sistema.borrar_fichero(ruta);
 }
 
-fn al_diario(ctx: &Contexto, tx: Option<&Sender<Confirmacion>>, conf: Confirmacion) {
+fn al_diario(ctx: &Contexto, tx: Option<&Sender<Box<Confirmacion>>>, conf: Confirmacion) {
     match tx {
         Some(t) => {
             ctx.c.cola_diario.fetch_add(1, Ordering::Relaxed);
-            if let Err(e) = t.send(conf) {
+            if let Err(e) = t.send(Box::new(conf)) {
                 ctx.aplicar_cuenta(e.0.cuenta);
             }
         }
@@ -341,7 +341,12 @@ impl Observador for ObsCopia<'_> {
 /// Un ejecutor: el número `numero` de su grupo (el del hilo,
 /// [`crate::cola_discos::con_grupo`]). Pide el trabajo a la cola viva de la
 /// tarea, de su carril (rediseño §2.2).
-pub(crate) fn ejecutor(ctx: &Contexto, numero: usize, tx_verificar: Sender<Escrito>, s: Salidas) {
+pub(crate) fn ejecutor(
+    ctx: &Contexto,
+    numero: usize,
+    tx_verificar: Sender<Box<Escrito>>,
+    s: Salidas,
+) {
     let mut buffers = PoolDeBuffers::default();
     let cola = &ctx.mando.cola;
     let grupo = crate::cola_discos::grupo_actual();
@@ -424,7 +429,7 @@ fn copiar(
     piezas: Vec<Pieza>,
     (activo, en_grupo): (&Activo, bool),
     buffers: &mut PoolDeBuffers,
-    tx_verificar: &Sender<Escrito>,
+    tx_verificar: &Sender<Box<Escrito>>,
     s: &Salidas,
 ) {
     let opciones = &ctx.peticion.opciones;
@@ -572,7 +577,7 @@ fn copiar(
                     ctx.sinc.entra(&escrito);
                 }
                 let antes = Instant::now();
-                let enviado = tx_verificar.send(escrito);
+                let enviado = tx_verificar.send(Box::new(escrito));
                 salida += antes.elapsed();
                 if let Err(e) = enviado {
                     if agrupada {
@@ -649,7 +654,7 @@ fn comparar_pieza(ctx: &Contexto, pieza: Pieza, buffers: &mut PoolDeBuffers, s: 
             // `en_vuelo` al recibirlo.
             let mut e = pieza.entrada;
             e.sabido_distinto = true;
-            if s.reinyectar.send(e).is_err() {
+            if s.reinyectar.send(Box::new(e)).is_err() {
                 resolver_en_vuelo(ctx);
             }
         }
@@ -668,7 +673,7 @@ fn comparar_pieza(ctx: &Contexto, pieza: Pieza, buffers: &mut PoolDeBuffers, s: 
 
 // ---- verificadores ----
 
-pub(crate) fn verificador(ctx: &Contexto, rx: Receiver<Escrito>, s: Salidas) {
+pub(crate) fn verificador(ctx: &Contexto, rx: Receiver<Box<Escrito>>, s: Salidas) {
     let mut buffers = PoolDeBuffers::default();
     for e in rx.iter() {
         ctx.c.cola_verificacion.fetch_sub(1, Ordering::Relaxed);
@@ -683,7 +688,7 @@ pub(crate) fn verificador(ctx: &Contexto, rx: Receiver<Escrito>, s: Salidas) {
         }
         sumar(&ctx.c.verificadores_activos, 1);
         crate::limitante::cronometrar(&ctx.tiempos.verificando, || {
-            verificar_uno(ctx, e, &mut buffers, &s);
+            verificar_uno(ctx, *e, &mut buffers, &s);
         });
         restar(&ctx.c.verificadores_activos, 1);
     }
@@ -898,7 +903,7 @@ fn verificar_uno(ctx: &Contexto, e: Escrito, buffers: &mut PoolDeBuffers, s: &Sa
                 let conf = ctx.fallo(err, Some(p.clave));
                 al_diario(ctx, s.diario.as_ref(), conf);
                 resolver_en_vuelo(ctx);
-            } else if s.reinyectar.send(en).is_err() {
+            } else if s.reinyectar.send(Box::new(en)).is_err() {
                 resolver_en_vuelo(ctx);
             }
             return;
