@@ -48,9 +48,10 @@ if command -v nfpm >/dev/null; then
         aarch64) deb_arq=arm64 ;;
         *) echo "arquitectura desconocida: $arq" >&2; exit 1 ;;
     esac
-    export COPYZA_VERSION="$version" COPYZA_ARCH="$deb_arq" COPYZA_RAIZ="$raiz"
-    nfpm package --config "$aqui/nfpm.yaml" --packager deb --target "$salida/"
-    nfpm package --config "$aqui/nfpm.yaml" --packager rpm --target "$salida/"
+    export COPYZA_VERSION="$version" COPYZA_ARCH="$deb_arq"
+    # Desde la carpeta del .tar.gz: las rutas de nfpm.yaml son relativas.
+    (cd "$raiz" && nfpm package --config "$aqui/nfpm.yaml" --packager deb --target "$salida/")
+    (cd "$raiz" && nfpm package --config "$aqui/nfpm.yaml" --packager rpm --target "$salida/")
 else
     echo "sin nfpm: no se hacen el .deb ni el .rpm" >&2
 fi

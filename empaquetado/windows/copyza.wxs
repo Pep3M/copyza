@@ -39,9 +39,11 @@
     <StandardDirectory Id="ProgramMenuFolder" />
 
     <!-- En el perfil del usuario, cada componente tiene una clave de HKCU
-         como KeyPath (ICE38) y quita su carpeta al desinstalar (ICE64). -->
+         como KeyPath (ICE38) y quita su carpeta al desinstalar (ICE64). Con
+         KeyPath de registro y ficheros, WiX no genera el GUID: van fijos y
+         no se cambian nunca (identifican el componente entre versiones). -->
     <ComponentGroup Id="Programa" Directory="INSTALLFOLDER">
-      <Component Id="Binarios" Guid="*">
+      <Component Id="Binarios" Guid="be6274a5-df91-4085-895a-609196ffb03a">
         <RegistryValue Root="HKCU" Key="Software\Copyza\Instalacion" Name="Binarios" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
         <File Id="copyza.exe" Source="$(var.Binarios)\copyza.exe" />
         <File Id="copyza_app.exe" Source="$(var.Binarios)\copyza-app.exe" />
@@ -54,13 +56,13 @@
              pero si alguien los dejó, se borran. -->
         <RemoveFile Id="QuitarViejos" Name="*.old" On="uninstall" />
       </Component>
-      <Component Id="RutaUsuario" Guid="*">
+      <Component Id="RutaUsuario" Guid="a2e536b9-b614-481d-9da7-af9c3bf5713b">
         <RegistryValue Root="HKCU" Key="Software\Copyza\Instalacion" Name="Ruta" Type="integer" Value="1" KeyPath="yes" />
         <Environment Id="PATH" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="no" Permanent="no" />
       </Component>
     </ComponentGroup>
 
-    <Component Id="Acceso" Directory="ProgramMenuFolder" Guid="*">
+    <Component Id="Acceso" Directory="ProgramMenuFolder" Guid="5b1998ea-9e76-4978-ae30-684780cc42cd">
       <RegistryValue Root="HKCU" Key="Software\Copyza\Instalacion" Name="Acceso" Type="integer" Value="1" KeyPath="yes" />
       <Shortcut Id="AccesoCopyza" Name="Copyza" Description="Copiar, mover y verificar ficheros"
                 Target="[INSTALLFOLDER]copyza-app.exe" WorkingDirectory="INSTALLFOLDER" Icon="copyza.ico" />

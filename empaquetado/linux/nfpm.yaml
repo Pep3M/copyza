@@ -1,9 +1,9 @@
-# .deb y .rpm de Copyza (fase7 §4.2) con nfpm. Lo lanza linux/paquetes.sh
-# con estas variables: COPYZA_VERSION (SemVer, «0.9.0-beta.1»: nfpm la pasa a
-# «0.9.0~beta.1», que en dpkg y rpm va antes que «0.9.0»), COPYZA_ARCH
-# (amd64 o arm64; nfpm la traduce en rpm) y COPYZA_RAIZ (la carpeta del
-# .tar.gz ya preparado, con los binarios, el icono, el .desktop y las
-# páginas man).
+# .deb y .rpm de Copyza (fase7 §4.2) con nfpm. Lo lanza linux/preparar.sh
+# desde la carpeta del .tar.gz ya preparado (binarios, icono, .desktop y
+# páginas man), porque nfpm no expande variables en las rutas de `contents`.
+# Variables: COPYZA_VERSION (SemVer, «0.9.0-beta.1»: nfpm la pasa a
+# «0.9.0~beta.1», que en dpkg y rpm va antes que «0.9.0») y COPYZA_ARCH
+# (amd64 o arm64; nfpm la traduce en rpm).
 name: copyza
 arch: ${COPYZA_ARCH}
 platform: linux
@@ -39,25 +39,25 @@ overrides:
       - libxkbcommon-x11
       - xdg-utils
 contents:
-  - src: ${COPYZA_RAIZ}/copyza
+  - src: copyza
     dst: /usr/bin/copyza
     file_info: { mode: 0755 }
-  - src: ${COPYZA_RAIZ}/copyza-app
+  - src: copyza-app
     dst: /usr/bin/copyza-app
     file_info: { mode: 0755 }
-  - src: ${COPYZA_RAIZ}/share/applications/io.github.pep3m.copyza.desktop
+  - src: share/applications/io.github.pep3m.copyza.desktop
     dst: /usr/share/applications/io.github.pep3m.copyza.desktop
-  - src: ${COPYZA_RAIZ}/share/metainfo/io.github.pep3m.copyza.metainfo.xml
+  - src: share/metainfo/io.github.pep3m.copyza.metainfo.xml
     dst: /usr/share/metainfo/io.github.pep3m.copyza.metainfo.xml
-  - src: ${COPYZA_RAIZ}/share/icons/hicolor/scalable/apps/io.github.pep3m.copyza.svg
+  - src: share/icons/hicolor/scalable/apps/io.github.pep3m.copyza.svg
     dst: /usr/share/icons/hicolor/scalable/apps/io.github.pep3m.copyza.svg
-  - src: ${COPYZA_RAIZ}/share/icons/hicolor/512x512/apps/io.github.pep3m.copyza.png
+  - src: share/icons/hicolor/512x512/apps/io.github.pep3m.copyza.png
     dst: /usr/share/icons/hicolor/512x512/apps/io.github.pep3m.copyza.png
-  - src: ${COPYZA_RAIZ}/share/man/man1/
+  - src: share/man/man1/
     dst: /usr/share/man/man1/
-  - src: ${COPYZA_RAIZ}/LICENSE
+  - src: LICENSE
     dst: /usr/share/licenses/copyza/LICENSE
   # Las actualizaciones las trae apt o dnf, no Copyza (fase7 §5.3).
   - dst: /usr/share/copyza/copyza-instalacion
     type: config|noreplace
-    src: ${COPYZA_RAIZ}/share/copyza/copyza-instalacion-paquete
+    src: share/copyza/copyza-instalacion-paquete
