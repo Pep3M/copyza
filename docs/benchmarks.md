@@ -555,3 +555,46 @@ Los fotogramas por entrega salen de `fotogramas_por_entrega`, nuevo en el resume
 3. **Memoria con 10 tareas, 288 MiB**: diez regiones de 17 MiB y cuatro de 8 MiB, los búferes de cada motor en marcha, más 224 hilos (20 MiB de pilas). Es el motor, no la ventana.
 4. **Binario**: lo fijo (datos de ICU del segmentador de texto, zbus, el código que genera Slint, los decodificadores de imagen de Slint, `.eh_frame`) pasa de 20 MiB. Detalle en fase3-rediseno §6.
 5. **100 copias con las tarjetas abiertas, +6,9-8,3 MiB**: unos 70 KiB por tarjeta abierta; con las tarjetas cerradas, +3,2-4,0 MiB.
+
+## Copia por red (Fase 5, primera mitad)
+
+### Linux: portátil de desarrollo, agente local por tuberías (2026-12-25)
+
+`copyza cp ORIGEN x:DESTINO --agente-local` lanza `copyza agent --servir` como proceso hijo y le habla por sus tuberías: es exactamente el camino de `ssh equipo copyza agent --servir`, sin ssh ni red. Mide el coste del protocolo, del empaquetado, de la compresión y de la recepción (temporal, sincronización, verificación sin caché, renombrado, diario de la transferencia), no el de una red de verdad. Destino en el mismo Btrfs que el corpus, caché de lectura caliente (se lee el corpus antes de cada conjunto) y destino vacío salvo en «otra vez». Binario release de la rama `fase5a`. Carga de 1 min entre 4,5 y 5 en todas las medidas por otro agente compilando a la vez: las cifras son orientativas, y las de las columnas se tomaron en las mismas condiciones. Guion: [`medir_red.sh`, abajo](#guion-de-la-medida).
+
+| Conjunto | copyza cp local (clonando) | copyza cp local (`--estrategia flujo`) | rsync -a local | Agente, sin compresión | Agente, zstd automático | Agente, otra vez (ya está todo) |
+|---|---|---|---|---|---|---|
+| `pequenos` (100 000 ficheros, 475 MB) | 9,4 s | 12,9 s | 14,3 s | **10,8 s** (9 300 ficheros/s) | 20,2 s (307 MB por el tubo) | **5,2 s**: ningún dato enviado |
+| `codigo` (35 000 ficheros, 344 MB) | 3,3 s | 7,4 s | 5,2 s | 6,3 s | **5,0 s** (126 MB por el tubo, 2,7×) | **2,0 s** |
+| `registros.log` + `pelicula.mkv` (2 GiB) | — | 3,1 s | 3,4 s | **14,5 s** (148 MB/s)¹ | 17,7 s (1,4 GB por el tubo) | — |
+
+¹ Con el guardado de lo recibido de los ficheros a medias (cada 32 MiB) en un hilo aparte; antes de ese cambio, 17,5 s (123 MB/s). El resto de la tabla es de antes de ese cambio, que no afecta a los ficheros pequeños.
+
+Qué dicen:
+
+- **Ficheros pequeños**: por el agente va tan rápido como el motor local escribiendo de verdad (`flujo`: 12,9 s) y más que rsync en local (14,3 s), con las mismas garantías (temporal, sincronización agrupada con `syncfs`, relectura sin caché y BLAKE3, renombrado, diario). La primera versión daba 30 s (3 300 ficheros/s); lo que la dejó en 10,8 s: grupos de 4 096 ficheros y 250 ms en el hilo del diario cuando hay `syncfs` (como en la copia local, §3.1 de fase2), un `syncfs` por grupo en lugar de un `fsync` por carpeta, no consultar el diario de la transferencia fichero a fichero cuando está vacío, y escribir en stdout sin el `LineWriter` de Rust (buscaba saltos de línea en cada trozo binario).
+- **zstd en el tubo local cuesta**: con `pequenos` (texto y binarios mezclados) baja los bytes un 35 % y duplica el tiempo, porque aquí el tubo es casi gratis; en una red de 100 Mb/s esos 168 MB de menos son 13 s ahorrados. Con `codigo` (texto) ya gana incluso en local. Con la película (`.mkv`), la lista de extensiones la salta; el `.log` sí se comprime, y por eso los 1,4 GB.
+- **Ficheros grandes, 148 MB/s**: es el techo de esta primera mitad en local. Un único hilo recibe, escribe y calcula el BLAKE3; después, el finalizador relee sin caché para verificar. En una red de 1 Gb/s (≈ 118 MB/s útiles) no limita; en 10 Gb/s sí: el multiflujo de la segunda mitad (§11 de [fase5](diseno/fase5.md)) reparte los trozos grandes entre varios hilos.
+- **Otra vez**: 5,2 s para 100 000 ficheros sin enviar un byte de datos. El destino calcula el BLAKE3 de lo que ya tiene si el tamaño coincide; el origen siempre calcula el suyo para el manifiesto. Es más lento que rsync con su comparación por fecha y tamaño, pero rsync no comprueba el contenido.
+
+**Por ssh a localhost: no medido.** En este portátil `ssh -o BatchMode=yes localhost true` pide contraseña (no hay clave autorizada para localhost) y no se toca la configuración ssh del usuario. El camino es el mismo que el del agente local; lo que añadiría ssh es el coste de su cifrado y, entre equipos, la latencia de la red.
+
+**Objetivo ≥ 10× frente a SMB con ficheros pequeños: no medible aquí.** Haría falta un servidor SMB en otro equipo de la LAN. El planteamiento del protocolo (un solo flujo con ficheros empaquetados, sin una ida y vuelta por fichero) es lo que debe darlo; queda para la medida con dos equipos reales.
+
+#### Guion de la medida
+
+```sh
+B=target/release/copyza; C=~/copyza-bench/corpus; D=~/copyza-bench/tmp-f5a
+# XDG_STATE_HOME temporal: el diario de la transferencia no va a la carpeta real.
+export XDG_STATE_HOME=$(mktemp -d)
+for conj in pequenos codigo; do
+  find $C/$conj -type f -print0 | xargs -0 cat > /dev/null           # caché caliente
+  rm -rf $D; mkdir -p $D; time $B cp --diarios $XDG_STATE_HOME/d $C/$conj $D/
+  rm -rf $D; mkdir -p $D; time $B cp --estrategia flujo --diarios $XDG_STATE_HOME/d $C/$conj $D/
+  rm -rf $D; mkdir -p $D; time rsync -a $C/$conj $D/
+  rm -rf $D; mkdir -p $D; time $B cp --agente-local --compresion no $C/$conj x:$D/
+  rm -rf $D; mkdir -p $D; time $B cp --agente-local $C/$conj x:$D/
+  time $B cp --agente-local $C/$conj x:$D/                             # otra vez
+done
+# Grandes: lo mismo con $C/grandes/registros.log $C/grandes/pelicula.mkv
+```

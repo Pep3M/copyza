@@ -146,11 +146,54 @@ impl Transporte for Estandar {
         if std::mem::replace(&mut self.usado, true) {
             return Err(ErrorRed::Local("el flujo ya se pidió".to_owned()));
         }
-        Ok(Flujo {
-            lectura: Box::new(io::stdin()),
-            escritura: Box::new(io::stdout()),
-        })
+        // Copias de los descriptores como `File`: sin el `LineWriter` de
+        // `Stdout`, que buscaría saltos de línea en cada trozo de datos
+        // binarios, ni el buffer de `Stdin` (las tramas ya llevan el suyo).
+        match (crudo_entrada(), crudo_salida()) {
+            (Ok(l), Ok(e)) => Ok(Flujo {
+                lectura: Box::new(l),
+                escritura: Box::new(e),
+            }),
+            _ => Ok(Flujo {
+                lectura: Box::new(io::stdin()),
+                escritura: Box::new(io::stdout()),
+            }),
+        }
     }
+}
+
+#[cfg(unix)]
+fn crudo_entrada() -> io::Result<std::fs::File> {
+    use std::os::fd::AsFd;
+    Ok(io::stdin().as_fd().try_clone_to_owned()?.into())
+}
+
+#[cfg(unix)]
+fn crudo_salida() -> io::Result<std::fs::File> {
+    use std::os::fd::AsFd;
+    Ok(io::stdout().as_fd().try_clone_to_owned()?.into())
+}
+
+#[cfg(windows)]
+fn crudo_entrada() -> io::Result<std::fs::File> {
+    use std::os::windows::io::AsHandle;
+    Ok(io::stdin().as_handle().try_clone_to_owned()?.into())
+}
+
+#[cfg(windows)]
+fn crudo_salida() -> io::Result<std::fs::File> {
+    use std::os::windows::io::AsHandle;
+    Ok(io::stdout().as_handle().try_clone_to_owned()?.into())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn crudo_entrada() -> io::Result<std::fs::File> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn crudo_salida() -> io::Result<std::fs::File> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 // --- Memoria ---

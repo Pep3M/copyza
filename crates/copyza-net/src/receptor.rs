@@ -227,7 +227,11 @@ pub fn recibir(
         let mut escritor = escritor;
         let _ = escritor.escribir(
             tipo::ERROR,
-            &MensajeError { mensaje: m.clone() }.codificar(),
+            &MensajeError {
+                mensaje: m.clone(),
+                reanudable: false,
+            }
+            .codificar(),
         );
         let _ = escritor.vaciar();
         return Err(ErrorRed::Local(m));
@@ -287,6 +291,17 @@ pub fn recibir(
             .map_err(|e| ErrorRed::Local(format!("hilo: {e}")))?
     };
 
+    let (persist_tx, h_persistidor) = if reanudar && compartido.diario.is_some() {
+        let (tx, rx) = bounded::<Persistencia>(4);
+        let c = Arc::clone(&compartido);
+        let h = std::thread::Builder::new()
+            .name("red-persistir".into())
+            .spawn(move || persistir_en_hilo(&c, &rx))
+            .map_err(|e| ErrorRed::Local(format!("hilo: {e}")))?;
+        (Some(tx), Some(h))
+    } else {
+        (None, None)
+    };
     let mut r = Recepcion {
         c: &compartido,
         config: &config,
@@ -302,6 +317,8 @@ pub fn recibir(
         hashes_arbol: HashMap::new(),
         descompresor: Descompresor::nuevo()?,
         informe: Informe::default(),
+        diario_vacio: compartido.diario.as_ref().is_none_or(DiarioRed::vacio),
+        persistidor: persist_tx,
     };
     let resultado = r.bucle(&mut lector);
     if resultado.is_err() {
@@ -314,6 +331,9 @@ pub fn recibir(
     let carpetas = std::mem::take(&mut r.carpetas);
     let mut informe = std::mem::take(&mut r.informe);
     drop(r);
+    if let Some(h) = h_persistidor {
+        let _ = h.join();
+    }
     for _ in 0..FINALIZADORES {
         let _ = final_tx.send(TrabajoFinal::Parar);
     }
@@ -326,13 +346,7 @@ pub fn recibir(
     drop(lector);
 
     if let Err(e) = resultado {
-        let _ = compartido.enviar(
-            tipo::ERROR,
-            &MensajeError {
-                mensaje: e.to_string(),
-            }
-            .codificar(),
-        );
+        let _ = compartido.enviar(tipo::ERROR, &MensajeError::de(&e).codificar());
         return Err(e);
     }
 
@@ -384,6 +398,27 @@ struct Recepcion<'a> {
     hashes_arbol: HashMap<PathBuf, Option<[u8; LONGITUD_HUELLA]>>,
     descompresor: Descompresor,
     informe: Informe,
+    /// El diario estaba vacío al empezar: no hace falta consultarlo.
+    diario_vacio: bool,
+    /// Hilo que hace duradero lo recibido de los ficheros a medias.
+    persistidor: Option<Sender<Persistencia>>,
+}
+
+/// Lo recibido de un fichero a medias, para hacerlo duradero y anotarlo.
+struct Persistencia {
+    fichero: File,
+    clave: Vec<u8>,
+    estado: EstadoRed,
+}
+
+fn persistir_en_hilo(c: &Compartido, rx: &Receiver<Persistencia>) {
+    while let Ok(p) = rx.recv() {
+        if let Some(d) = &c.diario
+            && p.fichero.sync_data().is_ok()
+        {
+            let _ = d.anotar_parcial(&p.clave, &p.estado);
+        }
+    }
 }
 
 impl Recepcion<'_> {
@@ -435,9 +470,7 @@ impl Recepcion<'_> {
                     return Ok(());
                 }
                 tipo::ERROR => {
-                    return Err(ErrorRed::Remoto(
-                        MensajeError::decodificar(&t.cuerpo)?.mensaje,
-                    ));
+                    return Err(MensajeError::decodificar(&t.cuerpo)?.a_error());
                 }
                 otro if otro >= tipo::PRIMERO_OPCIONAL => {}
                 otro => {
@@ -590,11 +623,14 @@ impl Recepcion<'_> {
             Progreso::sumar(&s.c.progreso.bytes_hechos, e.tamano);
             Necesita::Nada(MotivoListo::YaEsta)
         };
-        let anotado = self
-            .c
-            .diario
-            .as_ref()
-            .and_then(|d| d.consultar(&e.ruta).ok().flatten());
+        let anotado = if self.diario_vacio {
+            None
+        } else {
+            self.c
+                .diario
+                .as_ref()
+                .and_then(|d| d.consultar(&e.ruta).ok().flatten())
+        };
         let mut reemplazo = false;
         match std::fs::symlink_metadata(&final_) {
             Ok(m) if m.is_dir() => {
@@ -680,27 +716,31 @@ impl Recepcion<'_> {
         // Deduplicación: el mismo contenido en esta transferencia o ya en el
         // destino.
         if self.dedup && e.tamano > 0 {
-            let conocido = self
-                .c
-                .contenidos
-                .lock()
-                .ok()
-                .and_then(|c| c.get(&huella).cloned());
-            match conocido {
-                Some(Contenido::Hecho(de, tamano))
-                    if tamano == e.tamano
-                        && std::fs::metadata(&de).is_ok_and(|m| m.len() == tamano) =>
-                {
-                    return self.copiar_local(e.id, esp, de);
-                }
-                Some(Contenido::Pendiente(original)) => {
-                    self.c.sumar_pendiente(1);
-                    if let Ok(mut d) = self.c.duplicados.lock() {
-                        d.entry(original).or_default().push((e.id, esp));
+            // Con `contenidos` tomado hasta apuntar el duplicado (y en el
+            // mismo orden que el hilo del diario: contenidos, duplicados):
+            // si no, el original podría terminar entre medias y el duplicado
+            // se quedaría esperando para siempre.
+            let mut hecho_en = None;
+            if let Ok(cont) = self.c.contenidos.lock() {
+                match cont.get(&huella) {
+                    Some(Contenido::Hecho(de, tamano)) if *tamano == e.tamano => {
+                        hecho_en = Some(de.clone());
                     }
-                    return Necesita::Duplicado { de: original };
+                    Some(Contenido::Pendiente(original)) => {
+                        let original = *original;
+                        if let Ok(mut d) = self.c.duplicados.lock() {
+                            self.c.sumar_pendiente(1);
+                            d.entry(original).or_default().push((e.id, esp));
+                            return Necesita::Duplicado { de: original };
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
+            }
+            if let Some(de) = hecho_en
+                && std::fs::metadata(&de).is_ok_and(|m| m.len() == e.tamano)
+            {
+                return self.copiar_local(e.id, esp, de);
             }
             if e.tamano >= MINIMO_DEDUP_ARBOL
                 && let Some(de) = self.buscar_en_arbol(e.tamano, huella)
@@ -867,7 +907,23 @@ impl Recepcion<'_> {
                 && (a.recibido - a.persistido >= PERSISTIR_CADA
                     || a.cuando.elapsed() >= PERSISTIR_TRAS)
             {
-                persistir(self.c, a);
+                // En otro hilo: el `fsync` de un fichero grande tarda y aquí
+                // pararía la recepción. Si va atrasado, se salta esta vez.
+                a.cuando = Instant::now();
+                if let (Some(tx), Ok(f)) = (&self.persistidor, a.fichero.try_clone()) {
+                    let p = Persistencia {
+                        fichero: f,
+                        clave: a.esp.rel_bytes.clone(),
+                        estado: EstadoRed::Parcial {
+                            huella: a.esp.huella,
+                            tamano: a.esp.tamano,
+                            recibido: a.recibido,
+                        },
+                    };
+                    if tx.try_send(p).is_ok() {
+                        a.persistido = a.recibido;
+                    }
+                }
             }
         }
         Ok(())
@@ -1190,8 +1246,16 @@ fn anotar(c: &Compartido, rx: &Receiver<Terminado>, final_tx: &Sender<TrabajoFin
             return;
         };
         let mut grupo = vec![primero];
-        let limite = Instant::now() + Duration::from_millis(50);
-        while grupo.len() < 256 {
+        // Con sincronización de volumen, grupos grandes como en la copia
+        // local (fase2 §3.1): un `syncfs` cuesta lo mismo con 10 ficheros que
+        // con 4000.
+        let (ventana, maximo) = if c.sync_volumen == SincronizacionVolumen::Completa {
+            (Duration::from_millis(250), 4096)
+        } else {
+            (Duration::from_millis(50), 256)
+        };
+        let limite = Instant::now() + ventana;
+        while grupo.len() < maximo {
             match rx.recv_deadline(limite) {
                 Ok(t) => grupo.push(t),
                 Err(_) => break,
@@ -1201,13 +1265,29 @@ fn anotar(c: &Compartido, rx: &Receiver<Terminado>, final_tx: &Sender<TrabajoFin
     }
 }
 
-fn anotar_grupo(c: &Compartido, grupo: Vec<Terminado>, final_tx: &Sender<TrabajoFinal>) {
+fn sincroniza_volumen(c: &Compartido) -> bool {
+    matches!(
+        c.sync_volumen,
+        SincronizacionVolumen::Completa | SincronizacionVolumen::CacheDelDisco
+    )
+}
+
+fn anotar_grupo(c: &Compartido, mut grupo: Vec<Terminado>, final_tx: &Sender<TrabajoFinal>) {
     let n = grupo.len() as u64;
-    if c.sync_volumen != SincronizacionVolumen::No
-        && c.sync_volumen != SincronizacionVolumen::FicheroEnSerie
+    // Datos duraderos antes de renombrar. Si la sincronización del volumen
+    // falla, fichero a fichero; lo que no se pueda sincronizar no se renombra.
+    if sincroniza_volumen(c)
         && grupo.iter().any(|t| t.resultado.is_ok())
+        && c.sistema.sincronizar_volumen(&c.destino).is_err()
     {
-        let _ = c.sistema.sincronizar_volumen(&c.destino);
+        for t in &mut grupo {
+            if t.resultado.is_ok()
+                && let Err(e) = c.sistema.sincronizar_fichero(&t.esp.temporal)
+            {
+                let _ = std::fs::remove_file(&t.esp.temporal);
+                t.resultado = Err((true, format!("no se pudo sincronizar: {e}")));
+            }
+        }
     }
     let mut carpetas: HashSet<PathBuf> = HashSet::new();
     let mut confirmacion = Confirmacion::default();
@@ -1271,8 +1351,18 @@ fn anotar_grupo(c: &Compartido, grupo: Vec<Terminado>, final_tx: &Sender<Trabajo
             }
         }
     }
-    for carpeta in &carpetas {
-        let _ = c.sistema.sincronizar_carpeta(carpeta);
+    // Renombrados duraderos antes de anotarlos: un `syncfs` en lugar de un
+    // `fsync` por carpeta si el volumen lo permite.
+    let por_volumen = c.sync_volumen == SincronizacionVolumen::Completa
+        && !carpetas.is_empty()
+        && c.sistema.sincronizar_volumen(&c.destino).is_ok();
+    if !por_volumen {
+        for carpeta in &carpetas {
+            let _ = c.sistema.sincronizar_carpeta(carpeta);
+        }
+        if c.sync_volumen == SincronizacionVolumen::CacheDelDisco && !carpetas.is_empty() {
+            let _ = c.sistema.sincronizar_volumen(&c.destino);
+        }
     }
     if let Some(d) = &c.diario {
         let _ = d.anotar(&cambios);

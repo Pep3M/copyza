@@ -734,21 +734,46 @@ impl Resumen {
 pub struct MensajeError {
     /// Para el usuario.
     pub mensaje: String,
+    /// Volver a lanzar la misma orden puede terminar la transferencia (la
+    /// conexión se cortó), frente a errores que se repetirían.
+    pub reanudable: bool,
 }
 
 impl MensajeError {
+    /// Mensaje para un error de este lado.
+    pub fn de(e: &ErrorRed) -> Self {
+        Self {
+            mensaje: e.to_string(),
+            reanudable: e.reanudable(),
+        }
+    }
+
     /// Cuerpo codificado.
     pub fn codificar(&self) -> Vec<u8> {
         let mut e = Escritor::nuevo();
-        e.texto(&self.mensaje);
+        e.texto(&self.mensaje).u8(self.reanudable.into());
         e.terminar()
     }
 
     /// Lee un cuerpo.
     pub fn decodificar(cuerpo: &[u8]) -> Result<Self, ErrorRed> {
+        let mut l = Lector::nuevo(cuerpo);
+        let mensaje = l.texto()?.to_owned();
+        // Campo añadido al final: opcional.
+        let reanudable = l.queda() && l.u8()? != 0;
         Ok(Self {
-            mensaje: Lector::nuevo(cuerpo).texto()?.to_owned(),
+            mensaje,
+            reanudable,
         })
+    }
+
+    /// El error que representa en este lado.
+    pub fn a_error(self) -> ErrorRed {
+        if self.reanudable {
+            ErrorRed::RemotoReanudable(self.mensaje)
+        } else {
+            ErrorRed::Remoto(self.mensaje)
+        }
     }
 }
 

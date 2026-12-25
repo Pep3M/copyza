@@ -105,6 +105,10 @@ pub fn agente(a: ArgsAgente) -> u8 {
              no se usa desde una terminal",
         );
     }
+    // Ctrl+C en la terminal del cliente llega también a este proceso (mismo
+    // grupo con el agente local). Se ignora: el agente sale cuando se cierra
+    // su entrada, después de anotar lo recibido para reanudar.
+    let _ = ctrlc::set_handler(|| {});
     let mut t = Estandar::nuevo();
     match copyza_net::servir(&mut t, a.diarios) {
         Ok(_) => codigos::EXITO,

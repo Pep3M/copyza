@@ -590,7 +590,10 @@ fn principal() -> u8 {
         Ok(c) => c,
         Err(e) => return error_de_uso(&e),
     };
-    senal::instalar();
+    // El agente no: tiene su propio manejo (ver `remoto::agente`).
+    if !matches!(cli.orden, OrdenCli::Agent(_)) {
+        senal::instalar();
+    }
     match cli.orden {
         OrdenCli::Cp(a) => copiar(a, Operacion::Copiar),
         OrdenCli::Mv(a) => copiar(a, Operacion::Mover),

@@ -56,9 +56,7 @@ pub fn saludar_con(flujo: Flujo, propio: &Saludo) -> Result<Sesion, ErrorRed> {
     match t.tipo {
         tipo::SALUDO => {}
         tipo::ERROR => {
-            return Err(ErrorRed::Remoto(
-                MensajeError::decodificar(&t.cuerpo)?.mensaje,
-            ));
+            return Err(MensajeError::decodificar(&t.cuerpo)?.a_error());
         }
         otro => {
             return Err(ErrorRed::Protocolo(format!(
@@ -76,13 +74,7 @@ pub fn saludar_con(flujo: Flujo, propio: &Saludo) -> Result<Sesion, ErrorRed> {
             programa_remoto: otro.programa,
         }),
         Err(e) => {
-            let _ = escritor.escribir(
-                tipo::ERROR,
-                &MensajeError {
-                    mensaje: e.to_string(),
-                }
-                .codificar(),
-            );
+            let _ = escritor.escribir(tipo::ERROR, &MensajeError::de(&e).codificar());
             let _ = escritor.vaciar();
             Err(e)
         }
@@ -115,9 +107,7 @@ pub fn cliente(
     match t.tipo {
         tipo::LISTO => {}
         tipo::ERROR => {
-            return Err(ErrorRed::Remoto(
-                MensajeError::decodificar(&t.cuerpo)?.mensaje,
-            ));
+            return Err(MensajeError::decodificar(&t.cuerpo)?.a_error());
         }
         otro => {
             return Err(ErrorRed::Protocolo(format!(
@@ -173,7 +163,11 @@ pub fn servir(
     let rechazar = |s: &mut Sesion, m: String| {
         let _ = s.escritor.escribir(
             tipo::ERROR,
-            &MensajeError { mensaje: m.clone() }.codificar(),
+            &MensajeError {
+                mensaje: m.clone(),
+                reanudable: false,
+            }
+            .codificar(),
         );
         let _ = s.escritor.vaciar();
         ErrorRed::Local(m)

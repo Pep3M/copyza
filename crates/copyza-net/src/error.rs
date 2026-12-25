@@ -56,6 +56,11 @@ pub enum ErrorRed {
     #[error("el otro equipo dice: {0}")]
     Remoto(String),
 
+    /// El otro lado avisó de un error por el que vale la pena reintentar
+    /// (su conexión se cortó).
+    #[error("el otro equipo dice: {0}")]
+    RemotoReanudable(String),
+
     /// Un error local que impide seguir (destino inválido, diario ilegible…).
     #[error("{0}")]
     Local(String),
@@ -68,7 +73,7 @@ impl ErrorRed {
     pub fn reanudable(&self) -> bool {
         matches!(
             self,
-            Self::Conexion(_) | Self::Cerrada | Self::TramaDanada(_)
+            Self::Conexion(_) | Self::Cerrada | Self::TramaDanada(_) | Self::RemotoReanudable(_)
         )
     }
 }

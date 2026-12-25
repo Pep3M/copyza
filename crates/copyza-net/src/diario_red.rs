@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use redb::{ReadableDatabase, ReadableTable, TableDefinition};
+use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 
 use crate::ErrorRed;
 use crate::codec::{Escritor, Lector};
@@ -172,6 +172,18 @@ impl DiarioRed {
         Ok(t.get(ruta)?.and_then(|v| EstadoRed::decodificar(v.value())))
     }
 
+    /// `true` si no hay nada anotado (transferencia nueva): quien consulta
+    /// se puede ahorrar una lectura por fichero.
+    pub fn vacio(&self) -> bool {
+        let Ok(tx) = self.base.begin_read() else {
+            return false;
+        };
+        tx.open_table(FICHEROS)
+            .ok()
+            .and_then(|t| t.len().ok())
+            .is_some_and(|n| n == 0)
+    }
+
     /// Anota varios cambios en una sola transacción duradera (`None`
     /// borra la anotación).
     pub fn anotar(&self, cambios: &[(Vec<u8>, Option<EstadoRed>)]) -> Result<(), ErrorRed> {
@@ -191,6 +203,38 @@ impl DiarioRed {
                         t.remove(ruta.as_slice())?;
                     }
                 }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Anota lo recibido de un fichero a medias salvo que ya conste algo
+    /// más avanzado (hecho, o parcial con más recibido): las anotaciones
+    /// del hilo que persiste pueden llegar tarde, detrás de la final.
+    pub fn anotar_parcial(&self, ruta: &[u8], estado: &EstadoRed) -> Result<(), ErrorRed> {
+        let EstadoRed::Parcial {
+            huella, recibido, ..
+        } = *estado
+        else {
+            return self.anotar(&[(ruta.to_vec(), Some(*estado))]);
+        };
+        let mut tx = self.base.begin_write()?;
+        tx.set_durability(redb::Durability::Immediate)?;
+        {
+            let mut t = tx.open_table(FICHEROS)?;
+            let previo = t.get(ruta)?.and_then(|v| EstadoRed::decodificar(v.value()));
+            let avanza = match previo {
+                Some(EstadoRed::Hecho { huella: h, .. }) => h != huella,
+                Some(EstadoRed::Parcial {
+                    huella: h,
+                    recibido: r,
+                    ..
+                }) => h != huella || recibido > r,
+                None => true,
+            };
+            if avanza {
+                t.insert(ruta, estado.codificar().as_slice())?;
             }
         }
         tx.commit()?;

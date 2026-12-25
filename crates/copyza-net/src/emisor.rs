@@ -239,12 +239,25 @@ pub fn enviar(
         Some(l) => leer_respuestas(l, &salida_tx, Some(trabajos_tx), &comun, &mut informe),
         None => Err(ErrorRed::Cerrada),
     };
-    if r.is_err() {
-        comun.abortar.store(true, Ordering::Relaxed);
-        // Soltar la lectura cierra la conexión: el otro lado deja de
-        // escribir, sale y el escritor de aquí se desbloquea.
-        drop(lector.take());
-    }
+    let resumen = match r {
+        Ok(v) => v,
+        Err(e) => {
+            // ¿Falló antes el escritor? Entonces su error es la causa y lo que
+            // llegó después (el otro lado que cierra o avisa) es consecuencia.
+            let escritor_fallo = comun.abortar.swap(true, Ordering::Relaxed);
+            // Soltar la lectura cierra la conexión (si el transporte es
+            // nuestro: el stdin del agente no se cierra hasta que sale).
+            drop(lector.take());
+            drop(salida_tx);
+            // El resto de hilos se dejan terminar solos: el escritor puede
+            // seguir bloqueado en un transporte que el otro lado ya no lee, y
+            // esperarlo colgaría.
+            if escritor_fallo && let Ok(Err(ee)) = h_escritor.join() {
+                return Err(ee);
+            }
+            return Err(e);
+        }
+    };
     drop(salida_tx);
     let r_escaner = h_escaner.join();
     let r_productor = h_productor.join();
@@ -254,8 +267,8 @@ pub fn enviar(
     let r_escritor = h_escritor.join();
     drop(lector);
 
-    match r {
-        Ok(resumen) => {
+    {
+        {
             let escritos = match r_escritor {
                 Ok(Ok(n)) => n,
                 Ok(Err(e)) => return Err(e),
@@ -276,14 +289,6 @@ pub fn enviar(
             let _ = resumen;
             informe.duracion = inicio.elapsed();
             Ok(informe)
-        }
-        Err(e) => {
-            // Si el escritor falló, su error es la causa: lo que llegue
-            // después (el otro lado que cierra o avisa) es consecuencia.
-            match r_escritor {
-                Ok(Err(ee)) => Err(ee),
-                _ => Err(e),
-            }
         }
     }
 }
@@ -422,9 +427,7 @@ fn leer_respuestas(
                 return Resumen::decodificar(&t.cuerpo);
             }
             tipo::ERROR => {
-                return Err(ErrorRed::Remoto(
-                    MensajeError::decodificar(&t.cuerpo)?.mensaje,
-                ));
+                return Err(MensajeError::decodificar(&t.cuerpo)?.a_error());
             }
             otro if otro >= tipo::PRIMERO_OPCIONAL => {}
             otro => {
