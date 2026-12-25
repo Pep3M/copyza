@@ -204,10 +204,9 @@ fn el_portapapeles_ida_y_vuelta() {
         return;
     }
     let rutas = [Path::new(r"C:\Fotos\año 2026"), Path::new(r"D:\ñ\😀.txt")];
-    if let Err(e) = portapapeles::escribir(&rutas, true) {
-        eprintln!("sin portapapeles en esta sesión: {e}");
-        return;
-    }
+    // Los ejecutores de Windows de la CI tienen sesión de escritorio: si no
+    // se puede abrir el portapapeles, es un fallo de verdad.
+    portapapeles::escribir(&rutas, true).expect("escribir en el portapapeles");
     let c = portapapeles::leer().expect("leer").expect("hay ficheros");
     assert!(c.mover);
     assert_eq!(
