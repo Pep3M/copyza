@@ -13,6 +13,7 @@ Cada caso dice qué preparar, qué ejecutar, cuánto tarda y qué devolver. Se p
 | [5](#5-modo-discreto) | Cualquiera con un HDD | Otro programa conserva ≥ 70 % de su velocidad | 20 min |
 | [6](#6-línea-base-de-la-fase-0-windows-y-macos) | Windows y macOS | Línea base con Robocopy, FastCopy, TeraCopy, Explorador y Finder | 1-2 h por máquina |
 | [7](#7-interfaz-fase-3-pruebas-a-mano) | Linux, Windows y macOS (una memoria USB) | La interfaz: arranque, memoria, bandeja, notificaciones, al terminar, soltar, diálogos, favoritos, lector de pantalla y «reducir movimiento» | 1-1,5 h por máquina |
+| [8](#8-integración-con-el-sistema-fase-4-pruebas-a-mano) | Linux (con Nautilus, Dolphin, Thunar o Nemo), Windows y macOS | Menús de los exploradores, Ctrl+V del Explorador, soltar sobre el icono y desinstalación limpia | 30-45 min por máquina |
 
 ## 0. Preparación (una vez por máquina)
 
@@ -430,3 +431,64 @@ Hace falta haber hecho unas cuantas copias: una completa, una cancelada y una co
 4. «Guardar las copias durante» 30 días, 90 días, 1 año o siempre: al acortarlo, las copias más antiguas desaparecen ya del Registro y lo dice.
 5. Tema (el del sistema, claro, oscuro) cambia al momento; el idioma, desde el próximo arranque. Cerrar y volver a abrir: todo sigue como se dejó.
 6. «Al terminar cada copia» y «Cada tanda, cuando terminen todas» ofrecen lo mismo que en P5 y P6.
+
+## 8. Integración con el sistema (Fase 4): pruebas a mano
+
+Lo de [diseno/fase4](../diseno/fase4.md) que la CI no puede ver: que los menús salgan de verdad en cada explorador y que lancen la ventana con lo elegido. La CI ya comprueba lo que se escribe (ficheros y registro, en un HOME y una clave de pruebas), que `quitar` lo deja todo como estaba, que el portapapeles de Windows se lee bien y, en macOS, que Automator ejecuta el servicio.
+
+**Preparación.** Compilar la CLI y la interfaz (`cargo build --release -p copyza-cli -p copyza-app`); `copyza integrar` busca `copyza-app` junto a `copyza` (o `--app RUTA`). Antes de empezar, `copyza integrar estado` tiene que decir «no instalado» en todo. **Qué devolver**: como en el caso 7, por cada prueba «bien», «mal: lo que pasó» o «no probada», con el sistema, su versión y el gestor de ficheros.
+
+| # | Prueba | Dónde |
+|---|---|---|
+| I1 | Menú contextual: copiar y mover lo seleccionado | L (cada gestor que haya), W, M |
+| I2 | «Copiar aquí» / «Pegar con Copyza» en una carpeta | L, W, M |
+| I3 | Ctrl+V del Explorador con `--sustituir-pegado` | W |
+| I4 | Soltar sobre el icono | L (dock o lanzador que acepte soltar), W |
+| I5 | Quitar y comprobar que todo queda como estaba | L, W, M |
+
+### I1. Menú contextual: copiar y mover lo seleccionado
+
+1. `copyza integrar instalar` (en Linux instala los gestores que encuentra en el `PATH` y el `.desktop`; se puede elegir con `--gestor`). Dice qué escribió.
+2. Abrir el explorador (cerrarlo antes del todo si ya estaba abierto: Nautilus con `nautilus -q`, Dolphin y Thunar cerrando todas sus ventanas; Finder lee los servicios al momento con `pbs -update`, que ya lanza `instalar`).
+3. Seleccionar **varios** ficheros y una carpeta, menú contextual:
+   - Nautilus: «Copiar con Copyza…» en el primer nivel si está nautilus-python, o en el submenú **Scripts** si no.
+   - Dolphin, Thunar y Nemo: en el primer nivel.
+   - Finder: en **Servicios** (o «Acciones rápidas»), al final del menú.
+   - Windows 10: en el primer nivel; Windows 11: en «Mostrar más opciones» (Mayús+F10). El primer nivel del menú nuevo de Windows 11 necesita un paquete MSIX firmado: Fase 7.
+4. «Copiar con Copyza…» abre la ventana con **«Nueva copia»** y los orígenes elegidos, **todos** (en Windows el Explorador lanza un proceso por elemento y la instancia única los junta; con 20 o más ficheros, comprobar que no falta ninguno y que no sale un aviso de «¿abrir 20 elementos?»). Pide el destino; elegirlo y copiar.
+5. «Mover con Copyza…»: lo mismo, con «Mover» marcado.
+6. Con la ventana ya abierta, repetir: no se abre otra, la misma se pone delante.
+7. **Windows**: que no aparezca ninguna ventana de consola negra al lanzar desde el menú (el binario release no tiene consola).
+
+### I2. «Copiar aquí» / «Pegar con Copyza» en una carpeta
+
+1. Linux y macOS: clic derecho en el **fondo** de una carpeta (o sobre una carpeta) → «Copiar aquí con Copyza…»: se abre «Nueva copia» con esa carpeta como destino y sin orígenes. Añadirlos y copiar.
+2. Windows: copiar ficheros en el Explorador (Ctrl+C), clic derecho en el fondo de otra carpeta → **«Pegar con Copyza»**: empieza a copiar ahí sin preguntar nada.
+3. Windows: **cortar** (Ctrl+X) y «Pegar con Copyza»: los **mueve**. «Mover aquí con Copyza» mueve aunque se hayan copiado.
+4. Windows: «Pegar con Copyza» sobre una carpeta (no el fondo) pega dentro de ella; y en la raíz de una unidad (`D:\`) también.
+5. Windows: con el portapapeles sin ficheros (copiar un texto), «Pegar con Copyza» abre «Nueva copia» hacia esa carpeta.
+
+### I3. Ctrl+V del Explorador con `--sustituir-pegado` (Windows)
+
+1. `copyza integrar instalar --sustituir-pegado`. En el Administrador de tareas aparece un `copyza-app.exe` más (el del pegado, sin ventana, unos pocos MB).
+2. Copiar ficheros (Ctrl+C), ir a otra carpeta, **Ctrl+V**: pega Copyza, no el Explorador.
+3. Lo que **no** debe tomar Copyza (pega o escribe el Explorador como siempre): Ctrl+V con texto copiado; Ctrl+V en la barra de direcciones, en el buscador y al renombrar un fichero; Ctrl+V en «Este equipo», «Acceso rápido» o una biblioteca (carpetas virtuales: el Explorador pega solo); Ctrl+Mayús+V; Ctrl+V en el escritorio.
+4. Con pestañas (Windows 11): Ctrl+V pega en la pestaña que se ve.
+5. Cerrar la sesión y volver a entrar: sigue funcionando (arranca con la sesión).
+6. Matar el proceso del pegado desde el Administrador de tareas: Ctrl+V vuelve a ser el del Explorador al instante, sin reiniciar nada.
+7. `copyza integrar instalar` (sin la opción): en unos 5 s el proceso del pegado se cierra solo y Ctrl+V vuelve a ser el del Explorador.
+
+### I4. Soltar sobre el icono
+
+1. Linux: con `copyza integrar instalar --gestor escritorio`, Copyza sale en el menú de aplicaciones. Soltar ficheros sobre su icono en un dock que lo permita (el de GNOME o el gestor de tareas de KDE) abre «Nueva copia» con ellos. «Abrir con → Copyza» sobre una carpeta, igual. Comprobar que **abrir una carpeta con doble clic sigue abriendo el gestor de ficheros** (Copyza no debe pasar a ser el programa por defecto de las carpetas).
+2. Windows: soltar ficheros sobre `copyza-app.exe` (o sobre un acceso directo a él): «Nueva copia» con ellos. Un solo elemento siempre va a «Nueva copia»; con varios, el último se toma como destino si es una carpeta, como `copyza-app ORIGEN... DESTINO` (mejor usar un acceso directo con `--nueva` en sus argumentos).
+3. macOS: soltar sobre el icono del Dock necesita `Copyza.app` (Fase 7): no se prueba aún.
+
+### I5. Quitar y comprobar que todo queda como estaba
+
+1. Si se usa Thunar, antes de instalar copiar `~/.config/Thunar/uca.xml` (si existe) a otro sitio para comparar.
+2. `copyza integrar quitar`: dice qué quitó. `copyza integrar estado`: «no instalado» en todo.
+3. Los menús ya no salen (reabrir los exploradores). Las acciones propias del usuario siguen ahí (Thunar: comparar `uca.xml` con la copia: tiene que ser igual; si no existía, no debe existir).
+4. Windows: el menú del Explorador ya no tiene las entradas, Ctrl+V es el del Explorador y en `regedit`, `HKCU\Software\Classes\AllFilesystemObjects\shell`, `HKCU\Software\Copyza` y el valor `CopyzaPegado` de `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` ya no tienen nada de Copyza.
+5. macOS: `~/Library/Services` ya no tiene los tres `.workflow`.
+

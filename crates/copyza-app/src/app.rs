@@ -613,15 +613,39 @@ impl App {
         }
     }
 
-    /// Lo que manda otra instancia: enseña la ventana y copia lo que traiga.
-    pub fn atender(&self, mut rutas: Vec<PathBuf>) {
+    /// Lo que manda otra instancia: enseña la ventana y hace lo que pida.
+    pub fn atender(&self, pedido: crate::argumentos::Pedido) {
         self.mostrar();
-        if rutas.len() >= 2
-            && let Some(destino) = rutas.pop()
-        {
-            self.copiar(Operacion::Copiar, rutas, destino);
+        self.hacer(pedido);
+    }
+
+    // --- Fase 4: lo que piden los menús de los exploradores (fase4 §6) ---
+    /// Copia o mueve ya (orígenes y destino), o abre «Nueva copia» con los
+    /// orígenes o hacia una carpeta.
+    pub fn hacer(&self, pedido: crate::argumentos::Pedido) {
+        use crate::argumentos::Encargo;
+        let operacion = if pedido.mover {
+            Operacion::Mover
+        } else {
+            Operacion::Copiar
+        };
+        let mut rutas = pedido.rutas;
+        match pedido.encargo {
+            Encargo::Directo => {
+                if rutas.len() >= 2
+                    && let Some(destino) = rutas.pop()
+                {
+                    self.copiar(operacion, rutas, destino);
+                }
+            }
+            // Sin rutas (el menú de aplicaciones lanza `--nueva` sin
+            // ficheros), solo la ventana.
+            Encargo::Nueva if rutas.is_empty() => {}
+            Encargo::Nueva => crate::entrada::nueva_con(rutas, pedido.mover),
+            Encargo::Hacia => crate::entrada::nueva_hacia(rutas.pop(), pedido.mover),
         }
     }
+    // --- fin Fase 4 ---
     // --- fin G ---
 
     fn compartido(&self) -> &Arc<Compartido> {

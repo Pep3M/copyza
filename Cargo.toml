@@ -17,9 +17,12 @@ publish = false
 # Crates internos. Grafo de la Fase 3 (ver docs/diseno/fase3.md §7.1):
 # copyza-app → {copyza-vista, copyza-io}; copyza-vista → copyza-core;
 # copyza-cli → copyza-core → {copyza-io, copyza-hash}; copyza-io y copyza-hash no dependen de nadie.
+# Fase 4: copyza-cli → copyza-shell (`copyza integrar`) y, solo en Windows,
+# copyza-app → copyza-shell (portapapeles y pegado del Explorador).
 copyza-core = { path = "crates/copyza-core" }
 copyza-hash = { path = "crates/copyza-hash" }
 copyza-io = { path = "crates/copyza-io" }
+copyza-shell = { path = "crates/copyza-shell" }
 copyza-vista = { path = "crates/copyza-vista" }
 
 # Externos. Se declaran todos aquí, también los de los paquetes de trabajo que

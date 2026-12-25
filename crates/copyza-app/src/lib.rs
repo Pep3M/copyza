@@ -44,7 +44,6 @@ pub mod medir;
 // --- fin L ---
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -59,7 +58,7 @@ use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use rfd as _;
 
 use crate::app::{App, Config};
-use crate::argumentos::{Argumentos, Orden};
+use crate::argumentos::{Argumentos, Encargo, Orden, Pedido};
 use crate::escritorio::{Escritorio as _, Permiso};
 // --- G ---
 use crate::bandeja::EscritorioReal;
@@ -83,7 +82,7 @@ const SALIDA_SIN_VENTANA: u8 = 3;
 
 /// Punto de entrada del binario `copyza-app`.
 pub fn ejecutar() -> ExitCode {
-    let args = match argumentos::leer(std::env::args_os().skip(1)) {
+    let mut args = match argumentos::leer(std::env::args_os().skip(1)) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("copyza-app: {e}\n\n{}", argumentos::AYUDA);
@@ -99,13 +98,75 @@ pub fn ejecutar() -> ExitCode {
             println!("{}", argumentos::AYUDA);
             ExitCode::SUCCESS
         }
+        Orden::PegadoExplorador => pegado_explorador(),
         Orden::Ventana => {
+            // --- Fase 4: menús de los exploradores y pegar ---
+            preparar_pedido(&mut args);
             // El escritorio real (paquetes G y H) se construye con este permiso.
             let permiso = Permiso::conceder();
             abrir_ventana(&args, permiso)
         }
     }
 }
+
+// --- Fase 4: integración con el sistema (docs/diseno/fase4.md §6) ---
+/// Rutas absolutas (la primera instancia tiene otra carpeta de trabajo) y
+/// `--pegar-en` resuelto: en Windows, los ficheros del portapapeles van a la
+/// carpeta (movidos si se cortaron); si no hay, o en Linux y macOS, se abre
+/// «Nueva copia» hacia ella.
+fn preparar_pedido(args: &mut Argumentos) {
+    for r in &mut args.pedido.rutas {
+        if let Ok(a) = std::path::absolute(&*r) {
+            *r = a;
+        }
+    }
+    let Some(carpeta) = args.pegar_en.take() else {
+        return;
+    };
+    let carpeta = std::path::absolute(&carpeta).unwrap_or(carpeta);
+    #[cfg(windows)]
+    match copyza_shell::explorador::portapapeles::leer() {
+        Ok(Some(c)) => {
+            let mut rutas = c.rutas;
+            rutas.push(carpeta);
+            args.pedido = Pedido {
+                encargo: Encargo::Directo,
+                mover: args.pedido.mover || c.mover,
+                rutas,
+            };
+            return;
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("copyza-app: no se pudo leer el portapapeles: {e}"),
+    }
+    args.pedido = Pedido {
+        encargo: Encargo::Hacia,
+        mover: args.pedido.mover,
+        rutas: vec![carpeta],
+    };
+}
+
+/// `--pegado-explorador`: el proceso que sustituye Ctrl+V en el Explorador
+/// (fase4 §3.3). Sin ventana ni Slint.
+fn pegado_explorador() -> ExitCode {
+    #[cfg(windows)]
+    {
+        let Ok(app) = std::env::current_exe() else {
+            return ExitCode::from(1);
+        };
+        let codigo = copyza_shell::explorador::pegado::residente(
+            &app,
+            &copyza_shell::explorador::Raices::default(),
+        );
+        ExitCode::from(u8::try_from(codigo).unwrap_or(1))
+    }
+    #[cfg(not(windows))]
+    {
+        eprintln!("copyza-app: --pegado-explorador solo existe en Windows");
+        ExitCode::from(2)
+    }
+}
+// --- fin Fase 4 ---
 
 fn abrir_ventana(args: &Argumentos, permiso: Permiso) -> ExitCode {
     // Una biblioteca del sistema que falta (libxkbcommon-x11, por ejemplo)
@@ -187,7 +248,7 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
     let instancia = if args.salir_tras_primer_fotograma {
         None
     } else {
-        match primera_instancia(&args.rutas) {
+        match primera_instancia(&args.pedido) {
             Ok(i) => i,
             Err(Entregada) => return Ok(()),
         }
@@ -231,12 +292,12 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
 
     // Todo lo que no hace falta para pintar espera al primer fotograma (§2.5).
     let salir = args.salir_tras_primer_fotograma;
-    let mut pendiente = Some((app.clone(), args.rutas.clone(), conectar_g.clone()));
+    let mut pendiente = Some((app.clone(), args.pedido.clone(), conectar_g.clone()));
     let notificador = ui.window().set_rendering_notifier(move |estado, _| {
         if matches!(estado, slint::RenderingState::AfterRendering)
-            && let Some((app, rutas, conectar_g)) = pendiente.take()
+            && let Some((app, pedido, conectar_g)) = pendiente.take()
         {
-            primer_fotograma(salir, app, rutas, conectar_g);
+            primer_fotograma(salir, app, pedido, conectar_g);
         }
     });
     match notificador {
@@ -256,7 +317,7 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
         // El filtro de winit es uno por ventana: también recibe los ficheros
         // soltados (paquete F).
         Err(slint::SetRenderingNotifierError::Unsupported) => {
-            let mut pendiente = Some((app.clone(), args.rutas.clone(), conectar_g.clone()));
+            let mut pendiente = Some((app.clone(), args.pedido.clone(), conectar_g.clone()));
             // --- F: soltar ficheros ---
             let mut soltar = entrada::receptor_soltar(&ui);
             ui.window().on_winit_window_event(move |_, evento| {
@@ -264,10 +325,10 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
                 // --- L: medida de la interfaz ---
                 medir::evento_winit(evento);
                 if matches!(evento, winit::event::WindowEvent::RedrawRequested)
-                    && let Some((app, rutas, conectar_g)) = pendiente.take()
+                    && let Some((app, pedido, conectar_g)) = pendiente.take()
                 {
                     slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-                        primer_fotograma(salir, app, rutas, conectar_g);
+                        primer_fotograma(salir, app, pedido, conectar_g);
                     });
                 }
                 EventResult::Propagate
@@ -302,11 +363,11 @@ struct Entregada;
 
 /// Ocupa el sitio de la primera instancia. `None` si no se pudo saber: se
 /// sigue como una instancia aparte.
-fn primera_instancia(rutas: &[PathBuf]) -> Result<Option<Instancia>, Entregada> {
+fn primera_instancia(pedido: &Pedido) -> Result<Option<Instancia>, Entregada> {
     let Some(carpeta) = instancia::carpeta_por_defecto() else {
         return Ok(None);
     };
-    match instancia::arrancar(&carpeta, rutas, instancia::PLAZO) {
+    match instancia::arrancar(&carpeta, pedido, instancia::PLAZO) {
         Arranque::Primera(i) => Ok(Some(i)),
         Arranque::Entregada => Err(Entregada),
         Arranque::Aparte(motivo) => {
@@ -344,7 +405,7 @@ fn tras_primer_fotograma_g(
 // --- fin G ---
 
 /// Lo que se hace tras el primer fotograma: medir y salir, o seguir arrancando.
-fn primer_fotograma(salir: bool, app: App, rutas: Vec<PathBuf>, conectar_g: Rc<dyn Fn()>) {
+fn primer_fotograma(salir: bool, app: App, pedido: Pedido, conectar_g: Rc<dyn Fn()>) {
     if salir {
         let ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -358,7 +419,7 @@ fn primer_fotograma(salir: bool, app: App, rutas: Vec<PathBuf>, conectar_g: Rc<d
         if let Some(ui) = app.ventana() {
             medir::primer_fotograma(&ui);
         }
-        tras_primer_fotograma(&app, rutas);
+        tras_primer_fotograma(&app, pedido);
         // --- G: bandeja, notificaciones e instancia única ---
         conectar_g();
     });
@@ -366,17 +427,14 @@ fn primer_fotograma(salir: bool, app: App, rutas: Vec<PathBuf>, conectar_g: Rc<d
 
 /// Arranque diferido (fase3 §2.5): las copias pendientes de reanudar y la
 /// copia pedida por argumentos.
-fn tras_primer_fotograma(app: &App, mut rutas: Vec<PathBuf>) {
+fn tras_primer_fotograma(app: &App, pedido: Pedido) {
     app.cargar_pendientes();
     // --- K: «reducir movimiento» del sistema ---
     if let Some(ui) = app.ventana() {
         accesibilidad::leer_movimiento_del_sistema(&ui);
     }
-    if rutas.len() >= 2
-        && let Some(destino) = rutas.pop()
-    {
-        app.copiar(copyza_core::Operacion::Copiar, rutas, destino);
-    }
+    // --- Fase 4: copiar, mover o abrir «Nueva copia» ---
+    app.hacer(pedido);
 }
 
 /// Si se pidió FemtoVG y la ventana no se pudo crear (sin OpenGL) pero hay

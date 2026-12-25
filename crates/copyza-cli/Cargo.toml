@@ -21,6 +21,8 @@ copyza-core.workspace = true
 # Solo para escribir manifiestos (`--manifiesto`) en el formato de b3sum/sha256sum.
 copyza-hash.workspace = true
 ctrlc.workspace = true
+# `copyza integrar` (Fase 4): menús de los exploradores.
+copyza-shell.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

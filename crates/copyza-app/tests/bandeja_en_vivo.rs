@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use copyza_app::app::{App, Config};
+use copyza_app::argumentos::Pedido;
 use copyza_app::escritorio::{EscritorioFalso, Llamada};
 use copyza_app::instancia::{Arranque, arrancar};
 use copyza_app::{VentanaPrincipal, bandeja};
@@ -64,7 +65,8 @@ fn cerrar_ocultar_segunda_instancia_y_salir() {
     ui.show().expect("mostrar");
 
     let carpeta = t.path().join("instancia");
-    let Arranque::Primera(mut instancia) = arrancar(&carpeta, &[], PLAZO) else {
+    let Arranque::Primera(mut instancia) = arrancar(&carpeta, &Pedido::directo(Vec::new()), PLAZO)
+    else {
         panic!("debería ser la primera instancia");
     };
     instancia.escuchar(bandeja::recibir).expect("escuchar");
@@ -102,7 +104,7 @@ fn cerrar_ocultar_segunda_instancia_y_salir() {
                 let (e, carpeta) = (e.clone(), carpeta.clone());
                 let rutas = [segundo_origen.clone(), segundo_destino.clone()];
                 std::thread::spawn(move || {
-                    let a = arrancar(&carpeta, &rutas, PLAZO);
+                    let a = arrancar(&carpeta, &Pedido::directo(rutas.to_vec()), PLAZO);
                     e.store(matches!(a, Arranque::Entregada), Ordering::SeqCst);
                 });
                 1

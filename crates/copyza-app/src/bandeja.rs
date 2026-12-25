@@ -326,10 +326,10 @@ fn menu(icono: &Bandeja, ui: &VentanaPrincipal) {
 
 /// Lo que manda otra instancia (desde su hilo): enseña la ventana y, si trae
 /// orígenes y destino, copia. `false` si la aplicación se está cerrando.
-pub fn recibir(rutas: Vec<std::path::PathBuf>) -> bool {
+pub fn recibir(pedido: crate::argumentos::Pedido) -> bool {
     slint::invoke_from_event_loop(move || {
         if let Some(a) = app() {
-            a.atender(rutas);
+            a.atender(pedido);
         }
     })
     .is_ok()

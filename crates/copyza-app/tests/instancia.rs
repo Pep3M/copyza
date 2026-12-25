@@ -10,9 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use copyza_app::instancia::{Arranque, Instancia, arrancar};
+use copyza_app::argumentos::{Encargo, Pedido};
+use copyza_app::instancia::{Arranque, Instancia};
 
 const PLAZO: Duration = Duration::from_secs(60);
+
+/// Como `copyza-app ORIGEN... DESTINO`.
+fn arrancar(carpeta: &Path, rutas: &[PathBuf], plazo: Duration) -> Arranque {
+    copyza_app::instancia::arrancar(carpeta, &Pedido::directo(rutas.to_vec()), plazo)
+}
 
 fn primera(carpeta: &Path) -> Instancia {
     match arrancar(carpeta, &[], PLAZO) {
@@ -32,7 +38,8 @@ fn la_segunda_entrega_sus_rutas_y_sale() {
     let t = tempfile::tempdir().expect("tmp");
     let mut uno = primera(t.path());
     let (tx, rx) = channel();
-    uno.escuchar(move |r| tx.send(r).is_ok()).expect("escuchar");
+    uno.escuchar(move |p| tx.send(p.rutas).is_ok())
+        .expect("escuchar");
 
     let dos = arrancar(t.path(), &rutas(&["/a b/ñ", "/destino"]), PLAZO);
     assert!(matches!(dos, Arranque::Entregada), "{dos:?}");
@@ -50,13 +57,38 @@ fn la_segunda_entrega_sus_rutas_y_sale() {
 }
 
 #[test]
+fn el_encargo_y_mover_llegan_con_las_rutas() {
+    let t = tempfile::tempdir().expect("tmp");
+    let mut uno = primera(t.path());
+    let (tx, rx) = channel();
+    uno.escuchar(move |p| tx.send(p).is_ok()).expect("escuchar");
+    let pedido = Pedido {
+        encargo: Encargo::Nueva,
+        mover: true,
+        rutas: rutas(&["/a", "/b c"]),
+    };
+    let dos = copyza_app::instancia::arrancar(t.path(), &pedido, PLAZO);
+    assert!(matches!(dos, Arranque::Entregada), "{dos:?}");
+    assert_eq!(rx.recv_timeout(PLAZO), Ok(pedido));
+    let hacia = Pedido {
+        encargo: Encargo::Hacia,
+        mover: false,
+        rutas: rutas(&["/destino"]),
+    };
+    let tres = copyza_app::instancia::arrancar(t.path(), &hacia, PLAZO);
+    assert!(matches!(tres, Arranque::Entregada), "{tres:?}");
+    assert_eq!(rx.recv_timeout(PLAZO), Ok(hacia));
+}
+
+#[test]
 fn la_segunda_espera_a_que_la_primera_abra_su_ventana() {
     let t = tempfile::tempdir().expect("tmp");
     let mut uno = primera(t.path());
     let carpeta = t.path().to_owned();
     let dos = std::thread::spawn(move || arrancar(&carpeta, &rutas(&["/a", "/b"]), PLAZO));
     let (tx, rx) = channel();
-    uno.escuchar(move |r| tx.send(r).is_ok()).expect("escuchar");
+    uno.escuchar(move |p| tx.send(p.rutas).is_ok())
+        .expect("escuchar");
     assert!(matches!(dos.join(), Ok(Arranque::Entregada)));
     assert_eq!(rx.recv_timeout(PLAZO), Ok(rutas(&["/a", "/b"])));
 }
@@ -103,7 +135,8 @@ fn sin_el_testigo_no_se_acepta_nada() {
     let t = tempfile::tempdir().expect("tmp");
     let mut uno = primera(t.path());
     let (tx, rx) = channel();
-    uno.escuchar(move |r| tx.send(r).is_ok()).expect("escuchar");
+    uno.escuchar(move |p| tx.send(p.rutas).is_ok())
+        .expect("escuchar");
     let datos = std::fs::read_to_string(t.path().join("instancia")).expect("datos");
     let puerto: u16 = datos
         .lines()

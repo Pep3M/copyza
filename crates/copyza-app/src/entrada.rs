@@ -661,6 +661,30 @@ pub fn soltar(rutas: Vec<PathBuf>) {
     }
 }
 
+// --- Fase 4: menús de los exploradores (fase4 §6) ---
+/// «Copiar con Copyza…» y «Mover con Copyza…»: abre «Nueva copia» en el modo
+/// pedido y añade los orígenes. Varios procesos lanzados a la vez por el
+/// Explorador (uno por fichero) se van sumando a la misma.
+pub fn nueva_con(rutas: Vec<PathBuf>, mover: bool) {
+    if let Some(n) = actual() {
+        n.abrir(mover);
+        n.anadir(rutas);
+    }
+}
+
+/// «Copiar aquí con Copyza…» (o «Pegar» sin ficheros en el portapapeles):
+/// abre «Nueva copia» con el destino puesto; faltan los orígenes.
+pub fn nueva_hacia(destino: Option<PathBuf>, mover: bool) {
+    let Some(n) = actual() else { return };
+    n.abrir(mover);
+    if let Some(d) = destino {
+        n.con_global(|g| g.set_destino(d.display().to_string().into()));
+        *n.destino.borrow_mut() = Some(d);
+        n.parar_previa(true, false);
+    }
+}
+// --- fin Fase 4 ---
+
 /// Último resumen de vista previa que llegó a la ventana de este hilo.
 pub fn ultimo_resumen() -> Option<ResumenVistaPrevia> {
     actual().and_then(|n| *n.resumen.borrow())

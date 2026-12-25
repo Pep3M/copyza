@@ -12,8 +12,9 @@
 //!   Quien no puede leerlo (otro usuario del equipo) no puede mandar copias.
 //!
 //! Protocolo, por líneas: el cliente manda el testigo y espera `listo`; manda
-//! cada ruta en hexadecimal (los bytes tal cual, porque un nombre puede no ser
-//! UTF-8) y `fin`; y espera `hecho`. Las rutas no salen hasta el `listo`: si la
+//! `pedido ENCARGO MOVER` (qué hacer con las rutas, fase4 §6), cada ruta en
+//! hexadecimal (los bytes tal cual, porque un nombre puede no ser UTF-8) y
+//! `fin`; y espera `hecho`. Las rutas no salen hasta el `listo`: si la
 //! primera no contesta, el que llegó puede copiar por su cuenta sin que la
 //! copia se haga dos veces.
 //!
@@ -29,6 +30,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use crate::argumentos::{Encargo, Pedido};
 
 const CERROJO: &str = "instancia.cerrojo";
 const DATOS: &str = "instancia";
@@ -87,13 +90,16 @@ pub fn carpeta_por_defecto() -> Option<PathBuf> {
     })
 }
 
-/// Ocupa el sitio de la primera instancia o le manda `rutas` a la que ya lo
-/// tiene. Sin otra instancia tarda menos de un milisegundo.
-pub fn arrancar(carpeta: &Path, rutas: &[PathBuf], plazo: Duration) -> Arranque {
+/// Ocupa el sitio de la primera instancia o le manda el pedido a la que ya
+/// lo tiene. Sin otra instancia tarda menos de un milisegundo.
+pub fn arrancar(carpeta: &Path, pedido: &Pedido, plazo: Duration) -> Arranque {
     // La primera tiene otra carpeta de trabajo: las rutas van absolutas.
-    let absolutas: Result<Vec<PathBuf>, _> = rutas.iter().map(std::path::absolute).collect();
-    let rutas = match absolutas {
-        Ok(r) => r,
+    let absolutas: Result<Vec<PathBuf>, _> = pedido.rutas.iter().map(std::path::absolute).collect();
+    let pedido = match absolutas {
+        Ok(rutas) => Pedido {
+            rutas,
+            ..pedido.clone()
+        },
         Err(e) => return Arranque::Aparte(e.to_string()),
     };
     let cerrojo = match abrir_cerrojo(carpeta) {
@@ -115,7 +121,7 @@ pub fn arrancar(carpeta: &Path, rutas: &[PathBuf], plazo: Duration) -> Arranque 
         let queda = plazo.saturating_sub(inicio.elapsed());
         // Puede fallar porque la primera aún no ha escrito sus datos o porque
         // se está cerrando: se vuelve a mirar el cerrojo.
-        let motivo = match entregar(&carpeta.join(DATOS), &rutas, queda) {
+        let motivo = match entregar(&carpeta.join(DATOS), &pedido, queda) {
             Ok(()) => return Arranque::Entregada,
             Err(e) => e.to_string(),
         };
@@ -179,11 +185,11 @@ impl Instancia {
     }
 
     /// Empieza a atender a las siguientes instancias en un hilo. `recibir` es
-    /// llamado con las rutas de cada una (vacías: solo enseñar la ventana) y
-    /// dice si se hace cargo. Las que llegaron antes estaban esperando.
+    /// llamado con el pedido de cada una (sin rutas: solo enseñar la ventana)
+    /// y dice si se hace cargo. Las que llegaron antes estaban esperando.
     pub fn escuchar(
         &mut self,
-        recibir: impl Fn(Vec<PathBuf>) -> bool + Send + 'static,
+        recibir: impl Fn(Pedido) -> bool + Send + 'static,
     ) -> io::Result<()> {
         let Some(oyente) = self.oyente.take() else {
             return Ok(());
@@ -228,11 +234,7 @@ impl Drop for Instancia {
     }
 }
 
-fn atender(
-    c: &TcpStream,
-    testigo: &str,
-    recibir: &impl Fn(Vec<PathBuf>) -> bool,
-) -> io::Result<()> {
+fn atender(c: &TcpStream, testigo: &str, recibir: &impl Fn(Pedido) -> bool) -> io::Result<()> {
     c.set_read_timeout(Some(PLAZO_CLIENTE))?;
     c.set_write_timeout(Some(PLAZO_CLIENTE))?;
     let mut lector = BufReader::new(Read::take(c, MAX_MENSAJE));
@@ -241,18 +243,27 @@ fn atender(
     }
     let mut salida = c;
     salida.write_all(b"listo\n")?;
-    let mut rutas = Vec::new();
+    let mut pedido = Pedido::directo(Vec::new());
     loop {
         let l = linea(&mut lector)?;
         if l == "fin" {
             break;
         }
-        rutas.push(ruta_de_hex(&l).ok_or(io::ErrorKind::InvalidData)?);
+        // Las rutas en hexadecimal nunca llevan espacios.
+        if let Some(resto) = l.strip_prefix("pedido ") {
+            let (encargo, mover) = resto.split_once(' ').ok_or(io::ErrorKind::InvalidData)?;
+            pedido.encargo = Encargo::de_nombre(encargo).ok_or(io::ErrorKind::InvalidData)?;
+            pedido.mover = mover == "1";
+            continue;
+        }
+        pedido
+            .rutas
+            .push(ruta_de_hex(&l).ok_or(io::ErrorKind::InvalidData)?);
     }
-    salida.write_all(if recibir(rutas) { b"hecho\n" } else { b"no\n" })
+    salida.write_all(if recibir(pedido) { b"hecho\n" } else { b"no\n" })
 }
 
-fn entregar(datos: &Path, rutas: &[PathBuf], plazo: Duration) -> io::Result<()> {
+fn entregar(datos: &Path, pedido: &Pedido, plazo: Duration) -> io::Result<()> {
     let texto = std::fs::read_to_string(datos)?;
     let mut lineas = texto.lines();
     let puerto: u16 = lineas
@@ -271,8 +282,12 @@ fn entregar(datos: &Path, rutas: &[PathBuf], plazo: Duration) -> io::Result<()> 
     if linea(&mut lector)? != "listo" {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let mut mensaje = String::new();
-    for r in rutas {
+    let mut mensaje = format!(
+        "pedido {} {}\n",
+        pedido.encargo.nombre(),
+        u8::from(pedido.mover)
+    );
+    for r in &pedido.rutas {
         mensaje.push_str(&hex_de_ruta(r));
         mensaje.push('\n');
     }

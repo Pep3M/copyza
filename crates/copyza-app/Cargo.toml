@@ -28,6 +28,10 @@ sys-locale.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
 
+# Portapapeles del Explorador y su pegado (fase4 §3).
+[target.'cfg(windows)'.dependencies]
+copyza-shell.workspace = true
+
 [build-dependencies]
 slint-build.workspace = true
 

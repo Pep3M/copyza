@@ -8,6 +8,7 @@
 
 mod formato;
 mod historial;
+mod integrar;
 mod manifiesto;
 mod salida;
 mod senal;
@@ -163,6 +164,20 @@ enum OrdenCli {
         after_help = "Ejemplos:\n  copyza historial fotos usb\n  copyza historial --resultado con-errores --desde 2026-12-01\n  copyza historial --exportar 3f2a ~/informes"
     )]
     Historial(historial::ArgsHistorial),
+    /// Menús de los exploradores: «Copiar con Copyza…» y demás
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza integrar <instalar|quitar|estado> [OPCIONES]",
+        subcommand_help_heading = "Acciones",
+        subcommand_value_name = "ACCIÓN",
+        long_about = "Pone (o quita) las acciones de Copyza en el menú contextual del \
+                      explorador de ficheros: Nautilus, Dolphin, Thunar y Nemo en Linux \
+                      (y el .desktop de la aplicación), Servicios de Finder en macOS y el \
+                      menú del Explorador en Windows. Todo es del usuario, sin \
+                      administrador; «quitar» deja lo demás como estaba.",
+        after_help = "Ejemplos:\n  copyza integrar instalar\n  copyza integrar instalar --gestor dolphin --gestor thunar\n  copyza integrar instalar --sustituir-pegado   (Windows)\n  copyza integrar estado\n  copyza integrar quitar"
+    )]
+    Integrar(integrar::ArgsIntegrar),
 }
 
 /// Qué hacer si el destino ya existe y es distinto.
@@ -569,6 +584,7 @@ fn principal() -> u8 {
         OrdenCli::Resume(a) => reanudar(a),
         OrdenCli::List(a) => listar(&a),
         OrdenCli::Historial(a) => historial::ejecutar(a),
+        OrdenCli::Integrar(a) => integrar::ejecutar(a),
     }
 }
 
