@@ -94,6 +94,55 @@ jobs:
           echo "$linea"
           echo "$linea" >> "$GITHUB_STEP_SUMMARY"
 
+  # Fase 8 (fase8 §8 y §10): copia en el servidor contra un Samba y subida a
+  # la nube contra un MinIO, los dos levantados dentro del runner (nunca
+  # cuentas ni servidores de verdad). Los tests se saltan sin las variables.
+  nas-y-nube:
+    name: NAS (Samba) y nube (MinIO)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Paquetes del sistema
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libfontconfig1-dev libxkbcommon-dev samba cifs-utils
+      - id: samba
+        continue-on-error: true
+        run: |
+          sudo mkdir -p /srv/prueba /mnt/smb
+          sudo chown "$USER" /srv/prueba
+          printf '[prueba]\n  path = /srv/prueba\n  read only = no\n  force user = %s\n' "$USER" | sudo tee -a /etc/samba/smb.conf
+          printf 'clave-de-prueba\nclave-de-prueba\n' | sudo smbpasswd -a -s "$USER"
+          sudo systemctl restart smbd
+          sudo mount -t cifs //127.0.0.1/prueba /mnt/smb -o "vers=3.1.1,username=$USER,password=clave-de-prueba,uid=$(id -u),gid=$(id -g)"
+          grep cifs /proc/self/mountinfo
+      - id: minio
+        continue-on-error: true
+        run: |
+          docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=copyzaprueba -e MINIO_ROOT_PASSWORD=copyza-secreto-de-prueba minio/minio server /data
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:9000/minio/health/live && break; sleep 1; done
+          docker run --rm --network host --entrypoint sh minio/mc -c 'mc alias set local http://127.0.0.1:9000 copyzaprueba copyza-secreto-de-prueba && mc mb local/copyza-prueba'
+      - id: smb
+        continue-on-error: true
+        env:
+          COPYZA_PRUEBA_SMB: /mnt/smb
+        run: cargo test -p copyza-cli --locked --test smb -- --nocapture
+      - id: nube
+        continue-on-error: true
+        env:
+          COPYZA_PRUEBA_S3: http://127.0.0.1:9000
+          COPYZA_PRUEBA_S3_CLAVE: copyzaprueba
+          COPYZA_PRUEBA_S3_SECRETO: copyza-secreto-de-prueba
+        run: cargo test -p copyza-cli --locked --test nube -- --nocapture
+      - name: Resultado
+        if: always()
+        run: |
+          linea="RESULTADO nas-y-nube: samba=${{ steps.samba.outcome }} minio=${{ steps.minio.outcome }} smb=${{ steps.smb.outcome }} nube=${{ steps.nube.outcome }}"
+          echo "$linea"
+          echo "$linea" >> "$GITHUB_STEP_SUMMARY"
+
   # MSRV y cargo-deny, como en ci.yml pero sin poder fallar.
   msrv:
     name: MSRV
