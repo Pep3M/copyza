@@ -112,13 +112,13 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Probar desinstalación limpia, sin dejar el Explorador roto si se quita.
 
 ### Fase 5: red entre equipos de casa (6 semanas)
-- [ ] Agente copyza agent por stdio y destinos SSH (como rsync).
-- [ ] Protocolo: saludo, manifiesto, lo que ya tiene el destino, paquetes y confirmaciones.
-- [ ] Empaquetado de ficheros pequeños en flujo continuo y troceado de los grandes.
-- [ ] Compresión zstd con salto por tipo de fichero y muestra de compresibilidad.
-- [ ] Deduplicación: no enviar lo que el destino ya tiene por hash.
+- [x] Agente copyza agent por stdio y destinos SSH (como rsync).
+- [x] Protocolo: saludo, manifiesto, lo que ya tiene el destino, paquetes y confirmaciones.
+- [x] Empaquetado de ficheros pequeños en flujo continuo y troceado de los grandes.
+- [x] Compresión zstd con salto por tipo de fichero y muestra de compresibilidad.
+- [x] Deduplicación: no enviar lo que el destino ya tiene por hash.
 - [ ] Delta por chunking según el contenido para ficheros modificados.
-- [ ] Reanudación por trozo tras cortes de wifi.
+- [x] Reanudación por trozo tras cortes de wifi.
 - [ ] Transporte QUIC nativo con varios flujos.
 - [ ] Descubrimiento mDNS y emparejamiento con código y clave fijada.
 - [ ] Interfaz: los equipos emparejados aparecen como destinos.
