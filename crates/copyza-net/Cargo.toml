@@ -19,10 +19,21 @@ copyza-core.workspace = true
 copyza-hash.workspace = true
 copyza-io.workspace = true
 crossbeam-channel.workspace = true
+mdns-sd.workspace = true
+quinn.workspace = true
+rcgen.workspace = true
 redb.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 xxhash-rust.workspace = true
 zstd.workspace = true
+
+# Nombre del equipo (gethostname).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

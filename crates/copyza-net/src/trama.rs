@@ -47,6 +47,7 @@ fn suma(tipo: u8, cuerpo: &[u8]) -> u32 {
 pub struct LectorTramas {
     entrada: BufReader<Box<dyn Read + Send>>,
     leidos: u64,
+    maximo: usize,
 }
 
 impl std::fmt::Debug for LectorTramas {
@@ -63,6 +64,18 @@ impl LectorTramas {
         Self {
             entrada: BufReader::with_capacity(256 * 1024, entrada),
             leidos: 0,
+            maximo: TRAMA_MAXIMA,
+        }
+    }
+
+    /// Como [`Self::nuevo`], con tramas de `maximo` bytes como mucho: antes
+    /// de saber con quién se habla (emparejar), nada de reservar 16 MiB por
+    /// lo que diga una cabecera.
+    pub fn con_maximo(entrada: Box<dyn Read + Send>, maximo: usize) -> Self {
+        Self {
+            entrada: BufReader::with_capacity(8 * 1024, entrada),
+            leidos: 0,
+            maximo: maximo.min(TRAMA_MAXIMA),
         }
     }
 
@@ -107,7 +120,7 @@ impl LectorTramas {
         self.entrada.read_exact(&mut cabecera)?;
         let longitud = u32::from_le_bytes([cabecera[0], cabecera[1], cabecera[2], cabecera[3]]);
         let longitud = usize::try_from(longitud).unwrap_or(usize::MAX);
-        if longitud == 0 || longitud > TRAMA_MAXIMA {
+        if longitud == 0 || longitud > self.maximo {
             return Err(ErrorRed::TramaDanada(format!(
                 "longitud de trama imposible ({longitud} bytes)"
             )));

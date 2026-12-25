@@ -64,6 +64,12 @@ pub enum ErrorRed {
     /// Un error local que impide seguir (destino inválido, diario ilegible…).
     #[error("{0}")]
     Local(String),
+
+    /// La conexión se rechazó por seguridad: el otro equipo no está
+    /// emparejado, su identidad cambió o pidió algo fuera de lo permitido.
+    /// No se reintenta.
+    #[error("{0}")]
+    Seguridad(String),
 }
 
 impl ErrorRed {
@@ -102,6 +108,7 @@ impl ErrorRed {
             Self::Remoto(t) => Self::Remoto(t.clone()),
             Self::RemotoReanudable(t) => Self::RemotoReanudable(t.clone()),
             Self::Local(t) => Self::Local(t.clone()),
+            Self::Seguridad(t) => Self::Seguridad(t.clone()),
         }
     }
 }
@@ -110,6 +117,11 @@ impl From<io::Error> for ErrorRed {
     fn from(e: io::Error) -> Self {
         if e.kind() == io::ErrorKind::UnexpectedEof {
             Self::Cerrada
+        } else if let Some(r) = e
+            .get_ref()
+            .and_then(|i| i.downcast_ref::<crate::quic::Rechazo>())
+        {
+            Self::Seguridad(r.0.clone())
         } else {
             Self::Conexion(e)
         }

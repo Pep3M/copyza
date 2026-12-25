@@ -69,6 +69,13 @@ pub trait Transporte: Send {
         None
     }
 
+    /// Fin de la transferencia, antes de [`Self::cerrar`]. `ultimo`: este
+    /// lado fue el último en enviar (el receptor con su resumen, o quien
+    /// avisó de un error) y tiene que esperar a que el otro lo lea; si no,
+    /// puede cerrar ya. Por defecto, nada (las tuberías entregan lo escrito
+    /// aunque se cierren).
+    fn despedirse(&mut self, _ultimo: bool) {}
+
     /// Cierra la conexión y espera a que acabe (un proceso hijo: a que
     /// salga). Devuelve un error si el otro lado acabó mal.
     fn cerrar(&mut self) -> Result<(), ErrorRed> {

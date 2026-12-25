@@ -18,11 +18,15 @@
 pub mod cdc;
 pub mod codec;
 pub mod compresion;
+pub mod descubrir;
 pub mod diario_red;
 pub mod emisor;
+pub mod emparejar;
+pub mod equipos;
 mod error;
 pub mod informe;
 pub mod mensaje;
+pub mod quic;
 pub mod receptor;
 pub mod rutas;
 pub mod sesion;

@@ -82,6 +82,20 @@ xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 # sus diccionarios entrenados. Sin características por defecto (formatos
 # antiguos y constructor de diccionarios): se activan cuando hagan falta.
 zstd = { version = "0.13.6", default-features = false }
+# Red entre equipos sin SSH (Fase 5, segunda mitad, docs/diseno/fase5.md
+# §11-§12). QUIC con quinn sobre rustls con el proveedor ring (aws-lc-rs pide
+# cmake y NASM en Windows y pesa más). tokio solo dentro de copyza-net, en un
+# hilo propio y con lo mínimo (sin macros ni varios hilos). Certificados
+# autofirmados de la identidad de cada equipo con rcgen (Ed25519). Anuncio y
+# descubrimiento en la red de casa con mdns-sd (Rust puro, sin tokio).
+mdns-sd = { version = "0.23.1", default-features = false }
+quinn = { version = "0.11.12", default-features = false, features = [
+    "runtime-tokio",
+    "rustls-ring",
+] }
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring"] }
+rustls = { version = "0.23.37", default-features = false, features = ["ring", "std"] }
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "net", "time", "sync"] }
 # La que ya está en Cargo.lock por Slint, AccessKit, notify-rust y keepawake:
 # bandeja (paquete G) y UDisks2 y logind en copyza-io (paquete H, característica
 # `escritorio`). Con sus características por defecto, que incluyen las que usa

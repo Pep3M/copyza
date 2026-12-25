@@ -223,14 +223,17 @@ pub fn cliente(
         }
     }
     let flujos = abrir_flujos(transporte, abrir.flujos)?;
-    match local {
+    let receptor = matches!(local, LadoLocal::Receptor(_));
+    let r = match local {
         LadoLocal::Emisor(c) => {
             emisor::enviar_con_flujos(s.lector, s.escritor, s.capacidades, c, progreso, flujos)
         }
         LadoLocal::Receptor(c) => {
             receptor::recibir_con_flujos(s.lector, s.escritor, s.capacidades, c, progreso, flujos)
         }
-    }
+    };
+    transporte.despedirse(receptor || r.is_err());
+    r
 }
 
 /// Ruta remota dentro de las carpetas compartidas → ruta local. El primer
@@ -343,6 +346,19 @@ pub fn servir_con(
     transporte: &mut dyn Transporte,
     politica: &Politica,
 ) -> Result<Informe, ErrorRed> {
+    let r = servir_sin_despedirse(transporte, politica);
+    let receptor = matches!(&r, Ok((true, _)));
+    let r = r.map(|(_, i)| i);
+    transporte.despedirse(receptor || r.is_err());
+    r
+}
+
+/// [`servir_con`] sin el cierre: además del informe, si este lado fue el
+/// receptor.
+fn servir_sin_despedirse(
+    transporte: &mut dyn Transporte,
+    politica: &Politica,
+) -> Result<(bool, Informe), ErrorRed> {
     let carpeta_diario = politica.carpeta_diario.clone();
     let resolver = |bytes: &[u8]| -> Result<PathBuf, String> {
         match &politica.raices {
@@ -413,6 +429,7 @@ pub fn servir_con(
                 progreso,
                 flujos,
             )
+            .map(|i| (true, i))
         }
         Papel::Emisor {
             origenes,
@@ -450,6 +467,7 @@ pub fn servir_con(
                 progreso,
                 flujos,
             )
+            .map(|i| (false, i))
         }
     }
 }
