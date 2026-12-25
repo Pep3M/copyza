@@ -17,6 +17,10 @@ mod integrar;
 mod integridad;
 // --- fin F8A ---
 mod manifiesto;
+// --- F8B: copias programadas ---
+mod notificar;
+mod programar;
+// --- fin F8B ---
 mod remoto;
 mod salida;
 mod senal;
@@ -240,6 +244,25 @@ enum OrdenCli {
     )]
     Espejo(integridad::ArgsEspejo),
     // --- fin F8A ---
+    // --- F8B: copias programadas (docs/diseno/fase8.md §7) ---
+    /// Copias y espejos programados con el programador del sistema
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza programar [lista|añadir|quitar|ejecutar] [OPCIONES]",
+        subcommand_help_heading = "Acciones",
+        subcommand_value_name = "ACCIÓN",
+        long_about = "Guarda una copia (copyza cp) o un espejo (copyza espejo) con un horario y \
+                      la registra en el programador del sistema del usuario: temporizadores de \
+                      systemd (o cron) en Linux, launchd en macOS y el Programador de tareas en \
+                      Windows, sin administrador. A su hora se ejecuta sin ventana, anota el \
+                      resultado y lo notifica.\n\n\
+                      Un espejo programado nunca borra si no se creó con --confirmar-borrados, y \
+                      aun así no hace nada si el origen está vacío, si el destino no está montado \
+                      o si se borraría más del 50 %.",
+        after_help = "Ejemplos:\n  copyza programar añadir --hora 03:00 cp ~/Fotos /media/usb/\n  copyza programar añadir --hora 22:30 --dias lun,jue espejo ~/Trabajo /media/copia/Trabajo\n  copyza programar lista\n  copyza programar ejecutar 3f2a\n  copyza programar quitar 3f2a"
+    )]
+    Programar(programar::ArgsProgramar),
+    // --- fin F8B ---
     /// Equipos emparejados para copiar sin SSH (copyza://equipo/ruta)
     #[command(
         help_template = PLANTILLA,
@@ -712,6 +735,9 @@ fn principal() -> u8 {
         OrdenCli::Reparar(a) => integridad::reparar(a),
         OrdenCli::Espejo(a) => integridad::espejo(a),
         // --- fin F8A ---
+        // --- F8B ---
+        OrdenCli::Programar(a) => programar::ejecutar(a),
+        // --- fin F8B ---
         OrdenCli::Equipos(a) => equipos::ejecutar(a),
         // --- F7 ---
         OrdenCli::Fallo(a) => distribucion::fallo(&a),

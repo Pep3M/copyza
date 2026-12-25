@@ -1064,6 +1064,7 @@ dependencies = [
  "copyza-core",
  "copyza-hash",
  "copyza-net",
+ "copyza-programar",
  "copyza-shell",
  "copyza-version",
  "ctrlc",
@@ -1155,6 +1156,16 @@ dependencies = [
  "serde_json",
  "tempfile",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "copyza-programar"
+version = "0.9.0-beta.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

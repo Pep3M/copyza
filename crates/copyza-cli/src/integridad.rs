@@ -460,7 +460,7 @@ pub struct ArgsEspejo {
     json: bool,
 }
 
-fn mostrar_plan(plan: &PlanEspejo, err: &mut dyn Write) {
+pub(crate) fn mostrar_plan(plan: &PlanEspejo, err: &mut dyn Write) {
     let suma = |v: &[espejo::EntradaEspejo]| -> (u64, u64) {
         v.iter()
             .fold((0, 0), |(f, b), e| (f + e.ficheros, b + e.bytes))

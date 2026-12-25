@@ -26,6 +26,10 @@ copyza-io = { path = "crates/copyza-io" }
 copyza-net = { path = "crates/copyza-net" }
 # Fase 6: copyza-core y copyza-net → copyza-opt → copyza-io.
 copyza-opt = { path = "crates/copyza-opt" }
+# Fase 8: copias programadas (copyza-cli y copyza-app) y destinos en la nube
+# (copyza-cli).
+copyza-nube = { path = "crates/copyza-nube" }
+copyza-programar = { path = "crates/copyza-programar" }
 copyza-shell = { path = "crates/copyza-shell" }
 copyza-vista = { path = "crates/copyza-vista" }
 # Fase 7: versión, actualizaciones firmadas e informe de fallos; lo usan
