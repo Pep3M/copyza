@@ -1,0 +1,40 @@
+name: Fallo
+description: Algo no funciona como debería (sin pérdida de datos).
+title: "[Fallo] "
+labels: ["fallo", "beta"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gracias por probar la beta. Si se perdió o se dañó algún fichero, usa mejor la plantilla «Pérdida de datos»: tiene prioridad.
+        Desde la aplicación (Ajustes → Acerca de → Informar de un fallo) o con `copyza fallo --abrir`, el campo «Entorno» llega ya relleno.
+  - type: textarea
+    id: que-paso
+    attributes:
+      label: Qué pasó
+      description: Qué hiciste, qué esperabas y qué ocurrió.
+      placeholder: "Copié la carpeta Fotos a un USB con «Copiar con Copyza…» y…"
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Cómo reproducirlo
+      description: Pasos, si sabes repetirlo. Tamaño y número de ficheros, tipo de disco (SSD, USB, red…) y sistema de ficheros ayudan mucho.
+      placeholder: |
+        1. …
+        2. …
+  - type: textarea
+    id: entorno
+    attributes:
+      label: Entorno
+      description: Versión de Copyza, sistema y cómo se instaló. Lo rellena Copyza; revísalo antes de enviar.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: registro
+    attributes:
+      label: Mensajes o informe de la copia
+      description: Lo que salió en la terminal o el informe exportado del Registro (quita las rutas que no quieras compartir).
+      render: text

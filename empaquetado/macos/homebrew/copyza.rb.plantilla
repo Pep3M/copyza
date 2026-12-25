@@ -1,0 +1,33 @@
+# Cask de Homebrew (fase7 §3.3): empaquetado/rellenar.py pone {{…}}. Para
+# homebrew/cask hace falta el DMG firmado y notarizado; mientras no lo esté,
+# va en un tap propio (Pep3M/homebrew-copyza).
+cask "copyza" do
+  version "{{VERSION}}"
+  sha256 "{{SHA256_MACOS_DMG}}"
+
+  url "https://github.com/Pep3M/copyza/releases/download/v#{version}/copyza-#{version}-macos-universal.dmg"
+  name "Copyza"
+  desc "File copier with guaranteed integrity"
+  homepage "https://github.com/Pep3M/copyza"
+
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
+  depends_on macos: ">= :big_sur"
+
+  app "Copyza.app"
+  binary "#{appdir}/Copyza.app/Contents/MacOS/copyza"
+
+  # Los Servicios de Finder que pone «copyza integrar instalar» (Fase 4).
+  uninstall script: {
+    executable: "#{appdir}/Copyza.app/Contents/MacOS/copyza",
+    args:       ["integrar", "quitar"],
+  }
+
+  zap trash: [
+    "~/Library/Application Support/Copyza",
+    "~/Library/Caches/Copyza",
+  ]
+end

@@ -7,6 +7,9 @@
 //! Lines, `copyza_core::VERSION_EVENTOS`).
 
 mod equipos;
+// --- F7 ---
+mod distribucion;
+// --- fin F7 ---
 mod formato;
 mod historial;
 mod integrar;
@@ -252,6 +255,23 @@ enum OrdenCli {
         after_help = "Ejemplos:\n  copyza equipos\n  copyza equipos emparejar --esperar\n  copyza equipos emparejar\n  copyza equipos emparejar 192.168.1.20\n  copyza equipos olvidar portatil\n  copyza cp Fotos copyza://sobremesa/"
     )]
     Equipos(equipos::ArgsEquipos),
+    // --- F7: beta pública y paquetes (docs/diseno/fase7.md) ---
+    /// Prepara un informe de fallo con los datos del sistema
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza fallo [--tipo TIPO] [--abrir]",
+        long_about = "Enseña los datos del sistema que ayudan a reproducir un fallo (versión \
+                      de Copyza, sistema, arquitectura y cómo se instaló; nada personal) y la \
+                      dirección del formulario de GitHub con ellos ya puestos. Con --abrir lo \
+                      abre en el navegador. No se envía nada: el formulario lo revisas y lo \
+                      mandas tú.",
+        after_help = "Ejemplos:\n  copyza fallo\n  copyza fallo --tipo perdida-de-datos --abrir"
+    )]
+    Fallo(distribucion::ArgsFallo),
+    /// Lo que necesitan los paquetes y la web (páginas man, Info.plist…)
+    #[command(hide = true)]
+    Distribucion(distribucion::ArgsDistribucion),
+    // --- fin F7 ---
 }
 
 /// Qué hacer si el destino ya existe y es distinto.
@@ -639,19 +659,25 @@ pub(crate) fn absoluta(p: Option<PathBuf>) -> Option<PathBuf> {
     p.map(|p| std::path::absolute(&p).unwrap_or(p))
 }
 
-fn principal() -> u8 {
+/// La orden entera, como la ve el usuario (también para las páginas man y
+/// la referencia de la web: `copyza distribucion`).
+pub(crate) fn comando() -> clap::Command {
     let version = format!(
         "{} (eventos v{}, diario v{})",
         env!("CARGO_PKG_VERSION"),
         copyza_core::VERSION_EVENTOS,
         copyza_core::VERSION_DIARIO
     );
-    let comando = Cli::command()
-        // Sin la feature `string` de clap: se cede la cadena (una vez por proceso).
+    Cli::command()
+        // Sin la feature `string` de clap: se cede la cadena (una vez por
+        // llamada; en un proceso normal, una vez).
         .version(&*version.leak())
         .help_template(PLANTILLA)
-        .mut_subcommands(|s| s.disable_help_flag(true));
-    let cli = match comando
+        .mut_subcommands(|s| s.disable_help_flag(true))
+}
+
+fn principal() -> u8 {
+    let cli = match comando()
         .try_get_matches()
         .and_then(|m| Cli::from_arg_matches(&m))
     {
@@ -677,6 +703,10 @@ fn principal() -> u8 {
         OrdenCli::Espejo(a) => integridad::espejo(a),
         // --- fin F8A ---
         OrdenCli::Equipos(a) => equipos::ejecutar(a),
+        // --- F7 ---
+        OrdenCli::Fallo(a) => distribucion::fallo(&a),
+        OrdenCli::Distribucion(a) => distribucion::distribucion(a),
+        // --- fin F7 ---
     }
 }
 

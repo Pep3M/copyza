@@ -16,6 +16,8 @@ import { Ficha, DestinosUi } from "destinos.slint";
 import { EditorPerfiles, CampoAjuste } from "perfiles.slint";
 // --- Fase 5: equipos emparejados ---
 import { SeccionEquipos, EquiposUi } from "equipos.slint";
+// --- F7: acerca de, actualizaciones e informar de un fallo ---
+import { AcercaUi } from "acerca.slint";
 
 export global AjustesUi {
     in-out property <bool> abierto: false;
@@ -37,7 +39,7 @@ export global AjustesUi {
     callback cambiado();
     // --- R7: pestaña Ajustes ---
     // Sección a la vista: 0 General, 1 Copia, 2 Ficheros pequeños,
-    // 3 Perfiles, 4 Destinos favoritos, 5 Registro.
+    // 3 Perfiles, 4 Destinos favoritos, 5 Registro, 6 Acerca de (F7).
     in-out property <int> seccion: 0;
     // Cuando terminen todas: 0 nada, 1 suspender, 2 apagar.
     in-out property <int> al-terminar-todas: 0;
@@ -355,7 +357,8 @@ export component PanelAjustes {
     accessible-label: @tr("Ajustes");
 
     // --- R7 ---
-    property <int> secciones: 7;
+    // F7: 8 con «Acerca de».
+    property <int> secciones: 8;
     function ir-a(n: int) {
         AjustesUi.seccion = Math.mod(n + root.secciones, root.secciones);
     }
@@ -476,6 +479,15 @@ export component PanelAjustes {
                         activa: AjustesUi.seccion == 6;
                         pulsada => { root.ir-a(6); EquiposUi.actualizar(); }
                         vecina(p) => { root.ir-a(6 + p); }
+                    }
+                    // --- F7 ---
+                    BotonSeccion {
+                        texto: @tr("Acerca de");
+                        indice: 7;
+                        cuenta: root.secciones;
+                        activa: AjustesUi.seccion == 7;
+                        pulsada => { root.ir-a(7); }
+                        vecina(p) => { root.ir-a(7 + p); }
                     }
                 }
 
@@ -860,6 +872,77 @@ export component PanelAjustes {
                                 intro: @tr("Equipos de la red de casa emparejados con este: salen como destinos en la nueva copia. Cada uno reconoce al otro por su clave; nadie más puede conectarse. El que recibe tiene que tener «copyza agent --escuchar» en marcha.");
                             }
                             SeccionEquipos { }
+                        }
+
+                        // --- F7: acerca de, actualizaciones e informar de un fallo ---
+                        if AjustesUi.seccion == 7: VerticalLayout {
+                            CabeceraSeccion {
+                                titulo: @tr("Acerca de");
+                                intro: @tr("Copyza {}, software libre (GPL-3.0). Esto es una beta: si algo falla, cuéntalo.", AcercaUi.version);
+                            }
+                            Fila {
+                                etiqueta: @tr("Buscar actualizaciones al abrir");
+                                ayuda: AcercaUi.sin-clave
+                                    ? @tr("Esta compilación no trae la clave para verificar actualizaciones, así que no las busca.")
+                                    : @tr("Una vez al día, como mucho, se descarga de GitHub un fichero firmado con la última versión. No se envía nada tuyo.");
+                                Interruptor {
+                                    nombre: @tr("Buscar actualizaciones al abrir");
+                                    encendido <=> AcercaUi.buscar;
+                                    cambiado(v) => { AcercaUi.cambiar-buscar(v); }
+                                }
+                            }
+                            Fila {
+                                etiqueta: @tr("Actualizaciones");
+                                ayuda: AcercaUi.estado;
+                                HorizontalLayout {
+                                    spacing: Tema.e1;
+                                    alignment: end;
+                                    if AcercaUi.puede-instalar: Boton {
+                                        texto: @tr("Descargar e instalar");
+                                        principal: true;
+                                        habilitado: !AcercaUi.ocupado;
+                                        pulsado => { AcercaUi.instalar(); }
+                                    }
+                                    if AcercaUi.hay-novedad: Boton {
+                                        texto: @tr("Ver novedades");
+                                        pulsado => { AcercaUi.ver-notas(); }
+                                    }
+                                    Boton {
+                                        texto: @tr("Buscar ahora");
+                                        nombre: @tr("Buscar actualizaciones ahora");
+                                        habilitado: !AcercaUi.ocupado && !AcercaUi.sin-clave;
+                                        pulsado => { AcercaUi.buscar-ahora(); }
+                                    }
+                                }
+                            }
+                            Fila {
+                                etiqueta: @tr("Informar de un fallo");
+                                ayuda: @tr("Se abre en el navegador el formulario de GitHub con estos datos, sin nada personal. Puedes cambiarlos antes de enviarlo:");
+                                nota: AcercaUi.datos-sistema;
+                                FlexboxLayout {
+                                    spacing: Tema.e1;
+                                    Boton {
+                                        texto: @tr("Un fallo");
+                                        nombre: @tr("Informar de un fallo");
+                                        pulsado => { AcercaUi.informar(0); }
+                                    }
+                                    Boton {
+                                        texto: @tr("Pérdida de datos");
+                                        nombre: @tr("Informar de una pérdida de datos");
+                                        pulsado => { AcercaUi.informar(1); }
+                                    }
+                                    Boton {
+                                        texto: @tr("Lentitud");
+                                        nombre: @tr("Informar de un problema de rendimiento");
+                                        pulsado => { AcercaUi.informar(2); }
+                                    }
+                                    Boton {
+                                        texto: @tr("Una idea");
+                                        nombre: @tr("Proponer una idea");
+                                        pulsado => { AcercaUi.informar(3); }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

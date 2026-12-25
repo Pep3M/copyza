@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Copyza: copiador de ficheros con integridad garantizada</title>
+  <meta name="description" content="Copyza copia, mueve y verifica ficheros sin perder nunca datos: temporal, hash y diario para reanudar. Libre (GPL-3.0) para Windows, macOS y Linux.">
+  <link rel="icon" href="icono.svg" type="image/svg+xml">
+  <link rel="alternate" hreflang="en" href="en/">
+  <link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+  <header class="cabecera">
+    <a class="marca" href="./"><img src="icono.svg" alt="" width="28" height="28"> Copyza</a>
+    <nav>
+      <a href="#comparativas">Comparativas</a>
+      <a href="#descargar">Descargar</a>
+      <a href="cli/">CLI</a>
+      <a href="#beta">Beta</a>
+      <a href="https://github.com/Pep3M/copyza">GitHub</a>
+      <a href="en/" hreflang="en" lang="en">English</a>
+    </nav>
+  </header>
+  <main>
+    <div class="portada">
+      <span class="etiqueta">Beta pública 0.9</span>
+      <h1>Copiar ficheros sin perder ni uno.</h1>
+      <p>Copyza copia, mueve y verifica ficheros y carpetas en Windows, macOS y Linux. Cada fichero se escribe en un temporal, se comprueba contra el hash leído del origen y solo entonces se renombra. Si se va la luz, retoma la copia donde se quedó.</p>
+      <a class="boton" href="https://github.com/Pep3M/copyza/releases/latest">Descargar</a>
+      <a class="boton secundario" href="#descargar">Cómo instalarlo</a>
+    </div>
+
+    <section id="que-es">
+      <h2>Qué hace distinto</h2>
+      <div class="rejilla">
+        <div class="tarjeta"><h3>Integridad primero</h3><p>Verificación con BLAKE3 (o SHA-256) de cada fichero, temporal y renombrado al final, y un diario para reanudar tras un corte. Manifiestos compatibles con <code>b3sum</code> y <code>sha256sum</code>.</p></div>
+        <div class="tarjeta"><h3>Rápido donde importa</h3><p>Clona en Btrfs, XFS, APFS y ReFS, agrupa los ficheros pequeños, ordena la cola por disco físico y te dice qué limita la copia: el disco, la CPU o la red.</p></div>
+        <div class="tarjeta"><h3>Sin sustos</h3><p>Conflictos sin ventanas que bloquean, vista previa antes de copiar, historial con búsqueda, y «al terminar»: expulsar el USB, suspender o apagar.</p></div>
+        <div class="tarjeta"><h3>Donde ya copias</h3><p>«Copiar con Copyza…» en el Explorador, Finder, Nautilus, Dolphin, Thunar y Nemo, y una línea de órdenes con salida JSON. Entre equipos, por SSH.</p></div>
+      </div>
+    </section>
+
+    <section id="comparativas">
+      <h2>Comparativas</h2>
+      <p>Cifras reales de <a href="https://github.com/Pep3M/copyza/blob/main/docs/benchmarks.md">docs/benchmarks.md</a>, con el método y los datos en bruto. Portátil con NVMe Crucial P3 (QLC), Btrfs y Linux; origen y destino en el mismo disco, <code>sync</code> incluido, caché vaciada y mediana de 3. Segundos: menos es mejor.</p>
+
+      <table class="barras">
+        <caption>100 000 ficheros pequeños (454 MiB), copiando los datos (2026-12-21)</caption>
+        <thead><tr><th scope="col">Herramienta</th><th scope="col">Tiempo</th><th scope="col"><span class="nota">Segundos</span></th></tr></thead>
+        <tbody>
+          <tr class="copyza"><th scope="row">Copyza, verificando cada fichero</th><td class="barra"><span style="width:43%" title="12,66 s"></span></td><td class="cifra">12,66 s</td></tr>
+          <tr><th scope="row">rsync</th><td class="barra"><span style="width:64%" title="18,54 s"></span></td><td class="cifra">18,54 s</td></tr>
+          <tr><th scope="row">cp --reflink=never</th><td class="barra"><span style="width:100%" title="29,18 s"></span></td><td class="cifra">29,18 s</td></tr>
+        </tbody>
+      </table>
+      <table class="barras">
+        <caption>Árbol de código, 35 000 ficheros (328 MiB), copiando los datos</caption>
+        <thead><tr><th scope="col">Herramienta</th><th scope="col">Tiempo</th><th scope="col"><span class="nota">Segundos</span></th></tr></thead>
+        <tbody>
+          <tr class="copyza"><th scope="row">Copyza, verificando cada fichero</th><td class="barra"><span style="width:71%" title="7,30 s"></span></td><td class="cifra">7,30 s</td></tr>
+          <tr><th scope="row">rsync</th><td class="barra"><span style="width:76%" title="7,77 s"></span></td><td class="cifra">7,77 s</td></tr>
+          <tr><th scope="row">cp --reflink=never</th><td class="barra"><span style="width:100%" title="10,25 s"></span></td><td class="cifra">10,25 s</td></tr>
+        </tbody>
+      </table>
+      <table class="barras">
+        <caption>Copia a otro equipo: 100 000 ficheros pequeños por el agente de Copyza (2026-12-25)</caption>
+        <thead><tr><th scope="col">Cómo</th><th scope="col">Tiempo</th><th scope="col"><span class="nota">Segundos</span></th></tr></thead>
+        <tbody>
+          <tr class="copyza"><th scope="row">Copyza, la segunda vez (nada que enviar)</th><td class="barra"><span style="width:36%" title="5,2 s"></span></td><td class="cifra">5,2 s</td></tr>
+          <tr class="copyza"><th scope="row">Copyza por su agente, verificando</th><td class="barra"><span style="width:76%" title="10,8 s"></span></td><td class="cifra">10,8 s</td></tr>
+          <tr><th scope="row">rsync -a en local</th><td class="barra"><span style="width:100%" title="14,3 s"></span></td><td class="cifra">14,3 s</td></tr>
+        </tbody>
+      </table>
+      <p class="nota">El agente se midió por tuberías en el mismo equipo (el camino de <code>ssh equipo copyza agent</code> sin la red); rsync, copiando en local.</p>
+
+      <h3>Donde todavía no gana</h3>
+      <ul>
+        <li>Clonando en Btrfs, <code>cp</code> copia esos 100 000 ficheros en 8,87 s y Copyza en 12,22 s, porque relee cada fichero para verificarlo (7,60 s sin verificar).</li>
+        <li>En Windows, con muchos ficheros pequeños, Copyza va a 0,47 veces Robocopy <code>/MT:16</code> en la CI. Es lo siguiente que se ataca.</li>
+        <li>Faltan medidas en máquinas Windows y Mac de verdad, en discos duros y entre dos discos: están en el <a href="https://github.com/Pep3M/copyza/blob/main/docs/benchmarks/protocolo.md">protocolo</a>, por si quieres ayudar.</li>
+      </ul>
+      <p class="nota">La ventana arranca en 56-64 ms y ocupa 28 MiB en reposo (Linux).</p>
+    </section>
+
+    <section id="descargar">
+      <h2>Descargar e instalar</h2>
+      <p>Todo está en la <a href="https://github.com/Pep3M/copyza/releases/latest">última versión de GitHub</a>, con su <code>SHA256SUMS</code>.</p>
+      <div class="rejilla">
+        <div class="tarjeta">
+          <h3>Windows 10 y 11</h3>
+          <p><strong>Instalador</strong> <code>.msi</code> (x64 o ARM64): para tu usuario, sin administrador, y pone «Copiar con Copyza…» en el Explorador. Al desinstalar lo quita todo.</p>
+          <p><strong>Portable</strong> <code>.zip</code>: descomprimir y abrir <code>copyza-app.exe</code>.</p>
+          <pre>winget install Pep3M.Copyza
+scoop install copyza</pre>
+        </div>
+        <div class="tarjeta">
+          <h3>macOS 11 o posterior</h3>
+          <p><strong>DMG universal</strong> (Intel y Apple Silicon): arrastra Copyza a Aplicaciones. Suelta ficheros sobre su icono para copiarlos.</p>
+          <pre>brew install --cask copyza</pre>
+          <p class="nota">Mientras no esté notarizado, la primera vez: clic derecho → Abrir.</p>
+        </div>
+        <div class="tarjeta">
+          <h3>Linux</h3>
+          <p><strong>AppImage</strong>: <code>chmod +x</code> y abrir; <code>Copyza.AppImage cli …</code> es la línea de órdenes.</p>
+          <p><strong>Paquetes</strong>: <code>.deb</code> (Debian, Ubuntu), <code>.rpm</code> (Fedora, openSUSE), Flatpak y AUR:</p>
+          <pre>sudo apt install ./copyza_*.deb
+sudo dnf install ./copyza-*.rpm
+yay -S copyza-bin
+flatpak install flathub io.github.pep3m.copyza</pre>
+        </div>
+      </div>
+      <p class="nota">winget, Scoop, Homebrew, AUR y Flathub: en cuanto se aprueben los paquetes de esta beta; mientras, los ficheros del release.</p>
+      <h3>Menús del explorador</h3>
+      <p>El instalador de Windows los pone solo. En los demás casos, una vez por usuario:</p>
+      <pre>copyza integrar instalar     # y «copyza integrar quitar» para quitarlos</pre>
+      <h3>Comprobar la descarga</h3>
+      <pre>sha256sum -c SHA256SUMS --ignore-missing</pre>
+    </section>
+
+    <section id="cli">
+      <h2>Línea de órdenes</h2>
+      <pre>copyza cp Fotos /media/usb/
+copyza cp --manifiesto fotos.blake3 Fotos /media/usb/
+copyza verify Fotos /media/usb/Fotos
+copyza resume
+copyza cp Fotos pepe@nas:/srv/copias/</pre>
+      <p><a href="cli/">Referencia completa de la CLI</a>, generada desde el propio programa (también <code>man copyza</code> con los paquetes de Linux).</p>
+    </section>
+
+    <section id="beta">
+      <h2>Beta pública: cuéntanos qué falla</h2>
+      <p>Esto es una beta: úsala con copias de las que tengas otra copia. Si algo va mal, <strong>Ajustes → Acerca de → Informar de un fallo</strong> (o <code>copyza fallo --abrir</code>) abre el formulario de GitHub con la versión y el sistema ya puestos, sin nada personal, para que lo revises antes de enviarlo.</p>
+      <p>Una <a href="https://github.com/Pep3M/copyza/issues/new?template=perdida-de-datos.yml">pérdida de datos</a> se atiende antes que nada. Los fallos de seguridad, en privado: <a href="https://github.com/Pep3M/copyza/security/policy">SECURITY.md</a>.</p>
+      <p>Las actualizaciones automáticas vienen <strong>desactivadas</strong>. Si las activas, Copyza descarga una vez al día un fichero firmado de GitHub y comprueba la firma antes de nada. Sin telemetría.</p>
+    </section>
+  </main>
+  <footer>
+    Copyza es software libre (GPL-3.0-or-later). <a href="https://github.com/Pep3M/copyza">Código</a> · <a href="https://github.com/Pep3M/copyza/blob/main/CHANGELOG.md">Cambios</a> · <a href="https://github.com/Pep3M/copyza/blob/main/docs/benchmarks.md">Método de las comparativas</a>
+  </footer>
+</body>
+</html>

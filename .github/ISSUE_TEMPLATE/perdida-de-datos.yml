@@ -1,0 +1,52 @@
+name: Pérdida de datos (prioridad máxima)
+description: Falta un fichero, está dañado o distinto del original, o se borró algo que no debía.
+title: "[Pérdida de datos] "
+labels: ["pérdida de datos", "prioridad", "beta"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Esto es lo más importante que nos puedes contar.** Cero pérdida de datos es la prioridad del proyecto y se mira antes que nada.
+
+        Antes de seguir: **no vuelvas a copiar encima ni borres el origen ni el destino**, por si hace falta comprobar algo. Si la copia quedó a medias, `copyza list` y `copyza resume` la retoman desde su diario.
+  - type: textarea
+    id: que-paso
+    attributes:
+      label: Qué se perdió o se dañó
+      description: Qué ficheros, cómo te diste cuenta y si Copyza avisó de algún error o terminó «sin errores».
+    validations:
+      required: true
+  - type: dropdown
+    id: operacion
+    attributes:
+      label: Operación
+      options:
+        - Copiar
+        - Mover
+        - Espejo o sincronización
+        - Verificar o reparar
+        - Copia entre equipos (SSH)
+        - Otra
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Cómo fue la copia
+      description: Origen y destino (tipo de disco, sistema de ficheros, red…), si se cortó la luz, se desenchufó el disco, se canceló o se reanudó, y las opciones que usaste.
+    validations:
+      required: true
+  - type: textarea
+    id: entorno
+    attributes:
+      label: Entorno
+      description: Lo rellena Copyza; revísalo antes de enviar.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: registro
+    attributes:
+      label: Informe de la copia
+      description: El informe exportado del Registro o la salida de `copyza historial --exportar` (quita las rutas que no quieras compartir).
+      render: text

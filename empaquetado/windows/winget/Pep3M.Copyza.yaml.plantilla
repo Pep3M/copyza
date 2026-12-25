@@ -1,0 +1,8 @@
+# Manifiestos de winget (fase7 §2.3): empaquetado/rellenar.py pone {{…}}; se
+# suben a microsoft/winget-pkgs en manifests/p/Pep3M/Copyza/{{VERSION}}/.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.9.0.schema.json
+PackageIdentifier: Pep3M.Copyza
+PackageVersion: {{VERSION}}
+DefaultLocale: es-ES
+ManifestType: version
+ManifestVersion: 1.9.0

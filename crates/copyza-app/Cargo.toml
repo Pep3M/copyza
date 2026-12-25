@@ -14,6 +14,8 @@ copyza-core.workspace = true
 # Expulsar, suspender y apagar (paquete H).
 copyza-io = { workspace = true, features = ["escritorio"] }
 copyza-vista.workspace = true
+# Fase 7: «Acerca de», actualizaciones firmadas e «Informar de un fallo».
+copyza-version.workspace = true
 serde_json.workspace = true
 slint.workspace = true
 # Los usan los paquetes de la Fase 3 (fase3 §6.1): se declaran aquí desde el
@@ -27,6 +29,13 @@ sys-locale.workspace = true
 # ya traen Slint, notify-rust y keepawake.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
+
+# Fase 7: soltar sobre el icono de Copyza.app (`application:openURLs:`,
+# fase7 §3.2). Las mismas versiones que ya están en Cargo.lock (rfd, muda).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
 
 # Portapapeles del Explorador y su pegado (fase4 §3).
 [target.'cfg(windows)'.dependencies]

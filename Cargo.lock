@@ -607,6 +607,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "blake2"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b5d4d889834ee8ecfc0f8426ad30faf7cdcb10f741a8e6d7224d95325479f6f"
+dependencies = [
+ "digest",
+]
+
+[[package]]
 name = "blake3"
 version = "1.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -896,6 +905,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "clap_mangen"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3b6a8907b1723f211693e27b9af5899b86a9512ef5b08bd4a15b6bceb30da6d"
+dependencies = [
+ "clap",
+ "roff",
+]
+
+[[package]]
 name = "clipboard-win"
 version = "5.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -912,6 +931,12 @@ checksum = "197fd99cb113a8d5d9b6376f3aa817f32c1078f2343b714fff7d2ca44fdf67d5"
 dependencies = [
  "hashbrown 0.16.1",
 ]
+
+[[package]]
+name = "cmov"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "codespan-reporting"
@@ -990,15 +1015,19 @@ dependencies = [
 
 [[package]]
 name = "copyza-app"
-version = "0.0.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "copyza-core",
  "copyza-io",
  "copyza-shell",
+ "copyza-version",
  "copyza-vista",
  "i-slint-backend-testing",
  "keepawake",
  "notify-rust",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "rfd",
  "serde_json",
  "skrifa 0.50.0",
@@ -1011,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "copyza-bench"
-version = "0.0.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "blake3",
  "clap",
@@ -1026,15 +1055,17 @@ dependencies = [
 
 [[package]]
 name = "copyza-cli"
-version = "0.0.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "anstream",
  "anstyle",
  "clap",
+ "clap_mangen",
  "copyza-core",
  "copyza-hash",
  "copyza-net",
  "copyza-shell",
+ "copyza-version",
  "ctrlc",
  "serde",
  "serde_json",
@@ -1043,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "copyza-core"
-version = "0.0.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "copyza-core",
  "copyza-hash",
@@ -1062,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "copyza-hash"
-version = "0.0.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "blake3",
  "proptest",
@@ -1077,7 +1108,7 @@ dependencies = [
 
 [[package]]
 name = "copyza-io"
-version = "0.0.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "libc",
  "rustix 1.1.6",
@@ -1091,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "copyza-net"
-version = "0.0.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "copyza-core",
  "copyza-hash",
@@ -1115,11 +1146,11 @@ dependencies = [
 
 [[package]]
 name = "copyza-opt"
-version = "0.0.0"
+version = "0.9.0-beta.1"
 
 [[package]]
 name = "copyza-shell"
-version = "0.0.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "serde_json",
  "sys-locale",
@@ -1128,8 +1159,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "copyza-version"
+version = "0.9.0-beta.1"
+dependencies = [
+ "blake2",
+ "ed25519-dalek",
+ "minisign-verify",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "copyza-vista"
-version = "0.0.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "copyza-core",
  "crossbeam-channel",
@@ -1303,10 +1348,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "ctutils"
+version = "0.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13"
+dependencies = [
+ "cmov",
+]
+
+[[package]]
 name = "cursor-icon"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
+
+[[package]]
+name = "curve25519-dalek"
+version = "5.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.2",
+ "curve25519-dalek-derive",
+ "digest",
+ "fiat-crypto",
+ "rustc_version",
+ "subtle",
+]
+
+[[package]]
+name = "curve25519-dalek-derive"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f46882e17999c6cc590af592290432be3bce0428cb0d5f8b6715e4dc7b383eb3"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "darling"
@@ -1438,6 +1518,7 @@ dependencies = [
  "block-buffer",
  "const-oid",
  "crypto-common",
+ "ctutils",
 ]
 
 [[package]]
@@ -1544,6 +1625,27 @@ name = "dtor"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
+
+[[package]]
+name = "ed25519"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
+dependencies = [
+ "signature",
+]
+
+[[package]]
+name = "ed25519-dalek"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
+dependencies = [
+ "curve25519-dalek",
+ "ed25519",
+ "sha2",
+ "subtle",
+]
 
 [[package]]
 name = "either"
@@ -1664,6 +1766,12 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
 ]
+
+[[package]]
+name = "fiat-crypto"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "field-offset"
@@ -3245,6 +3353,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
+name = "minisign-verify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beec7eed7f5c4e28fcd0d431e33deda1cc005573e05cf652d00039e7a8877075"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4630,6 +4744,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "roff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "323c417e1d9665a65b263ec744ba09030cfb277e9daa0b018a4ab62e57bc8189"
+
+[[package]]
 name = "rowan"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4899,6 +5019,12 @@ dependencies = [
  "errno",
  "libc",
 ]
+
+[[package]]
+name = "signature"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
 
 [[package]]
 name = "simd-adler32"

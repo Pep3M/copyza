@@ -1,0 +1,58 @@
+name: Web
+
+# Fase 7 (docs/diseno/fase7.md §6): la web estática de web/ más la referencia
+# de la CLI, generada desde el propio programa (`copyza distribucion html`).
+# Siempre se construye (para ver que sale); solo se despliega desde main y
+# cuando la variable del repositorio COPYZA_PAGES vale «si», que se pone al
+# activar GitHub Pages (Settings → Pages → Source: GitHub Actions).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - web/**
+      - crates/copyza-cli/**
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  construir:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Referencia de la CLI
+        run: |
+          cargo build --locked -p copyza-cli
+          mkdir -p _site
+          cp -r web/. _site/
+          target/debug/copyza distribucion html _site/cli
+          target/debug/copyza distribucion markdown _site/cli/copyza-cli.md
+          ls -R _site
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  desplegar:
+    needs: construir
+    if: github.ref == 'refs/heads/main' && vars.COPYZA_PAGES == 'si'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.despliegue.outputs.page_url }}
+    steps:
+      - id: despliegue
+        uses: actions/deploy-pages@v4

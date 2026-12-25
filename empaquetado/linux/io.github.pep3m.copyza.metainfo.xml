@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream de Copyza (Fase 7): lo piden Flathub y las tiendas de software. -->
+<component type="desktop-application">
+  <id>io.github.pep3m.copyza</id>
+  <name>Copyza</name>
+  <summary>Copy, move and verify files with guaranteed integrity</summary>
+  <summary xml:lang="es">Copia, mueve y verifica ficheros con integridad garantizada</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.pep3m">
+    <name>Pep3 Marquez</name>
+  </developer>
+  <description>
+    <p>Copyza is a free file copier focused on never losing data. Every file is written to a temporary file, verified against the hash read from the source and renamed at the end; a journal lets an interrupted copy resume where it stopped.</p>
+    <p xml:lang="es">Copyza es un copiador de ficheros libre centrado en no perder nunca datos. Cada fichero se escribe en un temporal, se verifica contra el hash leído del origen y se renombra al final; un diario permite reanudar una copia interrumpida donde se quedó.</p>
+    <ul>
+      <li>Verification with BLAKE3 or SHA-256 and manifests compatible with b3sum and sha256sum</li>
+      <li xml:lang="es">Verificación con BLAKE3 o SHA-256 y manifiestos compatibles con b3sum y sha256sum</li>
+      <li>Clones on copy-on-write file systems and a queue per physical disk</li>
+      <li xml:lang="es">Clonado en sistemas de ficheros CoW y cola por disco físico</li>
+      <li>Conflicts without modal dialogs, preview before copying and a searchable history</li>
+      <li xml:lang="es">Conflictos sin diálogos modales, vista previa antes de copiar e historial con búsqueda</li>
+      <li>Command line tool with JSON output</li>
+      <li xml:lang="es">Línea de órdenes con salida JSON</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.pep3m.copyza.desktop</launchable>
+  <url type="homepage">https://github.com/Pep3M/copyza</url>
+  <url type="bugtracker">https://github.com/Pep3M/copyza/issues</url>
+  <url type="vcs-browser">https://github.com/Pep3M/copyza</url>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <provides>
+    <binary>copyza</binary>
+    <binary>copyza-app</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.9.0~beta.1" date="2026-12-25" type="development">
+      <url type="details">https://github.com/Pep3M/copyza/releases/tag/v0.9.0-beta.1</url>
+      <description>
+        <p>First public beta.</p>
+        <p xml:lang="es">Primera beta pública.</p>
+      </description>
+    </release>
+  </releases>
+</component>

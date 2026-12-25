@@ -1504,3 +1504,81 @@ msgstr "Computers"
 #: ui/ajustes.slint
 msgid "Equipos de la red de casa emparejados con este: salen como destinos en la nueva copia. Cada uno reconoce al otro por su clave; nadie más puede conectarse. El que recibe tiene que tener «copyza agent --escuchar» en marcha."
 msgstr "Computers on the home network paired with this one: they show up as destinations in the new copy. Each one recognizes the other by its key; nobody else can connect. The receiving one must have “copyza agent --escuchar” running."
+#. --- F7: acerca de, actualizaciones e informar de un fallo ---
+#: ui/ajustes.slint
+msgid "Acerca de"
+msgstr "About"
+
+#: ui/ajustes.slint
+msgid "Copyza {}, software libre (GPL-3.0). Esto es una beta: si algo falla, cuéntalo."
+msgstr "Copyza {}, free software (GPL-3.0). This is a beta: if something fails, tell us."
+
+#: ui/ajustes.slint
+msgid "Buscar actualizaciones al abrir"
+msgstr "Check for updates on start"
+
+#: ui/ajustes.slint
+msgid "Esta compilación no trae la clave para verificar actualizaciones, así que no las busca."
+msgstr "This build has no key to verify updates, so it does not look for them."
+
+#: ui/ajustes.slint
+msgid "Una vez al día, como mucho, se descarga de GitHub un fichero firmado con la última versión. No se envía nada tuyo."
+msgstr "At most once a day, a signed file with the latest version is downloaded from GitHub. Nothing of yours is sent."
+
+#: ui/ajustes.slint
+msgid "Actualizaciones"
+msgstr "Updates"
+
+#: ui/ajustes.slint
+msgid "Descargar e instalar"
+msgstr "Download and install"
+
+#: ui/ajustes.slint
+msgid "Ver novedades"
+msgstr "What's new"
+
+#: ui/ajustes.slint
+msgid "Buscar ahora"
+msgstr "Check now"
+
+#: ui/ajustes.slint
+msgid "Buscar actualizaciones ahora"
+msgstr "Check for updates now"
+
+#: ui/ajustes.slint
+msgid "Informar de un fallo"
+msgstr "Report a bug"
+
+#: ui/ajustes.slint
+msgid "Se abre en el navegador el formulario de GitHub con estos datos, sin nada personal. Puedes cambiarlos antes de enviarlo:"
+msgstr "The GitHub form opens in the browser with this data, nothing personal. You can change it before sending:"
+
+#: ui/ajustes.slint
+msgid "Un fallo"
+msgstr "A bug"
+
+#: ui/ajustes.slint
+msgid "Pérdida de datos"
+msgstr "Data loss"
+
+#: ui/ajustes.slint
+msgid "Informar de una pérdida de datos"
+msgstr "Report data loss"
+
+#: ui/ajustes.slint
+msgid "Lentitud"
+msgstr "Slowness"
+
+#: ui/ajustes.slint
+msgid "Informar de un problema de rendimiento"
+msgstr "Report a performance problem"
+
+#: ui/ajustes.slint
+msgid "Una idea"
+msgstr "An idea"
+
+#: ui/ajustes.slint
+msgid "Proponer una idea"
+msgstr "Suggest an idea"
+
+#. --- fin F7 ---

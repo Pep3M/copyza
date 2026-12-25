@@ -106,7 +106,12 @@ impl Gestor {
     /// Linux) o el sistema que toca.
     pub fn detectado(self) -> bool {
         match self {
-            Gestor::Escritorio => !cfg!(any(windows, target_os = "macos")),
+            // Con un paquete del sistema (.deb, .rpm, AUR) ya hay un
+            // `.desktop` en /usr/share/applications (fase7 §4.2): otro del
+            // usuario saldría repetido en los menús.
+            Gestor::Escritorio => {
+                !cfg!(any(windows, target_os = "macos")) && !hay_desktop_del_sistema()
+            }
             Gestor::Finder => cfg!(target_os = "macos"),
             Gestor::Explorador => cfg!(windows),
             Gestor::Nautilus => en_el_path("nautilus"),
@@ -121,6 +126,20 @@ impl fmt::Display for Gestor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.nombre())
     }
+}
+
+/// Nombre del `.desktop` que instalan los paquetes (el id de AppStream y de
+/// Flatpak).
+pub const DESKTOP_DEL_PAQUETE: &str = "io.github.pep3m.copyza.desktop";
+
+/// Si algún paquete puso ya el `.desktop` de Copyza en `$XDG_DATA_DIRS`.
+fn hay_desktop_del_sistema() -> bool {
+    let dirs = std::env::var_os("XDG_DATA_DIRS")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    std::env::split_paths(&dirs)
+        .filter(|d| d.is_absolute())
+        .any(|d| d.join("applications").join(DESKTOP_DEL_PAQUETE).is_file())
 }
 
 fn en_el_path(programa: &str) -> bool {

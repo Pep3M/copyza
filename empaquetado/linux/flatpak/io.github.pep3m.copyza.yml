@@ -1,0 +1,59 @@
+# Flatpak de Copyza para Flathub (fase7 §4.3). Se compila desde el código,
+# sin red (Flathub no la da al compilar): las dependencias de Cargo van en
+# cargo-sources.json, que genera flatpak-cargo-generator desde Cargo.lock
+# (lo hace el flujo de release y lo deja entre los artefactos).
+#
+# {{ETIQUETA}} y {{COMMIT}} los rellena empaquetado/rellenar.py; para probar
+# en local o en la CI se cambia la fuente git por `type: dir` (release.yml).
+id: io.github.pep3m.copyza
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: copyza-app
+finish-args:
+  # Ventana: Wayland y, si no hay, X11; OpenGL para el renderizador FemtoVG.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Un copiador tiene que leer y escribir donde el usuario diga, con el
+  # sistema de ficheros de verdad: clonado (FICLONE), copy_file_range,
+  # xattrs, permisos y fechas, y discos en /media, /mnt y /run/media. Los
+  # portales dan rutas de FUSE (/run/user/…/doc) sin nada de eso y sin
+  # carpetas enteras arrastradas. Justificación en fase7 §4.3.
+  - --filesystem=host
+  # Copias entre equipos por SSH (Fase 5).
+  - --share=network
+  # Notificación al terminar, icono de la bandeja.
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Discos (expulsar el USB al terminar) y no suspender durante la copia.
+  - --system-talk-name=org.freedesktop.UDisks2
+  - --system-talk-name=org.freedesktop.login1
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/copyza/cargo
+    CARGO_NET_OFFLINE: 'true'
+modules:
+  - name: copyza
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      # El perfil release y no `distribucion` (LTO completo): Flathub compila
+      # para varias arquitecturas y la diferencia de tamaño es pequeña.
+      - cargo --offline build --release --locked -p copyza-cli -p copyza-app
+      - install -Dm755 target/release/copyza /app/bin/copyza
+      - install -Dm755 target/release/copyza-app /app/bin/copyza-app
+      - install -Dm644 empaquetado/linux/io.github.pep3m.copyza.desktop /app/share/applications/io.github.pep3m.copyza.desktop
+      - install -Dm644 empaquetado/linux/io.github.pep3m.copyza.metainfo.xml /app/share/metainfo/io.github.pep3m.copyza.metainfo.xml
+      - install -Dm644 empaquetado/icono/copyza.svg /app/share/icons/hicolor/scalable/apps/io.github.pep3m.copyza.svg
+      - install -Dm644 empaquetado/icono/copyza-512.png /app/share/icons/hicolor/512x512/apps/io.github.pep3m.copyza.png
+    sources:
+      - type: git
+        url: https://github.com/Pep3M/copyza.git
+        tag: '{{ETIQUETA}}'
+        commit: '{{COMMIT}}'
+      - cargo-sources.json

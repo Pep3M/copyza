@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Instalador MSI de Copyza (fase7 §2.1), WiX 5.
+
+  - Por usuario, sin administrador, como la integración de la Fase 4: en
+    %LOCALAPPDATA%\Programs\Copyza, con el menú Inicio y el PATH del usuario.
+  - Al instalar (y al reparar o actualizar) ejecuta «copyza integrar
+    instalar»; al desinstalar, «copyza integrar quitar», que deja el registro
+    como estaba (fase4 §1). Sin consola: WixQuietExec.
+  - El UpgradeCode no cambia nunca: así cada versión sustituye a la anterior.
+
+  Variables (las pasa windows/msi.ps1): Version (la de MSI, `copyza
+  distribucion version-msi`), Binarios (carpeta con los .exe), Recursos
+  (empaquetado/icono) y Licencia (LICENSE.rtf).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="Copyza"
+           Manufacturer="Copyza"
+           Version="$(var.Version)"
+           UpgradeCode="8e4b65e6-b401-4a08-a3b7-e61832c4beb0"
+           Scope="perUser"
+           Compressed="yes">
+    <SummaryInformation Description="Copyza: copiador de ficheros con integridad garantizada" />
+    <MajorUpgrade DowngradeErrorMessage="Ya está instalada una versión más nueva de Copyza." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="copyza.ico" SourceFile="$(var.Recursos)\copyza.ico" />
+    <Property Id="ARPPRODUCTICON" Value="copyza.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Pep3M/copyza" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/Pep3M/copyza/issues" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramasUsuario" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Copyza" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <!-- En el perfil del usuario, cada componente tiene una clave de HKCU
+         como KeyPath (ICE38) y quita su carpeta al desinstalar (ICE64). -->
+    <ComponentGroup Id="Programa" Directory="INSTALLFOLDER">
+      <Component Id="Binarios" Guid="*">
+        <RegistryValue Root="HKCU" Key="Software\Copyza\Instalacion" Name="Binarios" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <File Id="copyza.exe" Source="$(var.Binarios)\copyza.exe" />
+        <File Id="copyza_app.exe" Source="$(var.Binarios)\copyza-app.exe" />
+        <!-- Cómo se instaló: el MSI (las actualizaciones abren el MSI nuevo). -->
+        <File Id="copyza_instalacion" Source="$(var.Binarios)\copyza-instalacion" />
+        <File Id="LICENSE" Source="$(var.Licencia)" Name="LICENSE.rtf" />
+        <RemoveFolder Id="QuitarInstallFolder" On="uninstall" />
+        <RemoveFolder Id="QuitarProgramas" Directory="ProgramasUsuario" On="uninstall" />
+        <!-- Los .old que deja una actualización del portable no aplican aquí,
+             pero si alguien los dejó, se borran. -->
+        <RemoveFile Id="QuitarViejos" Name="*.old" On="uninstall" />
+      </Component>
+      <Component Id="RutaUsuario" Guid="*">
+        <RegistryValue Root="HKCU" Key="Software\Copyza\Instalacion" Name="Ruta" Type="integer" Value="1" KeyPath="yes" />
+        <Environment Id="PATH" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="no" Permanent="no" />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="Acceso" Directory="ProgramMenuFolder" Guid="*">
+      <RegistryValue Root="HKCU" Key="Software\Copyza\Instalacion" Name="Acceso" Type="integer" Value="1" KeyPath="yes" />
+      <Shortcut Id="AccesoCopyza" Name="Copyza" Description="Copiar, mover y verificar ficheros"
+                Target="[INSTALLFOLDER]copyza-app.exe" WorkingDirectory="INSTALLFOLDER" Icon="copyza.ico" />
+    </Component>
+
+    <Feature Id="Principal" Title="Copyza" Level="1">
+      <ComponentGroupRef Id="Programa" />
+      <ComponentRef Id="Acceso" />
+    </Feature>
+
+    <!-- Integración con el Explorador (Fase 4). Return="ignore": si fallara,
+         Copyza queda instalado igual y «copyza integrar instalar» lo repite. -->
+    <SetProperty Id="CopyzaIntegrar" Sequence="execute" Before="CopyzaIntegrar"
+                 Value="&quot;[INSTALLFOLDER]copyza.exe&quot; integrar instalar --app &quot;[INSTALLFOLDER]copyza-app.exe&quot;" />
+    <CustomAction Id="CopyzaIntegrar" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <SetProperty Id="CopyzaQuitar" Sequence="execute" Before="CopyzaQuitar"
+                 Value="&quot;[INSTALLFOLDER]copyza.exe&quot; integrar quitar" />
+    <CustomAction Id="CopyzaQuitar" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <!-- Quitar antes de borrar los ficheros, solo al desinstalar de verdad
+           (no cuando la versión nueva sustituye a esta). -->
+      <Custom Action="CopyzaQuitar" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CopyzaIntegrar" Before="InstallFinalize"
+              Condition="NOT REMOVE~=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

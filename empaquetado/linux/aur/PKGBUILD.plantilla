@@ -1,0 +1,38 @@
+# Maintainer: Pep3 Marquez <https://github.com/Pep3M>
+#
+# PKGBUILD de copyza-bin para AUR (fase7 §4.4): los binarios del release de
+# GitHub. Plantilla: empaquetado/rellenar.py pone {{…}} y deja el PKGBUILD
+# y su .SRCINFO entre los artefactos del release.
+pkgname=copyza-bin
+_ver={{VERSION}}
+# pacman no admite «-» en pkgver; «0.9.0beta1» va antes que «0.9.0».
+pkgver={{VERSION_PACMAN}}
+pkgrel=1
+pkgdesc='Copiador de ficheros con integridad garantizada (ventana y línea de órdenes)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Pep3M/copyza'
+license=('GPL-3.0-or-later')
+depends=('fontconfig' 'gcc-libs' 'glibc' 'libxkbcommon')
+optdepends=('libxkbcommon-x11: ventana en X11'
+            'xdg-utils: abrir el navegador para informar de un fallo')
+provides=('copyza')
+conflicts=('copyza')
+options=('!strip' '!debug')
+source_x86_64=("copyza-${_ver}-linux-x86_64.tar.gz::${url}/releases/download/v${_ver}/copyza-${_ver}-linux-x86_64.tar.gz")
+source_aarch64=("copyza-${_ver}-linux-aarch64.tar.gz::${url}/releases/download/v${_ver}/copyza-${_ver}-linux-aarch64.tar.gz")
+sha256sums_x86_64=('{{SHA256_LINUX_X86_64_TAR}}')
+sha256sums_aarch64=('{{SHA256_LINUX_AARCH64_TAR}}')
+
+package() {
+  cd "copyza-${_ver}-linux-${CARCH}"
+  install -Dm755 copyza copyza-app -t "${pkgdir}/usr/bin/"
+  install -Dm644 LICENSE -t "${pkgdir}/usr/share/licenses/${pkgname}/"
+  install -Dm644 share/applications/io.github.pep3m.copyza.desktop -t "${pkgdir}/usr/share/applications/"
+  install -Dm644 share/metainfo/io.github.pep3m.copyza.metainfo.xml -t "${pkgdir}/usr/share/metainfo/"
+  install -Dm644 share/icons/hicolor/scalable/apps/io.github.pep3m.copyza.svg -t "${pkgdir}/usr/share/icons/hicolor/scalable/apps/"
+  install -Dm644 share/icons/hicolor/512x512/apps/io.github.pep3m.copyza.png -t "${pkgdir}/usr/share/icons/hicolor/512x512/apps/"
+  install -Dm644 share/man/man1/*.1.gz -t "${pkgdir}/usr/share/man/man1/"
+  # Las actualizaciones las trae pacman, no Copyza.
+  install -dm755 "${pkgdir}/usr/share/copyza"
+  printf 'gestionada pacman (AUR)\n' > "${pkgdir}/usr/share/copyza/copyza-instalacion"
+}

@@ -17,6 +17,8 @@ path = "src/main.rs"
 anstream.workspace = true
 anstyle.workspace = true
 clap.workspace = true
+# Fase 7: páginas man (`copyza distribucion man`).
+clap_mangen.workspace = true
 copyza-core.workspace = true
 # Copias entre equipos (Fase 5): `copyza cp … usuario@host:ruta` y `copyza agent`.
 copyza-net.workspace = true
@@ -25,6 +27,8 @@ copyza-hash.workspace = true
 ctrlc.workspace = true
 # `copyza integrar` (Fase 4): menús de los exploradores.
 copyza-shell.workspace = true
+# Fase 7: `copyza fallo` y la verificación de firmas de `copyza distribucion`.
+copyza-version.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

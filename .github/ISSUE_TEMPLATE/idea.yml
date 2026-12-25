@@ -1,0 +1,18 @@
+name: Idea
+description: Una función nueva o una mejora.
+title: "[Idea] "
+labels: ["idea"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Qué te gustaría
+      description: Qué problema resolvería y cómo lo imaginas.
+    validations:
+      required: true
+  - type: textarea
+    id: entorno
+    attributes:
+      label: Entorno
+      description: Opcional. Lo rellena Copyza.
+      render: text

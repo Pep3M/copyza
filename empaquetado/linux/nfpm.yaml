@@ -1,0 +1,63 @@
+# .deb y .rpm de Copyza (fase7 §4.2) con nfpm. Lo lanza linux/paquetes.sh
+# con estas variables: COPYZA_VERSION (SemVer, «0.9.0-beta.1»: nfpm la pasa a
+# «0.9.0~beta.1», que en dpkg y rpm va antes que «0.9.0»), COPYZA_ARCH
+# (amd64 o arm64; nfpm la traduce en rpm) y COPYZA_RAIZ (la carpeta del
+# .tar.gz ya preparado, con los binarios, el icono, el .desktop y las
+# páginas man).
+name: copyza
+arch: ${COPYZA_ARCH}
+platform: linux
+version: ${COPYZA_VERSION}
+version_schema: semver
+release: 1
+section: utils
+priority: optional
+maintainer: Pep3 Marquez <https://github.com/Pep3M>
+description: |
+  Copiador de ficheros con integridad garantizada.
+  Copia, mueve y verifica ficheros y carpetas: cada fichero se escribe en un
+  temporal, se verifica contra el hash del origen y se renombra al final; un
+  diario permite reanudar una copia interrumpida. Incluye la ventana
+  (copyza-app) y la línea de órdenes (copyza).
+vendor: Copyza
+homepage: https://github.com/Pep3M/copyza
+license: GPL-3.0-or-later
+# Lo que se enlaza al compilar (fontconfig) y lo que winit carga al abrir la
+# ventana. Los nombres son los de Debian y Ubuntu; en rpm, abajo.
+depends:
+  - libfontconfig1
+  - libxkbcommon0
+recommends:
+  - libxkbcommon-x11-0
+  - xdg-utils
+overrides:
+  rpm:
+    depends:
+      - fontconfig
+      - libxkbcommon
+    recommends:
+      - libxkbcommon-x11
+      - xdg-utils
+contents:
+  - src: ${COPYZA_RAIZ}/copyza
+    dst: /usr/bin/copyza
+    file_info: { mode: 0755 }
+  - src: ${COPYZA_RAIZ}/copyza-app
+    dst: /usr/bin/copyza-app
+    file_info: { mode: 0755 }
+  - src: ${COPYZA_RAIZ}/share/applications/io.github.pep3m.copyza.desktop
+    dst: /usr/share/applications/io.github.pep3m.copyza.desktop
+  - src: ${COPYZA_RAIZ}/share/metainfo/io.github.pep3m.copyza.metainfo.xml
+    dst: /usr/share/metainfo/io.github.pep3m.copyza.metainfo.xml
+  - src: ${COPYZA_RAIZ}/share/icons/hicolor/scalable/apps/io.github.pep3m.copyza.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.pep3m.copyza.svg
+  - src: ${COPYZA_RAIZ}/share/icons/hicolor/512x512/apps/io.github.pep3m.copyza.png
+    dst: /usr/share/icons/hicolor/512x512/apps/io.github.pep3m.copyza.png
+  - src: ${COPYZA_RAIZ}/share/man/man1/
+    dst: /usr/share/man/man1/
+  - src: ${COPYZA_RAIZ}/LICENSE
+    dst: /usr/share/licenses/copyza/LICENSE
+  # Las actualizaciones las trae apt o dnf, no Copyza (fase7 §5.3).
+  - dst: /usr/share/copyza/copyza-instalacion
+    type: config|noreplace
+    src: ${COPYZA_RAIZ}/share/copyza/copyza-instalacion-paquete

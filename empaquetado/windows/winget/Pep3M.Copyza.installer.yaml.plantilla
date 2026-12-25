@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+PackageIdentifier: Pep3M.Copyza
+PackageVersion: {{VERSION}}
+InstallerType: msi
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+UpgradeBehavior: install
+Commands:
+  - copyza
+ReleaseDate: {{FECHA}}
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/Pep3M/copyza/releases/download/v{{VERSION}}/copyza-{{VERSION}}-windows-x86_64.msi
+    InstallerSha256: {{SHA256_WINDOWS_X86_64_MSI}}
+  - Architecture: arm64
+    InstallerUrl: https://github.com/Pep3M/copyza/releases/download/v{{VERSION}}/copyza-{{VERSION}}-windows-aarch64.msi
+    InstallerSha256: {{SHA256_WINDOWS_AARCH64_MSI}}
+ManifestType: installer
+ManifestVersion: 1.9.0

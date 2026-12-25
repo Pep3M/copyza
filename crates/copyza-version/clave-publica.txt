@@ -1,0 +1,8 @@
+# Clave pública de minisign con la que se firman las actualizaciones de Copyza
+# (docs/diseno/fase7.md §5). Se incrusta en el binario al compilar.
+#
+# Aún sin clave: hasta que se genere el par y se pegue aquí la línea de la
+# clave (la segunda de `copyza.pub`, la que empieza por «RW»), las
+# actualizaciones automáticas quedan desactivadas en esta compilación. La
+# variable COPYZA_CLAVE_PUBLICA, si está definida al compilar, manda sobre este
+# fichero.

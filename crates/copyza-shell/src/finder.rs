@@ -265,7 +265,9 @@ fn documento(script: &str, solo_carpetas: bool) -> String {
     )
 }
 
-/// `Contents/Info.plist` de `Copyza.app` (lo usará el paquete de la Fase 7).
+/// `Contents/Info.plist` de `Copyza.app` (el paquete de la Fase 7, que lo saca
+/// con `copyza distribucion info-plist`; el icono va en
+/// `Contents/Resources/Copyza.icns`).
 /// `CFBundleDocumentTypes` con `public.item` y `public.folder` en rango
 /// `Alternate`: el Dock acepta que se suelte cualquier cosa sobre el icono,
 /// pero Copyza nunca pasa a ser la aplicación por defecto de nada.
@@ -278,6 +280,8 @@ pub fn info_plist_paquete(version: &str) -> String {
 	<string>Copyza</string>
 	<key>CFBundleExecutable</key>
 	<string>copyza-app</string>
+	<key>CFBundleIconFile</key>
+	<string>Copyza</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.pep3m.copyza</string>
 	<key>CFBundleInfoDictionaryVersion</key>

@@ -1,0 +1,33 @@
+name: Rendimiento
+description: Copyza va más lento de lo esperado o gasta demasiada memoria o CPU.
+title: "[Rendimiento] "
+labels: ["rendimiento", "beta"]
+body:
+  - type: textarea
+    id: que-paso
+    attributes:
+      label: Qué va lento
+      description: Qué copiaste (número y tamaño de ficheros), cuánto tardó y con qué lo comparas (cp, rsync, Explorador, robocopy…), con las cifras si las tienes.
+    validations:
+      required: true
+  - type: textarea
+    id: discos
+    attributes:
+      label: Discos y conexión
+      description: Origen y destino (SSD, HDD, USB 2/3, red, NAS…) y sistema de ficheros (ext4, Btrfs, NTFS, APFS, exFAT…).
+    validations:
+      required: true
+  - type: textarea
+    id: entorno
+    attributes:
+      label: Entorno
+      description: Lo rellena Copyza; revísalo antes de enviar.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: detalles
+    attributes:
+      label: Detalles técnicos
+      description: En la ventana, el detalle de la copia muestra el cuello de botella y la estrategia; con la CLI, `--json` da los eventos.
+      render: text

@@ -9,6 +9,11 @@
 //! Reglas (fase3 §5.2): ningún test lanza el binario con ventana; nada de
 //! `abort()`; si no hay pantalla, se sale con un error y un código, sin pánico.
 
+// --- F7: acerca de, actualizaciones e informar de un fallo ---
+pub mod acerca;
+#[cfg(target_os = "macos")]
+mod macos;
+// --- fin F7 ---
 // --- H: al terminar ---
 pub mod al_terminar;
 // --- fin H ---
@@ -262,6 +267,9 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
     // --- fin G ---
     let ajustes = leer_ajustes();
     let ui = VentanaPrincipal::new()?;
+    // --- F7: soltar sobre el icono de Copyza.app (winit ya puso su delegado) ---
+    #[cfg(target_os = "macos")]
+    macos::recibir_lo_soltado();
     aplicar_ajustes(&ui, &ajustes);
     // --- K: idioma de los textos de Slint, el mismo que el de Rust ---
     let mut config = Config::con_ajustes(ajustes);
@@ -438,6 +446,11 @@ fn tras_primer_fotograma(app: &App, pedido: Pedido) {
     // --- K: «reducir movimiento» del sistema ---
     if let Some(ui) = app.ventana() {
         accesibilidad::leer_movimiento_del_sistema(&ui);
+    }
+    // --- F7: «Acerca de» (lee el sistema y, si está activado, busca
+    // actualizaciones en otro hilo) ---
+    if let Some(ui) = app.ventana() {
+        acerca::conectar(&ui, app.idioma(), acerca::Rutas::del_sistema());
     }
     // --- Fase 4: copiar, mover o abrir «Nueva copia» ---
     app.hacer(pedido);

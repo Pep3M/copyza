@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Fallo de seguridad
+    url: https://github.com/Pep3M/copyza/security/advisories/new
+    about: Las vulnerabilidades, en privado (ver SECURITY.md), no en una incidencia pública.

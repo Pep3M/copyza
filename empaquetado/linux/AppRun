@@ -1,0 +1,11 @@
+#!/bin/sh
+# Entrada del AppImage de Copyza (fase7 §4.1): abre la ventana con los
+# argumentos que lleguen; «Copyza.AppImage cli …» es la línea de órdenes.
+#   ./Copyza.AppImage cli cp Fotos /media/usb/
+#   ./Copyza.AppImage cli integrar instalar --app "$APPIMAGE"
+AQUI="$(dirname "$(readlink -f "$0")")"
+if [ "$1" = "cli" ]; then
+    shift
+    exec "$AQUI/usr/bin/copyza" "$@"
+fi
+exec "$AQUI/usr/bin/copyza-app" "$@"

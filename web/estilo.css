@@ -1,0 +1,68 @@
+/* Web de Copyza (Fase 7): una hoja, sin dependencias. Los colores son los
+   de la aplicación (ui/tema.slint): acento #1d4ed8 en claro, #7ea6ff en
+   oscuro. */
+:root {
+  --fondo: #ffffff;
+  --superficie: #f5f7fb;
+  --texto: #111827;
+  --texto-2: #4b5563;
+  --borde: #e5e7eb;
+  --acento: #1d4ed8;
+  --sobre-acento: #ffffff;
+  --gris-barra: #9ca3af;
+  --ancho: 64rem;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fondo: #0b1020;
+    --superficie: #131a2e;
+    --texto: #e5e7eb;
+    --texto-2: #a3acbf;
+    --borde: #262f47;
+    --acento: #7ea6ff;
+    --sobre-acento: #0b1020;
+    --gris-barra: #5b6478;
+  }
+}
+* { box-sizing: border-box; }
+html { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; line-height: 1.55; }
+body { margin: 0; background: var(--fondo); color: var(--texto); }
+a { color: var(--acento); }
+code, pre { font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", Menlo, monospace; font-size: 0.92em; }
+pre { background: var(--superficie); border: 1px solid var(--borde); border-radius: 8px; padding: 0.9rem 1rem; overflow-x: auto; }
+.cabecera { display: flex; align-items: center; justify-content: space-between; gap: 1rem; max-width: var(--ancho); margin: 0 auto; padding: 1rem 1.25rem; }
+.marca { display: flex; align-items: center; gap: 0.5rem; font-weight: 650; font-size: 1.15rem; color: var(--texto); text-decoration: none; }
+.cabecera nav { display: flex; gap: 1.1rem; flex-wrap: wrap; }
+.cabecera nav a { text-decoration: none; color: var(--texto-2); }
+.cabecera nav a:hover { color: var(--acento); }
+main { max-width: var(--ancho); margin: 0 auto; padding: 0 1.25rem 4rem; }
+.portada { padding: 3.5rem 0 2.5rem; }
+.portada h1 { font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.1; margin: 0 0 1rem; letter-spacing: -0.02em; }
+.portada p { font-size: 1.2rem; color: var(--texto-2); max-width: 44rem; margin: 0 0 1.6rem; }
+.etiqueta { display: inline-block; font-size: 0.8rem; font-weight: 600; padding: 0.15rem 0.55rem; border-radius: 999px; background: var(--superficie); border: 1px solid var(--borde); color: var(--texto-2); margin-bottom: 1rem; }
+.boton { display: inline-block; padding: 0.7rem 1.2rem; border-radius: 8px; background: var(--acento); color: var(--sobre-acento); font-weight: 600; text-decoration: none; margin-right: 0.6rem; }
+.boton.secundario { background: transparent; color: var(--acento); border: 1px solid var(--borde); }
+section { padding: 2.2rem 0; border-top: 1px solid var(--borde); }
+h2 { font-size: 1.6rem; margin: 0 0 1rem; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; margin: 1.6rem 0 0.6rem; }
+.rejilla { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; }
+.tarjeta { background: var(--superficie); border: 1px solid var(--borde); border-radius: 12px; padding: 1.1rem 1.2rem; }
+.tarjeta h3 { margin-top: 0; }
+.tarjeta p, .tarjeta ul { margin: 0.3rem 0; color: var(--texto-2); }
+.nota { color: var(--texto-2); font-size: 0.93rem; }
+/* Comparativas: la tabla es la gráfica (cada fila con su barra). */
+table.barras { width: 100%; border-collapse: collapse; margin: 0.5rem 0 0.4rem; font-variant-numeric: tabular-nums; }
+table.barras caption { text-align: left; font-weight: 600; padding-bottom: 0.4rem; }
+table.barras th, table.barras td { padding: 0.35rem 0.5rem; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--borde); font-weight: normal; }
+table.barras th[scope="col"] { color: var(--texto-2); font-size: 0.85rem; }
+table.barras td.cifra { text-align: right; white-space: nowrap; width: 6rem; }
+table.barras td.barra { width: 55%; }
+.barra span { display: block; height: 0.9rem; border-radius: 0 4px 4px 0; background: var(--gris-barra); min-width: 2px; }
+tr.copyza th { font-weight: 650; }
+tr.copyza .barra span { background: var(--acento); }
+.documento section { border-top: 1px solid var(--borde); }
+.documento h2 code { font-size: 1.1rem; }
+.indice { columns: 2 20rem; padding-left: 1.2rem; }
+small { color: var(--texto-2); font-weight: normal; }
+footer { max-width: var(--ancho); margin: 0 auto; padding: 2rem 1.25rem; color: var(--texto-2); font-size: 0.9rem; border-top: 1px solid var(--borde); }

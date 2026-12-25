@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Sección «Acerca de» de la pestaña Ajustes (Fase 7, docs/diseno/fase7.md
+// §5 y §6): versión, actualizaciones opcionales y firmadas, e «Informar de un
+// fallo». Lo conecta src/acerca.rs; la sección vive en ajustes.slint, con las
+// piezas de las demás.
+
+export global AcercaUi {
+    // Versión de Copyza.
+    in property <string> version;
+    // Buscar actualizaciones al abrir (desactivado por defecto).
+    in-out property <bool> buscar: false;
+    // Esta compilación no trae clave para verificar actualizaciones.
+    in property <bool> sin-clave: false;
+    // Qué pasó con la última comprobación, ya en el idioma de la interfaz.
+    in property <string> estado;
+    // Comprobando o descargando.
+    in property <bool> ocupado: false;
+    // Hay una versión nueva que se puede instalar desde aquí.
+    in property <bool> puede-instalar: false;
+    // Hay una versión nueva con notas que ver.
+    in property <bool> hay-novedad: false;
+    // Los datos que irán en el informe de un fallo, para verlos antes.
+    in property <string> datos-sistema;
+    callback cambiar-buscar(bool);
+    callback buscar-ahora();
+    callback instalar();
+    callback ver-notas();
+    // 0 fallo, 1 pérdida de datos, 2 rendimiento, 3 idea.
+    callback informar(int);
+}

@@ -1,0 +1,46 @@
+{
+    "version": "{{VERSION}}",
+    "description": "Copiador de ficheros con integridad garantizada (ventana y línea de órdenes).",
+    "homepage": "https://github.com/Pep3M/copyza",
+    "license": "GPL-3.0-or-later",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/Pep3M/copyza/releases/download/v{{VERSION}}/copyza-{{VERSION}}-windows-x86_64.zip",
+            "hash": "{{SHA256_WINDOWS_X86_64_ZIP}}",
+            "extract_dir": "copyza-{{VERSION}}-windows-x86_64"
+        },
+        "arm64": {
+            "url": "https://github.com/Pep3M/copyza/releases/download/v{{VERSION}}/copyza-{{VERSION}}-windows-aarch64.zip",
+            "hash": "{{SHA256_WINDOWS_AARCH64_ZIP}}",
+            "extract_dir": "copyza-{{VERSION}}-windows-aarch64"
+        }
+    },
+    "post_install": [
+        "# Las actualizaciones las trae Scoop, no Copyza (docs/diseno/fase7.md §5.3).",
+        "Set-Content -NoNewline -Path \"$dir\\copyza-instalacion\" -Value 'gestionada Scoop'",
+        "& \"$dir\\copyza.exe\" integrar instalar --app \"$dir\\copyza-app.exe\" | Out-Null"
+    ],
+    "pre_uninstall": "& \"$dir\\copyza.exe\" integrar quitar | Out-Null",
+    "bin": "copyza.exe",
+    "shortcuts": [
+        [
+            "copyza-app.exe",
+            "Copyza"
+        ]
+    ],
+    "checkver": {
+        "github": "https://github.com/Pep3M/copyza"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/Pep3M/copyza/releases/download/v$version/copyza-$version-windows-x86_64.zip",
+                "extract_dir": "copyza-$version-windows-x86_64"
+            },
+            "arm64": {
+                "url": "https://github.com/Pep3M/copyza/releases/download/v$version/copyza-$version-windows-aarch64.zip",
+                "extract_dir": "copyza-$version-windows-aarch64"
+            }
+        }
+    }
+}

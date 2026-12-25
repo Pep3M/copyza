@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+PackageIdentifier: Pep3M.Copyza
+PackageVersion: {{VERSION}}
+PackageLocale: es-ES
+Publisher: Pep3 Marquez
+PublisherUrl: https://github.com/Pep3M
+PublisherSupportUrl: https://github.com/Pep3M/copyza/issues
+PackageName: Copyza
+PackageUrl: https://github.com/Pep3M/copyza
+License: GPL-3.0-or-later
+LicenseUrl: https://github.com/Pep3M/copyza/blob/main/LICENSE
+ShortDescription: Copiador de ficheros con integridad garantizada.
+Description: Copia, mueve y verifica ficheros y carpetas. Cada fichero se escribe en un temporal, se verifica contra el hash del origen y se renombra al final; un diario permite reanudar una copia interrumpida. Ventana y línea de órdenes.
+Moniker: copyza
+Tags:
+  - copiar
+  - copy
+  - ficheros
+  - files
+  - verify
+  - teracopy
+ReleaseNotesUrl: https://github.com/Pep3M/copyza/releases/tag/v{{VERSION}}
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

@@ -1,0 +1,514 @@
+name: Release
+
+# Fase 7 (docs/diseno/fase7.md §7). Al empujar una etiqueta v* compila los
+# binarios de las tres plataformas (x86_64 y arm64), los empaqueta (MSI y zip;
+# DMG universal; AppImage, .deb, .rpm, .tar.gz y Flatpak), firma si hay
+# secretos, prueba los paquetes, genera SHA256SUMS, el JSON de
+# actualizaciones firmado y los manifiestos de winget, Scoop, Homebrew, AUR y
+# Flathub, y crea un release BORRADOR (se publica a mano).
+#
+# Modo prueba (workflow_dispatch desde cualquier rama, `prueba` marcado, que es
+# lo de por defecto): todo igual pero sin crear el release; lo generado queda
+# en los artefactos del run. Las pruebas de los paquetes no rompen el run en
+# modo prueba (cada fallo es un correo): su resultado sale en las líneas
+# «RESULTADO» del resumen.
+#
+# Secretos, todos opcionales (sin ellos, el paso se salta y se dice):
+#   COPYZA_CLAVE_ACTUALIZACIONES  clave secreta de minisign (fase7 §5.2)
+#   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET,
+#   AZURE_FIRMA_ENDPOINT, AZURE_FIRMA_CUENTA, AZURE_FIRMA_PERFIL
+#                                 Azure Trusted Signing (Windows, §2.2)
+#   APPLE_CERTIFICADO (p12 en base64), APPLE_CERTIFICADO_CLAVE,
+#   APPLE_IDENTIDAD, APPLE_ID, APPLE_EQUIPO, APPLE_CLAVE_APP
+#                                 firma y notarización (macOS, §3.1)
+# Variable del repositorio opcional: COPYZA_CLAVE_PUBLICA (la línea «RW…» de
+# la clave pública) si aún no está en crates/copyza-version/clave-publica.txt.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      prueba:
+        description: Modo prueba (no crea el release; solo artefactos del run)
+        type: boolean
+        default: true
+      flatpak:
+        description: Compilar también el Flatpak (unos 20 minutos más)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  COPYZA_CLAVE_PUBLICA: ${{ vars.COPYZA_CLAVE_PUBLICA }}
+
+jobs:
+  preparar:
+    name: Versión y modo
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prueba: ${{ steps.v.outputs.prueba }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: v
+        shell: bash
+        run: |
+          cargo_version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            prueba="${{ github.event_name == 'workflow_dispatch' && inputs.prueba || false }}"
+            if [ "$version" != "$cargo_version" ]; then
+              echo "::error::La etiqueta v$version no coincide con Cargo.toml ($cargo_version)"
+              exit 1
+            fi
+          else
+            # Desde una rama, siempre en modo prueba.
+            version="$cargo_version"
+            prueba=true
+          fi
+          grep -q "^## \[$version\]" CHANGELOG.md || echo "::warning::CHANGELOG.md no tiene la sección [$version]"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prueba=$prueba" >> "$GITHUB_OUTPUT"
+          echo "Copyza $version, modo prueba: $prueba" >> "$GITHUB_STEP_SUMMARY"
+
+  linux:
+    name: Linux (${{ matrix.arq }})
+    needs: preparar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04: glibc 2.35, para que el binario arranque en distros de
+          # hace unos años (fase7 §4.1).
+          - { arq: x86_64, os: ubuntu-22.04, deb: amd64 }
+          - { arq: aarch64, os: ubuntu-22.04-arm, deb: arm64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.preparar.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: distribucion
+      - name: Paquetes del sistema
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libfontconfig1-dev libxkbcommon-dev rpm desktop-file-utils
+      - name: Compilar
+        run: cargo build --profile distribucion --locked -p copyza-cli -p copyza-app
+      - name: nfpm y appimagetool
+        run: |
+          curl -sSfL -o /tmp/nfpm.deb "https://github.com/goreleaser/nfpm/releases/download/v2.41.0/nfpm_2.41.0_${{ matrix.deb }}.deb"
+          sudo apt-get install -y -q /tmp/nfpm.deb
+          mkdir -p "$HOME/.local/bin"
+          curl -sSfL -o "$HOME/.local/bin/appimagetool" "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arq }}.AppImage"
+          chmod +x "$HOME/.local/bin/appimagetool"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Empaquetar
+        env:
+          # Sin FUSE en el runner.
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: bash empaquetado/linux/preparar.sh "$VERSION" ${{ matrix.arq }} target/distribucion dist
+      - id: prueba
+        name: Probar los paquetes
+        continue-on-error: ${{ needs.preparar.outputs.prueba == 'true' }}
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          set -x
+          ls -la dist
+          # .deb: se instala, arranca, trae las páginas man y se quita.
+          sudo apt-get install -y -q ./dist/copyza_*_${{ matrix.deb }}.deb
+          copyza --version
+          copyza-app --version
+          man -w copyza
+          desktop-file-validate /usr/share/applications/io.github.pep3m.copyza.desktop
+          grep -q gestionada /usr/share/copyza/copyza-instalacion
+          copyza fallo | grep -q 'Instalación: el gestor de paquetes'
+          sudo apt-get remove -y -q copyza
+          test ! -e /usr/bin/copyza
+          test ! -e /usr/bin/copyza-app
+          # .rpm: metadatos y lista de ficheros.
+          rpm -qip dist/copyza-*.rpm
+          rpm -qlp dist/copyza-*.rpm | grep -q /usr/bin/copyza-app
+          # AppImage: la ventana y la CLI (cli …) responden.
+          chmod +x dist/*.AppImage
+          ./dist/copyza-*.AppImage --version
+          ./dist/copyza-*.AppImage cli --version
+          # .tar.gz: suelta, se actualiza sola.
+          tar -xzf dist/copyza-*.tar.gz -C /tmp
+          /tmp/copyza-$VERSION-linux-${{ matrix.arq }}/copyza fallo | grep -q 'Instalación: tar.gz'
+      - name: Resultado
+        if: always()
+        run: |
+          linea="RESULTADO release linux-${{ matrix.arq }}: paquetes=${{ steps.prueba.outcome }}"
+          echo "$linea"; echo "$linea" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paquete-linux-${{ matrix.arq }}
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows (${{ matrix.arq }})
+    needs: preparar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arq: x86_64, os: windows-latest }
+          - { arq: aarch64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.preparar.outputs.version }}
+      FIRMA: ${{ secrets.AZURE_CLIENT_ID != '' && 'si' || 'no' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: distribucion
+      - name: Compilar
+        run: cargo build --profile distribucion --locked -p copyza-cli -p copyza-app
+      - name: Firmar los ejecutables (Azure Trusted Signing)
+        if: env.FIRMA == 'si'
+        uses: azure/trusted-signing-action@v0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_FIRMA_ENDPOINT }}
+          trusted-signing-account-name: ${{ secrets.AZURE_FIRMA_CUENTA }}
+          certificate-profile-name: ${{ secrets.AZURE_FIRMA_PERFIL }}
+          files-folder: target/distribucion
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Sin firma
+        if: env.FIRMA != 'si'
+        shell: bash
+        run: |
+          echo "::notice::Sin secretos de Azure Trusted Signing: ejecutables y MSI sin firmar (SmartScreen avisará)."
+      - name: Empaquetar (zip y MSI)
+        shell: pwsh
+        run: ./empaquetado/windows/paquetes.ps1 -Version $env:VERSION -Arq ${{ matrix.arq }} -Binarios target/distribucion -Salida dist
+      - name: Firmar el MSI
+        if: env.FIRMA == 'si'
+        uses: azure/trusted-signing-action@v0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_FIRMA_ENDPOINT }}
+          trusted-signing-account-name: ${{ secrets.AZURE_FIRMA_CUENTA }}
+          certificate-profile-name: ${{ secrets.AZURE_FIRMA_PERFIL }}
+          files-folder: dist
+          files-folder-filter: msi
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      # El MSI instala, pone los menús del Explorador y al desinstalar los
+      # quita y no deja nada (fase7 §2.1).
+      - id: prueba
+        name: Probar el MSI (instalar, integrar, desinstalar)
+        continue-on-error: ${{ needs.preparar.outputs.prueba == 'true' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem dist\*.msi).FullName
+          $carpeta = "$env:LOCALAPPDATA\Programs\Copyza"
+          $verbo = 'HKCU:\Software\Classes\AllFilesystemObjects\shell\Copyza.Copiar'
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'instalar.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content instalar.log -Tail 60; throw "msiexec /i: $($p.ExitCode)" }
+          if (-not (Test-Path "$carpeta\copyza.exe")) { throw 'no se instaló copyza.exe' }
+          if (-not (Test-Path "$carpeta\copyza-app.exe")) { throw 'no se instaló copyza-app.exe' }
+          if (-not (Test-Path $verbo)) { Get-Content instalar.log -Tail 60; throw 'no se puso el menú del Explorador' }
+          & "$carpeta\copyza.exe" --version
+          & "$carpeta\copyza.exe" integrar estado
+          # «Instalación: MSI» (la ó puede llegar mal según la página de códigos).
+          if (-not (& "$carpeta\copyza.exe" fallo | Select-String 'n: MSI')) { throw 'no se detectó la instalación MSI' }
+          if (-not ([Environment]::GetEnvironmentVariable('PATH', 'User') -like "*$carpeta*")) { throw 'no se añadió al PATH del usuario' }
+          $p = Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn', '/l*v', 'quitar.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content quitar.log -Tail 60; throw "msiexec /x: $($p.ExitCode)" }
+          if (Test-Path $carpeta) { Get-ChildItem -Recurse $carpeta; throw 'quedó la carpeta de Copyza' }
+          if (Test-Path $verbo) { throw 'quedó el menú del Explorador' }
+          if (Test-Path 'HKCU:\Software\Copyza\Instalacion') { throw 'quedó HKCU\Software\Copyza\Instalacion' }
+          if ([Environment]::GetEnvironmentVariable('PATH', 'User') -like "*$carpeta*") { throw 'quedó en el PATH' }
+          Write-Host 'MSI: instalar, integrar y desinstalar limpio'
+      - name: Resultado
+        if: always()
+        shell: bash
+        run: |
+          linea="RESULTADO release windows-${{ matrix.arq }}: msi=${{ steps.prueba.outcome }} firma=$FIRMA"
+          echo "$linea"; echo "$linea" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paquete-windows-${{ matrix.arq }}
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS (universal)
+    needs: preparar
+    # Intel: los runners ARM escasean (ver ci.yml). Se compilan las dos
+    # arquitecturas aquí y se juntan con lipo.
+    runs-on: macos-15-intel
+    env:
+      VERSION: ${{ needs.preparar.outputs.version }}
+      FIRMA: ${{ secrets.APPLE_CERTIFICADO != '' && 'si' || 'no' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: distribucion
+      - name: Compilar (x86_64 y aarch64)
+        run: |
+          cargo build --profile distribucion --locked -p copyza-cli -p copyza-app --target x86_64-apple-darwin
+          cargo build --profile distribucion --locked -p copyza-cli -p copyza-app --target aarch64-apple-darwin
+      - name: Certificado de firma
+        if: env.FIRMA == 'si'
+        env:
+          APPLE_CERTIFICADO: ${{ secrets.APPLE_CERTIFICADO }}
+          APPLE_CERTIFICADO_CLAVE: ${{ secrets.APPLE_CERTIFICADO_CLAVE }}
+        run: |
+          llavero="$RUNNER_TEMP/firma.keychain-db"
+          clave_llavero="$(openssl rand -hex 16)"
+          echo "$APPLE_CERTIFICADO" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$clave_llavero" "$llavero"
+          security set-keychain-settings -lut 21600 "$llavero"
+          security unlock-keychain -p "$clave_llavero" "$llavero"
+          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERTIFICADO_CLAVE" -A -t cert -f pkcs12 -k "$llavero"
+          security set-key-partition-list -S apple-tool:,apple: -k "$clave_llavero" "$llavero"
+          security list-keychains -d user -s "$llavero"
+          rm "$RUNNER_TEMP/cert.p12"
+      - name: Sin firma
+        if: env.FIRMA != 'si'
+        run: |
+          echo "::notice::Sin certificado de Apple: Copyza.app con firma ad hoc y sin notarizar (Gatekeeper avisará)."
+      - name: Copyza.app y DMG
+        env:
+          APPLE_IDENTIDAD: ${{ secrets.APPLE_IDENTIDAD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_EQUIPO: ${{ secrets.APPLE_EQUIPO }}
+          APPLE_CLAVE_APP: ${{ secrets.APPLE_CLAVE_APP }}
+        run: |
+          bash empaquetado/macos/paquetes.sh "$VERSION" \
+            target/x86_64-apple-darwin/distribucion target/aarch64-apple-darwin/distribucion dist
+      - id: prueba
+        name: Probar el DMG
+        continue-on-error: ${{ needs.preparar.outputs.prueba == 'true' }}
+        run: |
+          set -x
+          hdiutil attach -nobrowse -mountpoint /tmp/copyza-dmg dist/*.dmg
+          app=/tmp/copyza-dmg/Copyza.app
+          lipo -archs "$app/Contents/MacOS/copyza-app" | grep -q 'x86_64 arm64'
+          lipo -archs "$app/Contents/MacOS/copyza" | grep -q 'x86_64 arm64'
+          "$app/Contents/MacOS/copyza" --version
+          "$app/Contents/MacOS/copyza" fallo | grep -q 'Instalación: Copyza.app'
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --verify --deep --strict "$app"
+          cp -R "$app" /tmp/Copyza.app
+          hdiutil detach /tmp/copyza-dmg
+      # Soltar sobre el icono (fase7 §3.2): «open -a» manda el mismo evento de
+      # Apple (odoc) que soltar en el Dock.
+      - id: soltar
+        name: Probar soltar sobre el icono (openURLs)
+        continue-on-error: true
+        run: |
+          echo hola > /tmp/soltado.txt
+          open -n -a /tmp/Copyza.app --env COPYZA_PRUEBA_SOLTAR=1 --env COPYZA_PRUEBA_ESCRITORIO=8 \
+            --stdout /tmp/soltar.out --stderr /tmp/soltar.err /tmp/soltado.txt
+          for i in $(seq 1 40); do
+            grep -q '^SOLTADO ' /tmp/soltar.out 2>/dev/null && break
+            sleep 1
+          done
+          cat /tmp/soltar.out /tmp/soltar.err || true
+          grep -q '^SOLTADO .*soltado.txt' /tmp/soltar.out
+          sleep 10
+          pkill -f /tmp/Copyza.app || true
+      - name: Resultado
+        if: always()
+        run: |
+          linea="RESULTADO release macos: dmg=${{ steps.prueba.outcome }} soltar=${{ steps.soltar.outcome }} firma=$FIRMA"
+          echo "$linea"; echo "$linea" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paquete-macos
+          path: dist/*
+          if-no-files-found: error
+
+  # Las dependencias de Cargo para el Flatpak (Flathub compila sin red).
+  fuentes-flatpak:
+    name: Fuentes del Flatpak
+    needs: preparar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          pip install --quiet aiohttp tomlkit
+          curl -sSfL -o /tmp/flatpak-cargo-generator.py https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py
+          python3 /tmp/flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fuentes-flatpak
+          path: cargo-sources.json
+
+  flatpak:
+    name: Flatpak (x86_64)
+    needs: [preparar, fuentes-flatpak]
+    if: github.event_name != 'workflow_dispatch' || inputs.flatpak
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.preparar.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: fuentes-flatpak
+          path: flatpak
+      - name: flatpak-builder
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - id: compilar
+        name: Compilar desde este código
+        continue-on-error: ${{ needs.preparar.outputs.prueba == 'true' }}
+        run: |
+          # El manifiesto de Flathub, con la fuente git cambiada por esta copia.
+          python3 - <<'EOF'
+          import re
+          m = open("empaquetado/linux/flatpak/io.github.pep3m.copyza.yml").read()
+          m = re.sub(r"      - type: git\n(        .*\n)+", "      - type: dir\n        path: ..\n", m)
+          open("flatpak/io.github.pep3m.copyza.yml", "w").write(m)
+          EOF
+          cat flatpak/io.github.pep3m.copyza.yml
+          # Todo lo de flatpak-builder fuera del repositorio: la fuente `dir`
+          # copia la carpeta entera.
+          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --force-clean \
+            --state-dir="$RUNNER_TEMP/fb-estado" --repo="$RUNNER_TEMP/fb-repo" \
+            "$RUNNER_TEMP/fb-construccion" flatpak/io.github.pep3m.copyza.yml
+          mkdir -p "$RUNNER_TEMP/fb-dist"
+          flatpak build-bundle "$RUNNER_TEMP/fb-repo" "$RUNNER_TEMP/fb-dist/copyza-$VERSION-linux-x86_64.flatpak" io.github.pep3m.copyza
+          mkdir -p dist && mv "$RUNNER_TEMP"/fb-dist/*.flatpak dist/
+          # Arranca la CLI dentro del sandbox.
+          flatpak install --user -y --noninteractive "dist/copyza-$VERSION-linux-x86_64.flatpak"
+          flatpak run --command=copyza io.github.pep3m.copyza --version
+          flatpak run --command=copyza io.github.pep3m.copyza fallo | grep -q 'Instalación: Flatpak'
+      - name: Resultado
+        if: always()
+        run: |
+          linea="RESULTADO release flatpak: compilar=${{ steps.compilar.outcome }}"
+          echo "$linea"; echo "$linea" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: steps.compilar.outcome == 'success'
+        with:
+          name: paquete-flatpak
+          path: dist/*
+
+  publicar:
+    name: Sumas, JSON firmado, manifiestos y release
+    needs: [preparar, linux, windows, macos, fuentes-flatpak, flatpak]
+    if: always() && needs.preparar.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.preparar.outputs.version }}
+      PRUEBA: ${{ needs.preparar.outputs.prueba }}
+      CLAVE: ${{ secrets.COPYZA_CLAVE_ACTUALIZACIONES }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: paquete-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: fuentes-flatpak
+          path: fuentes
+      - name: Sumas, JSON y manifiestos
+        run: |
+          estricto=""
+          [ "$PRUEBA" = true ] || estricto="--estricto"
+          python3 empaquetado/rellenar.py --version "$VERSION" --artefactos dist --salida publicar \
+            --commit "$GITHUB_SHA" $estricto
+          cp fuentes/cargo-sources.json publicar/manifiestos/flatpak/
+          (cd publicar/manifiestos && zip -qr "../copyza-$VERSION-manifiestos.zip" .)
+          cat publicar/SHA256SUMS
+      - id: firma
+        name: Firmar el JSON de actualizaciones (minisign)
+        continue-on-error: ${{ env.PRUEBA == 'true' }}
+        run: |
+          sudo apt-get install -y -q minisign
+          tar -xzf "dist/copyza-$VERSION-linux-x86_64.tar.gz" -C /tmp
+          copyza="/tmp/copyza-$VERSION-linux-x86_64/copyza"
+          json=publicar/copyza-actualizacion.json
+          if [ -n "$CLAVE" ]; then
+            umask 077
+            printf '%s\n' "$CLAVE" > "$RUNNER_TEMP/copyza.key"
+            minisign -S -s "$RUNNER_TEMP/copyza.key" -m "$json" -t "copyza $VERSION"
+            rm "$RUNNER_TEMP/copyza.key"
+            # La clave pública que lleva el binario tiene que verificarla.
+            "$copyza" distribucion verificar-firma --clave "$(grep -m1 '^RW' crates/copyza-version/clave-publica.txt || echo "$COPYZA_CLAVE_PUBLICA")" "$json" "$json.minisig"
+            echo "firmado=si" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Sin COPYZA_CLAVE_ACTUALIZACIONES: el JSON de actualizaciones va sin firmar."
+            # Prueba de punta a punta con una clave de usar y tirar: minisign
+            # firma, el copyza compilado verifica, y uno retocado no pasa.
+            minisign -G -W -p "$RUNNER_TEMP/prueba.pub" -s "$RUNNER_TEMP/prueba.key"
+            cp "$json" "$RUNNER_TEMP/prueba.json"
+            minisign -S -s "$RUNNER_TEMP/prueba.key" -m "$RUNNER_TEMP/prueba.json" -t "prueba $VERSION"
+            "$copyza" distribucion verificar-firma --clave "$RUNNER_TEMP/prueba.pub" "$RUNNER_TEMP/prueba.json" "$RUNNER_TEMP/prueba.json.minisig"
+            sed -i 's/"tamano": /"tamano": 1/' "$RUNNER_TEMP/prueba.json"
+            if "$copyza" distribucion verificar-firma --clave "$RUNNER_TEMP/prueba.pub" "$RUNNER_TEMP/prueba.json" "$RUNNER_TEMP/prueba.json.minisig"; then
+              echo "::error::Un JSON retocado pasó la verificación"; exit 1
+            fi
+            echo "firmado=prueba" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Resultado
+        if: always()
+        run: |
+          linea="RESULTADO release publicar: firma=${{ steps.firma.outcome }} (${{ steps.firma.outputs.firmado }}) artefactos=$(ls dist | wc -l)"
+          echo "$linea"; echo "$linea" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; cat publicar/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ env.VERSION }}${{ env.PRUEBA == 'true' && '-prueba' || '' }}
+          path: |
+            dist/*
+            publicar/*
+          retention-days: 30
+      - name: Release borrador
+        if: env.PRUEBA != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Las betas no se marcan como pre-release: así /releases/latest, de
+          # donde lee el JSON la aplicación, les llega (fase7 §8).
+          firma=()
+          [ -f publicar/copyza-actualizacion.json.minisig ] && firma=(publicar/copyza-actualizacion.json.minisig)
+          gh release create "v$VERSION" --draft --verify-tag \
+            --title "Copyza $VERSION" --notes-file publicar/notas.md \
+            dist/* publicar/SHA256SUMS publicar/copyza-actualizacion.json "${firma[@]}" \
+            "publicar/copyza-$VERSION-manifiestos.zip"
