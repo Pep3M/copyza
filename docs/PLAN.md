@@ -105,11 +105,11 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Rediseño R8: humo, medidas sin empeorar y protocolo a mano al día.
 
 ### Fase 4: integración con el sistema (3 semanas)
-- [ ] Windows: menú contextual y sustitución opcional de la copia del Explorador (Ctrl+C / Ctrl+V).
-- [ ] macOS: Finder Sync Extension o Servicios con «Copiar con Copyza».
-- [ ] Linux: acciones para Nautilus, Dolphin, Thunar y Nemo, y apertura desde el portal de ficheros.
-- [ ] Registrar Copyza como manejador de arrastrar y soltar a su icono en cada sistema.
-- [ ] Probar desinstalación limpia, sin dejar el Explorador roto si se quita.
+- [ ] Windows: menú contextual y sustitución opcional de la copia del Explorador (Ctrl+C / Ctrl+V). Hechos (verbos en HKCU sin DLL y pegado opcional con gancho de teclado fuera del Explorador), probados en la CI el registro y el portapapeles; falta la prueba a mano del Ctrl+V ([protocolo](benchmarks/protocolo.md), caso 8: I3) y el primer nivel del menú de Windows 11, que exige MSIX (Fase 7).
+- [ ] macOS: Finder Sync Extension o Servicios con «Copiar con Copyza». Servicios de Automator hechos y ejecutados en la CI; falta verlos en el menú de Finder (caso 8: I1).
+- [x] Linux: acciones para Nautilus, Dolphin, Thunar y Nemo, y apertura desde el portal de ficheros.
+- [ ] Registrar Copyza como manejador de arrastrar y soltar a su icono en cada sistema. Hecho en Linux y Windows; en macOS falta Copyza.app con el evento openURLs (Fase 7).
+- [x] Probar desinstalación limpia, sin dejar el Explorador roto si se quita.
 
 ### Fase 5: red entre equipos de casa (6 semanas)
 - [ ] Agente copyza agent por stdio y destinos SSH (como rsync).
