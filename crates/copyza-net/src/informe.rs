@@ -70,6 +70,9 @@ pub struct Informe {
     /// Bytes que no se volvieron a enviar porque estaban recibidos de una
     /// transferencia cortada.
     pub bytes_reanudados: u64,
+    /// Bytes de ficheros modificados que no viajaron porque el destino los
+    /// tenía en la versión anterior (delta).
+    pub bytes_delta: u64,
     /// Bytes de datos enviados, sin comprimir.
     pub bytes_datos: u64,
     /// Esos mismos datos tal como viajaron (comprimidos o no).

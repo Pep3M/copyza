@@ -195,6 +195,7 @@ pub fn copiar(a: ArgsCopia, mover: bool) -> u8 {
             let dentro = rutas_cli.len() > 1 || d.ruta.ends_with('/') || d.ruta.ends_with('\\');
             let abrir = Abrir {
                 id,
+                flujos: 0,
                 papel: Papel::Receptor {
                     destino: bytes_ruta(&d.ruta),
                     origenes: rutas_cli.len() as u32,
@@ -233,6 +234,7 @@ pub fn copiar(a: ArgsCopia, mover: bool) -> u8 {
             let id = copyza_net::id_transferencia(&claves, &absoluta_texto(&destino));
             let abrir = Abrir {
                 id,
+                flujos: 0,
                 papel: Papel::Emisor {
                     origenes: remotas.iter().map(|r| bytes_ruta(r)).collect(),
                     opciones: opciones_emisor(&a),
@@ -246,6 +248,8 @@ pub fn copiar(a: ArgsCopia, mover: bool) -> u8 {
                 opciones: opciones_receptor(&a),
                 id,
                 carpeta_diario: a.diarios.as_ref().map(|d| d.join("red")),
+                // El origen es otro equipo: no se escribe a través de enlaces.
+                confinar: true,
             });
             let desc = primero.destino_ssh.clone();
             (abrir, local, primero.destino_ssh, desc)

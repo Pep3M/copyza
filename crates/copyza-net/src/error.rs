@@ -78,6 +78,34 @@ impl ErrorRed {
     }
 }
 
+impl ErrorRed {
+    /// Una copia equivalente (mismo texto y si es reanudable), para avisar
+    /// a otro hilo sin perder el original.
+    pub fn copia(&self) -> Self {
+        match self {
+            Self::Conexion(e) => Self::Conexion(io::Error::new(e.kind(), e.to_string())),
+            Self::Cerrada => Self::Cerrada,
+            Self::NoEsCopyza(t) => Self::NoEsCopyza(t.clone()),
+            Self::VersionIncompatible {
+                local_min,
+                local_max,
+                remota_min,
+                remota_max,
+            } => Self::VersionIncompatible {
+                local_min: *local_min,
+                local_max: *local_max,
+                remota_min: *remota_min,
+                remota_max: *remota_max,
+            },
+            Self::TramaDanada(t) => Self::TramaDanada(t.clone()),
+            Self::Protocolo(t) => Self::Protocolo(t.clone()),
+            Self::Remoto(t) => Self::Remoto(t.clone()),
+            Self::RemotoReanudable(t) => Self::RemotoReanudable(t.clone()),
+            Self::Local(t) => Self::Local(t.clone()),
+        }
+    }
+}
+
 impl From<io::Error> for ErrorRed {
     fn from(e: io::Error) -> Self {
         if e.kind() == io::ErrorKind::UnexpectedEof {

@@ -10,19 +10,64 @@
 //!    ERROR y fuera)
 //!   ABRIR {papel del agente} ─────────▶
 //!                       ◀───────────────  LISTO (o ERROR)
+//!   (con VARIOS_FLUJOS: el cliente abre N flujos de datos; cada uno empieza
+//!    con el preámbulo y FLUJO {índice})
 //!   … emisor y receptor (cada uno en un lado, según el papel) …
 //! ```
+//!
+//! El agente sirve con una [`Politica`]: por SSH, cualquier ruta del usuario
+//! con el que se entró (ya está autenticado como él mismo); por QUIC, solo
+//! dentro de las carpetas compartidas ([`Raiz`]), sin seguir enlaces
+//! simbólicos que salgan de ellas (fase5 §12.4).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::emisor::{self, ConfigEmisor};
 use crate::informe::{Informe, Progreso};
-use crate::mensaje::{Abrir, MensajeError, Papel, Saludo, tipo};
+use crate::mensaje::{Abrir, MAXIMO_FLUJOS, MensajeError, Papel, Saludo, capacidad, tipo};
 use crate::receptor::{self, ConfigReceptor};
 use crate::trama::{EscritorTramas, LectorTramas};
-use crate::transporte::{Flujo, Transporte};
-use crate::{ErrorRed, rutas};
+use crate::transporte::{Cortar, Flujo, Transporte};
+use crate::{ErrorRed, codec, rutas};
+
+/// Flujos de datos extra de una transferencia (QUIC) y cómo cortar la
+/// conexión entera desde cualquier hilo.
+#[derive(Default)]
+pub struct FlujosDatos {
+    /// Lectura y escritura de cada flujo extra, del 1 en adelante.
+    pub flujos: Vec<(LectorTramas, EscritorTramas)>,
+    /// Corta la conexión (un error en un flujo desbloquea a los demás).
+    pub cortar: Option<Cortar>,
+}
+
+impl std::fmt::Debug for FlujosDatos {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FlujosDatos")
+            .field("flujos", &self.flujos.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Una carpeta compartida por el agente que escucha por QUIC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Raiz {
+    /// Nombre con el que se pide: el primer componente de la ruta remota
+    /// (`copyza://sobremesa/<nombre>/…`).
+    pub nombre: String,
+    /// Carpeta.
+    pub ruta: PathBuf,
+}
+
+/// Qué puede pedir el otro lado al agente.
+#[derive(Debug, Clone, Default)]
+pub struct Politica {
+    /// Carpeta de los diarios de la red (`None`, la de por defecto).
+    pub carpeta_diario: Option<PathBuf>,
+    /// `None`: cualquier ruta (SSH). `Some`: solo dentro de estas carpetas;
+    /// la primera es la de por defecto (ruta remota vacía).
+    pub raices: Option<Vec<Raiz>>,
+}
 
 /// Una conexión saludada.
 #[derive(Debug)]
@@ -42,6 +87,60 @@ pub struct Sesion {
 /// Saluda con el saludo de este programa.
 pub fn saludar(flujo: Flujo) -> Result<Sesion, ErrorRed> {
     saludar_con(flujo, &Saludo::propio())
+}
+
+/// El cliente abre `n` flujos de datos y escribe en cada uno su cabecera.
+fn abrir_flujos(t: &mut dyn Transporte, n: u8) -> Result<FlujosDatos, ErrorRed> {
+    let mut flujos = Vec::with_capacity(n.into());
+    for i in 1..=n {
+        let f = t
+            .abrir_flujo()?
+            .ok_or_else(|| ErrorRed::Local("el transporte no tiene varios flujos".into()))?;
+        let mut e = EscritorTramas::nuevo(f.escritura);
+        e.escribir_preambulo()?;
+        let mut c = codec::Escritor::nuevo();
+        c.var(i.into());
+        e.escribir(tipo::FLUJO, &c.terminar())?;
+        e.vaciar()?;
+        flujos.push((LectorTramas::nuevo(f.lectura), e));
+    }
+    Ok(FlujosDatos {
+        flujos,
+        cortar: t.cortador(),
+    })
+}
+
+/// El agente acepta los `n` flujos que abre el cliente y los ordena por su
+/// índice.
+fn aceptar_flujos(t: &mut dyn Transporte, n: u8) -> Result<FlujosDatos, ErrorRed> {
+    let mut huecos: Vec<Option<(LectorTramas, EscritorTramas)>> = (0..n).map(|_| None).collect();
+    for _ in 0..n {
+        let f = t
+            .aceptar_flujo()?
+            .ok_or_else(|| ErrorRed::Local("el transporte no tiene varios flujos".into()))?;
+        let mut l = LectorTramas::nuevo(f.lectura);
+        l.leer_preambulo()?;
+        let c = l.leer()?;
+        if c.tipo != tipo::FLUJO {
+            return Err(ErrorRed::Protocolo(format!(
+                "un flujo de datos empieza con {:#04x}",
+                c.tipo
+            )));
+        }
+        let i = codec::Lector::nuevo(&c.cuerpo).var_hasta(n.into())? as usize;
+        match huecos.get_mut(i.wrapping_sub(1)) {
+            Some(h @ None) => *h = Some((l, EscritorTramas::nuevo(f.escritura))),
+            _ => {
+                return Err(ErrorRed::Protocolo(format!(
+                    "índice de flujo imposible o repetido ({i})"
+                )));
+            }
+        }
+    }
+    Ok(FlujosDatos {
+        flujos: huecos.into_iter().flatten().collect(),
+        cortar: t.cortador(),
+    })
 }
 
 /// Saluda con un saludo dado (las pruebas simulan otras versiones).
@@ -100,7 +199,15 @@ pub fn cliente(
     let flujo = transporte.flujo_principal()?;
     #[cfg(feature = "pruebas")]
     let flujo = cortar_si_se_pide(flujo);
-    let mut s = saludar(flujo)?;
+    let mut s = saludar_con(
+        flujo,
+        &Saludo::propio_con_flujos(transporte.varios_flujos()),
+    )?;
+    let mut abrir = abrir.clone();
+    if s.capacidades & capacidad::VARIOS_FLUJOS == 0 {
+        abrir.flujos = 0;
+    }
+    abrir.flujos = abrir.flujos.min(MAXIMO_FLUJOS);
     s.escritor.escribir(tipo::ABRIR, &abrir.codificar())?;
     s.escritor.vaciar()?;
     let t = s.lector.leer()?;
@@ -115,11 +222,81 @@ pub fn cliente(
             )));
         }
     }
+    let flujos = abrir_flujos(transporte, abrir.flujos)?;
     match local {
-        LadoLocal::Emisor(c) => emisor::enviar(s.lector, s.escritor, s.capacidades, c, progreso),
-        LadoLocal::Receptor(c) => {
-            receptor::recibir(s.lector, s.escritor, s.capacidades, c, progreso)
+        LadoLocal::Emisor(c) => {
+            emisor::enviar_con_flujos(s.lector, s.escritor, s.capacidades, c, progreso, flujos)
         }
+        LadoLocal::Receptor(c) => {
+            receptor::recibir_con_flujos(s.lector, s.escritor, s.capacidades, c, progreso, flujos)
+        }
+    }
+}
+
+/// Ruta remota dentro de las carpetas compartidas → ruta local. El primer
+/// componente nombra la carpeta (vacía: la primera). Sin `..`, sin
+/// componentes raros y sin salir de la carpeta por un enlace simbólico.
+pub fn ruta_en_raices(bytes: &[u8], raices: &[Raiz]) -> Result<PathBuf, String> {
+    let Some(defecto) = raices.first() else {
+        return Err("este equipo no comparte ninguna carpeta".into());
+    };
+    let texto = String::from_utf8_lossy(bytes);
+    let mut partes = Vec::new();
+    for c in bytes.split(|b| *b == b'/') {
+        if c.is_empty() {
+            continue;
+        }
+        if c == b"." || c == b".." || c.contains(&0) || (cfg!(windows) && c.contains(&b'\\')) {
+            return Err(format!("ruta no válida «{texto}»"));
+        }
+        partes.push(rutas::os_de(c).map_err(|e| e.to_string())?);
+    }
+    let (raiz, resto) = match partes.split_first() {
+        None => (defecto, &[][..]),
+        Some((primero, resto)) => match raices.iter().find(|r| *primero == *r.nombre) {
+            Some(r) => (r, resto),
+            None => {
+                let nombres: Vec<&str> = raices.iter().map(|r| r.nombre.as_str()).collect();
+                return Err(format!(
+                    "este equipo no comparte ninguna carpeta «{}»; comparte: {}",
+                    primero.to_string_lossy(),
+                    nombres.join(", ")
+                ));
+            }
+        },
+    };
+    let mut ruta = raiz.ruta.clone();
+    for p in resto {
+        ruta.push(p);
+    }
+    confinada(&raiz.ruta, &ruta)?;
+    Ok(ruta)
+}
+
+/// Comprueba que `ruta` (o lo que exista de ella) está dentro de `raiz` una
+/// vez resueltos los enlaces simbólicos.
+fn confinada(raiz: &Path, ruta: &Path) -> Result<(), String> {
+    let raiz_real = std::fs::canonicalize(raiz).map_err(|e| {
+        format!(
+            "la carpeta compartida «{}» no está disponible: {e}",
+            raiz.display()
+        )
+    })?;
+    let mut existente = ruta;
+    while std::fs::symlink_metadata(existente).is_err() {
+        match existente.parent() {
+            Some(p) => existente = p,
+            None => break,
+        }
+    }
+    let real = std::fs::canonicalize(existente).map_err(|e| e.to_string())?;
+    if real.starts_with(&raiz_real) {
+        Ok(())
+    } else {
+        Err(format!(
+            "«{}» sale de la carpeta compartida",
+            ruta.display()
+        ))
     }
 }
 
@@ -146,12 +323,39 @@ fn ruta_pedida(bytes: &[u8]) -> Result<PathBuf, ErrorRed> {
 
 /// Lado del agente: atiende una petición por `transporte` y vuelve al
 /// terminar. `carpeta_diario`: la de los diarios de la red (`None`, la de por
-/// defecto).
+/// defecto). Cualquier ruta (SSH); ver [`servir_con`].
 pub fn servir(
     transporte: &mut dyn Transporte,
     carpeta_diario: Option<PathBuf>,
 ) -> Result<Informe, ErrorRed> {
-    let mut s = saludar(transporte.flujo_principal()?)?;
+    servir_con(
+        transporte,
+        &Politica {
+            carpeta_diario,
+            raices: None,
+        },
+    )
+}
+
+/// Como [`servir`], con una política: por QUIC, solo dentro de las carpetas
+/// compartidas.
+pub fn servir_con(
+    transporte: &mut dyn Transporte,
+    politica: &Politica,
+) -> Result<Informe, ErrorRed> {
+    let carpeta_diario = politica.carpeta_diario.clone();
+    let resolver = |bytes: &[u8]| -> Result<PathBuf, String> {
+        match &politica.raices {
+            None => ruta_pedida(bytes).map_err(|e| e.to_string()),
+            Some(r) => ruta_en_raices(bytes, r),
+        }
+    };
+    let confinar = politica.raices.is_some();
+    let varios = transporte.varios_flujos();
+    let mut s = saludar_con(
+        transporte.flujo_principal()?,
+        &Saludo::propio_con_flujos(varios),
+    )?;
     let t = s.lector.leer()?;
     if t.tipo != tipo::ABRIR {
         return Err(ErrorRed::Protocolo(format!(
@@ -160,6 +364,11 @@ pub fn servir(
         )));
     }
     let abrir = Abrir::decodificar(&t.cuerpo)?;
+    let n_flujos = if s.capacidades & capacidad::VARIOS_FLUJOS != 0 {
+        abrir.flujos
+    } else {
+        0
+    };
     let rechazar = |s: &mut Sesion, m: String| {
         let _ = s.escritor.escribir(
             tipo::ERROR,
@@ -180,12 +389,13 @@ pub fn servir(
             dentro,
             opciones,
         } => {
-            let destino = match ruta_pedida(&destino) {
+            let destino = match resolver(&destino) {
                 Ok(d) => d,
-                Err(e) => return Err(rechazar(&mut s, e.to_string())),
+                Err(e) => return Err(rechazar(&mut s, e)),
             };
             s.escritor.escribir(tipo::LISTO, &[])?;
             s.escritor.vaciar()?;
+            let flujos = aceptar_flujos(transporte, n_flujos)?;
             let config = ConfigReceptor {
                 destino,
                 origenes,
@@ -193,13 +403,24 @@ pub fn servir(
                 opciones,
                 id: abrir.id,
                 carpeta_diario,
+                confinar,
             };
-            receptor::recibir(s.lector, s.escritor, s.capacidades, config, progreso)
+            receptor::recibir_con_flujos(
+                s.lector,
+                s.escritor,
+                s.capacidades,
+                config,
+                progreso,
+                flujos,
+            )
         }
-        Papel::Emisor { origenes, opciones } => {
+        Papel::Emisor {
+            origenes,
+            mut opciones,
+        } => {
             let mut rutas = Vec::with_capacity(origenes.len());
             for o in &origenes {
-                match ruta_pedida(o) {
+                match resolver(o) {
                     Ok(r) if std::fs::symlink_metadata(&r).is_ok() => rutas.push(r),
                     Ok(r) => {
                         return Err(rechazar(
@@ -207,16 +428,28 @@ pub fn servir(
                             format!("el origen no existe: «{}»", r.display()),
                         ));
                     }
-                    Err(e) => return Err(rechazar(&mut s, e.to_string())),
+                    Err(e) => return Err(rechazar(&mut s, e)),
                 }
+            }
+            if confinar {
+                // Seguir un enlace podría leer fuera de la carpeta compartida.
+                opciones.seguir_enlaces = false;
             }
             s.escritor.escribir(tipo::LISTO, &[])?;
             s.escritor.vaciar()?;
+            let flujos = aceptar_flujos(transporte, n_flujos)?;
             let config = ConfigEmisor {
                 origenes: rutas,
                 opciones,
             };
-            emisor::enviar(s.lector, s.escritor, s.capacidades, config, progreso)
+            emisor::enviar_con_flujos(
+                s.lector,
+                s.escritor,
+                s.capacidades,
+                config,
+                progreso,
+                flujos,
+            )
         }
     }
 }

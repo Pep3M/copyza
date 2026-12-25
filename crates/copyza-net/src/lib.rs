@@ -15,6 +15,7 @@
 //!
 //! Diseño completo en `docs/diseno/fase5.md`.
 
+pub mod cdc;
 pub mod codec;
 pub mod compresion;
 pub mod diario_red;
@@ -30,4 +31,4 @@ pub mod transporte;
 
 pub use error::ErrorRed;
 pub use informe::{Fallo, Informe, Progreso};
-pub use sesion::{LadoLocal, cliente, id_transferencia, servir};
+pub use sesion::{LadoLocal, Politica, Raiz, cliente, id_transferencia, servir, servir_con};

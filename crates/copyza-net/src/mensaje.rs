@@ -32,12 +32,20 @@ pub mod tipo {
     pub const ABRIR: u8 = 0x02;
     /// El agente acepta la petición (cuerpo vacío).
     pub const LISTO: u8 = 0x03;
+    /// Primera trama de un flujo de datos extra (capacidad
+    /// [`super::capacidad::VARIOS_FLUJOS`]): su índice (varint, desde 1).
+    pub const FLUJO: u8 = 0x04;
     /// [`super::Manifiesto`]: una parte del manifiesto.
     pub const MANIFIESTO: u8 = 0x10;
     /// El emisor no tiene más entradas que anunciar (cuerpo vacío).
     pub const FIN_MANIFIESTO: u8 = 0x11;
     /// [`super::Respuesta`]: qué necesita el receptor de cada entrada.
     pub const RESPUESTA: u8 = 0x12;
+    /// [`super::Firma`]: los trozos del origen de un fichero que el receptor
+    /// tiene en una versión anterior (delta).
+    pub const FIRMA: u8 = 0x13;
+    /// [`super::Pide`]: qué partes de ese fichero necesita el receptor.
+    pub const PIDE: u8 = 0x14;
     /// [`super::Datos`]: un paquete de ficheros pequeños o un trozo de uno
     /// grande.
     pub const DATOS: u8 = 0x20;
@@ -66,20 +74,24 @@ pub mod capacidad {
     pub const REANUDACION: u64 = 1 << 2;
     /// Ficheros pequeños empaquetados (varias piezas por mensaje de datos).
     pub const PAQUETES: u64 = 1 << 3;
-    /// Reservada (segunda mitad de la Fase 5): delta por trozos definidos por
-    /// el contenido para ficheros modificados.
+    /// Delta por trozos definidos por el contenido para ficheros modificados
+    /// (fase5 §10): `Necesita::Delta`, `FIRMA` y `PIDE`.
     pub const DELTA: u64 = 1 << 4;
-    /// Reservada (segunda mitad de la Fase 5): varios flujos (QUIC).
+    /// Varios flujos de datos además del de control (QUIC, fase5 §11). Solo
+    /// la anuncia un lado cuyo transporte los tiene.
     pub const VARIOS_FLUJOS: u64 = 1 << 5;
     /// Reservada (Fase 6): diccionarios zstd entrenados por lote.
     pub const DICCIONARIOS: u64 = 1 << 6;
 
     /// Las que implementa esta versión.
-    pub const PROPIAS: u64 = ZSTD | DEDUPLICACION | REANUDACION | PAQUETES;
+    pub const PROPIAS: u64 = ZSTD | DEDUPLICACION | REANUDACION | PAQUETES | DELTA;
 }
 
 /// Longitud de una huella BLAKE3.
 pub const LONGITUD_HUELLA: usize = 32;
+
+/// Flujos de datos extra como mucho.
+pub const MAXIMO_FLUJOS: u8 = 16;
 
 /// Primer mensaje de cada lado.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +115,16 @@ impl Saludo {
             capacidades: capacidad::PROPIAS,
             programa: format!("copyza {}", env!("CARGO_PKG_VERSION")),
         }
+    }
+
+    /// El saludo de este programa con un transporte que tiene (o no) varios
+    /// flujos.
+    pub fn propio_con_flujos(varios: bool) -> Self {
+        let mut s = Self::propio();
+        if varios {
+            s.capacidades |= capacidad::VARIOS_FLUJOS;
+        }
+        s
     }
 
     /// Versión y capacidades acordadas con el saludo del otro lado.
@@ -253,6 +275,11 @@ pub struct Abrir {
     pub id: u64,
     /// Qué hace el agente.
     pub papel: Papel,
+    /// Flujos de datos extra que abrirá el cliente tras `LISTO` si se acordó
+    /// [`capacidad::VARIOS_FLUJOS`] (0: todo por el principal). Campo añadido
+    /// al final: un agente que no lo conoce lo ignora (y no anuncia la
+    /// capacidad).
+    pub flujos: u8,
 }
 
 impl Abrir {
@@ -287,6 +314,7 @@ impl Abrir {
                     .u8(opciones.seguir_enlaces.into());
             }
         }
+        e.u8(self.flujos);
         e.terminar()
     }
 
@@ -323,7 +351,12 @@ impl Abrir {
             }
             p => return Err(ErrorRed::Protocolo(format!("papel desconocido {p}"))),
         };
-        Ok(Self { id, papel })
+        let flujos = if l.queda() {
+            (l.var_hasta(MAXIMO_FLUJOS.into())? as u8).min(MAXIMO_FLUJOS)
+        } else {
+            0
+        };
+        Ok(Self { id, papel, flujos })
     }
 }
 
@@ -473,6 +506,10 @@ pub enum Necesita {
         /// Motivo.
         mensaje: String,
     },
+    /// El destino tiene una versión anterior distinta: «mándame la firma
+    /// (los trozos) y te pido lo que me falte» (capacidad
+    /// [`capacidad::DELTA`]).
+    Delta,
 }
 
 /// Respuesta del receptor a una parte del manifiesto.
@@ -507,6 +544,9 @@ impl Respuesta {
                 Necesita::Fallida { mensaje } => {
                     e.u8(3).texto(mensaje);
                 }
+                Necesita::Delta => {
+                    e.u8(4);
+                }
             }
         }
         e.terminar()
@@ -532,11 +572,103 @@ impl Respuesta {
                 3 => Necesita::Fallida {
                     mensaje: l.texto()?.to_owned(),
                 },
+                4 => Necesita::Delta,
                 c => return Err(ErrorRed::Protocolo(format!("respuesta desconocida {c}"))),
             };
             items.push((id, necesita));
         }
         Ok(Self { items })
+    }
+}
+
+/// Trozos de una firma por mensaje, como mucho (unos 2 MiB).
+pub const TROZOS_POR_FIRMA: usize = 100_000;
+
+/// Una parte de la firma de un fichero: sus trozos definidos por el contenido
+/// ([`crate::cdc`]), en orden. Un fichero de 10 GiB tiene unos 160 000.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Firma {
+    /// Entrada del manifiesto.
+    pub id: u64,
+    /// Longitud y huella truncada de cada trozo.
+    pub trozos: Vec<(u32, [u8; crate::cdc::LONGITUD_HUELLA_TROZO])>,
+    /// `true` en la última parte.
+    pub ultima: bool,
+}
+
+impl Firma {
+    /// Cuerpo codificado.
+    pub fn codificar(&self) -> Vec<u8> {
+        let mut e = Escritor::con_capacidad(16 + self.trozos.len() * 20);
+        e.var(self.id)
+            .u8(self.ultima.into())
+            .var(self.trozos.len() as u64);
+        for (n, h) in &self.trozos {
+            e.var((*n).into()).crudo(h);
+        }
+        e.terminar()
+    }
+
+    /// Lee un cuerpo.
+    pub fn decodificar(cuerpo: &[u8]) -> Result<Self, ErrorRed> {
+        let mut l = Lector::nuevo(cuerpo);
+        let id = l.var()?;
+        let ultima = l.u8()? != 0;
+        let n = l.var_hasta(TROZOS_POR_FIRMA as u64)?;
+        let mut trozos = Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            let longitud = l.var_hasta(crate::cdc::MAXIMO as u64)? as u32;
+            if longitud == 0 {
+                return Err(ErrorRed::Protocolo("trozo vacío en una firma".into()));
+            }
+            let mut h = [0u8; crate::cdc::LONGITUD_HUELLA_TROZO];
+            h.copy_from_slice(l.crudo(crate::cdc::LONGITUD_HUELLA_TROZO)?);
+            trozos.push((longitud, h));
+        }
+        Ok(Self { id, trozos, ultima })
+    }
+}
+
+/// Lo que el receptor necesita de un fichero tras ver su firma.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pide {
+    /// Entrada del manifiesto.
+    pub id: u64,
+    /// `true`: el fichero entero (cambió más de la mitad, o la versión
+    /// anterior no se pudo leer). Entonces `rangos` va vacío.
+    pub todo: bool,
+    /// Rangos `(desplazamiento, longitud)` del origen, en orden y sin
+    /// solaparse. Vacío y sin `todo`: nada (todo está en la versión anterior).
+    pub rangos: Vec<(u64, u64)>,
+}
+
+impl Pide {
+    /// Rangos por mensaje, como mucho.
+    pub const MAXIMO_RANGOS: u64 = 1 << 20;
+
+    /// Cuerpo codificado.
+    pub fn codificar(&self) -> Vec<u8> {
+        let mut e = Escritor::con_capacidad(16 + self.rangos.len() * 8);
+        e.var(self.id)
+            .u8(self.todo.into())
+            .var(self.rangos.len() as u64);
+        for (d, n) in &self.rangos {
+            e.var(*d).var(*n);
+        }
+        e.terminar()
+    }
+
+    /// Lee un cuerpo.
+    pub fn decodificar(cuerpo: &[u8]) -> Result<Self, ErrorRed> {
+        let mut l = Lector::nuevo(cuerpo);
+        let id = l.var()?;
+        let todo = l.u8()? != 0;
+        let n = l.var_hasta(Self::MAXIMO_RANGOS)?;
+        let mut rangos = Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            rangos.push((l.var()?, l.var()?));
+        }
+        Ok(Self { id, todo, rangos })
     }
 }
 
@@ -801,7 +933,7 @@ mod tests {
     fn capacidades_en_comun() {
         let a = Saludo::propio();
         let mut b = Saludo::propio();
-        b.capacidades = capacidad::ZSTD | capacidad::DELTA;
+        b.capacidades = capacidad::ZSTD | capacidad::DICCIONARIOS;
         assert_eq!(a.acordar(&b).ok().map(|v| v.1), Some(capacidad::ZSTD));
     }
 
@@ -809,6 +941,7 @@ mod tests {
     fn mensajes_de_ida_y_vuelta() {
         let abrir = Abrir {
             id: 0xdead_beef,
+            flujos: 4,
             papel: Papel::Receptor {
                 destino: b"/srv/copias".to_vec(),
                 origenes: 2,
@@ -822,6 +955,7 @@ mod tests {
         assert_eq!(Abrir::decodificar(&abrir.codificar()).ok(), Some(abrir));
         let abrir = Abrir {
             id: 1,
+            flujos: 0,
             papel: Papel::Emisor {
                 origenes: vec![b"a".to_vec(), b"b/c".to_vec()],
                 opciones: OpcionesEmisor {
@@ -872,6 +1006,7 @@ mod tests {
                 (0, Necesita::Nada(MotivoListo::Creada)),
                 (1, Necesita::Datos { desde: 4096 }),
                 (2, Necesita::Duplicado { de: 1 }),
+                (4, Necesita::Delta),
                 (
                     3,
                     Necesita::Fallida {
@@ -900,6 +1035,19 @@ mod tests {
             cuerpo: b"abc".to_vec(),
         };
         assert_eq!(Datos::decodificar(&d.codificar()).ok(), Some(d));
+
+        let f = Firma {
+            id: 9,
+            trozos: vec![(65_536, [3; 16]), (17, [4; 16])],
+            ultima: true,
+        };
+        assert_eq!(Firma::decodificar(&f.codificar()).ok(), Some(f));
+        let pide = Pide {
+            id: 9,
+            todo: false,
+            rangos: vec![(0, 10), (65_536, 17)],
+        };
+        assert_eq!(Pide::decodificar(&pide.codificar()).ok(), Some(pide));
 
         let c = Confirmacion {
             items: vec![

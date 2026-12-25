@@ -17,6 +17,11 @@
 //! Todos los canales están acotados salvo el de trabajos: el lector de
 //! respuestas no puede bloquearse nunca o el receptor se bloquearía al
 //! confirmar y, con él, toda la conexión.
+//!
+//! Con varios flujos (QUIC, fase5 §11) hay un escritor por flujo: el de
+//! control (flujo 0: manifiesto, firmas, fin) y uno por cada flujo de datos.
+//! Los trozos de un mismo fichero van siempre por el mismo flujo (el
+//! receptor los necesita en orden) y los paquetes de pequeños se reparten.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
@@ -31,12 +36,14 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, unbounded};
 use crate::compresion::{self, Compresor};
 use crate::informe::{Fallo, Informe, Progreso};
 use crate::mensaje::{
-    ClaseEntrada, Compresion, Confirmacion, Datos, Entrada, LONGITUD_HUELLA, Manifiesto,
-    MensajeError, MotivoListo, Necesita, OpcionesEmisor, Pieza, Respuesta, Resultado, Resumen,
-    capacidad, tipo,
+    ClaseEntrada, Compresion, Confirmacion, Datos, Entrada, Firma, LONGITUD_HUELLA, Manifiesto,
+    MensajeError, MotivoListo, Necesita, OpcionesEmisor, Pide, Pieza, Respuesta, Resultado,
+    Resumen, TROZOS_POR_FIRMA, capacidad, tipo,
 };
+use crate::sesion::FlujosDatos;
 use crate::trama::{EscritorTramas, LectorTramas};
-use crate::{ErrorRed, codec, rutas};
+use crate::transporte::Cortar;
+use crate::{ErrorRed, cdc, codec, rutas};
 
 /// Por debajo de este tamaño un fichero va entero dentro de un paquete con
 /// otros; desde aquí, en trozos propios.
@@ -89,15 +96,26 @@ enum Salida {
 }
 
 struct Unidad {
+    flujo: usize,
     seq: u64,
     piezas: Vec<Pieza>,
     datos: Vec<u8>,
     comprimir: bool,
 }
 
+/// Qué hay que enviar de una entrada.
+enum Clase {
+    /// Los datos desde un desplazamiento.
+    Datos { desde: u64 },
+    /// La firma (delta).
+    Firma,
+    /// Estos rangos (delta, tras `PIDE`).
+    Rangos(Vec<(u64, u64)>),
+}
+
 struct Trabajo {
     id: u64,
-    desde: u64,
+    clase: Clase,
 }
 
 struct Comun {
@@ -110,6 +128,9 @@ struct Comun {
     bytes_datos_en_red: AtomicU64,
     fallos_locales: Mutex<Vec<Fallo>>,
     carpetas: AtomicU64,
+    /// El primer error de un escritor: es la causa de lo demás.
+    error_escritor: Mutex<Option<ErrorRed>>,
+    cortar: Option<Cortar>,
 }
 
 impl Comun {
@@ -143,6 +164,25 @@ pub fn enviar(
     config: ConfigEmisor,
     progreso: Arc<Progreso>,
 ) -> Result<Informe, ErrorRed> {
+    enviar_con_flujos(
+        lector,
+        escritor,
+        capacidades,
+        config,
+        progreso,
+        FlujosDatos::default(),
+    )
+}
+
+/// Como [`enviar`], con flujos de datos extra (QUIC).
+pub fn enviar_con_flujos(
+    lector: LectorTramas,
+    escritor: EscritorTramas,
+    capacidades: u64,
+    config: ConfigEmisor,
+    progreso: Arc<Progreso>,
+    flujos: FlujosDatos,
+) -> Result<Informe, ErrorRed> {
     let inicio = Instant::now();
     for o in &config.origenes {
         if std::fs::symlink_metadata(o).is_err() {
@@ -162,29 +202,57 @@ pub fn enviar(
         bytes_datos_en_red: AtomicU64::new(0),
         fallos_locales: Mutex::new(Vec::new()),
         carpetas: AtomicU64::new(0),
+        error_escritor: Mutex::new(None),
+        cortar: flujos.cortar.clone(),
     });
+    let delta = capacidades & capacidad::DELTA != 0;
     let comprimir = if capacidades & capacidad::ZSTD != 0 {
         config.opciones.compresion
     } else {
         None
     };
 
-    let (salida_tx, salida_rx) = bounded::<Salida>(64);
     let (trabajos_tx, trabajos_rx) = unbounded::<Trabajo>();
 
-    let h_escritor = {
+    // Un escritor por flujo: el 0 es el de control (y el de datos si no hay
+    // más); los demás solo llevan datos.
+    let mut escritores = vec![escritor];
+    let mut lectores_extra = Vec::new();
+    for (l, e) in flujos.flujos {
+        lectores_extra.push(l);
+        escritores.push(e);
+    }
+    let mut salidas: Vec<Sender<Salida>> = Vec::with_capacity(escritores.len());
+    let mut h_escritores = Vec::with_capacity(escritores.len());
+    for (i, escritor) in escritores.into_iter().enumerate() {
+        let (tx, rx) = bounded::<Salida>(64);
+        salidas.push(tx);
         let comun = Arc::clone(&comun);
-        std::thread::Builder::new()
-            .name("red-escritor".into())
-            .spawn(move || {
-                let r = escribir(escritor, &salida_rx);
-                if r.is_err() {
-                    comun.abortar.store(true, Ordering::Relaxed);
-                }
-                r
-            })
-            .map_err(|e| ErrorRed::Local(format!("hilo: {e}")))?
-    };
+        h_escritores.push(
+            std::thread::Builder::new()
+                .name(format!("red-escritor-{i}"))
+                .spawn(move || match escribir(escritor, &rx) {
+                    Ok(n) => Ok(n),
+                    Err(e) => {
+                        if let Ok(mut g) = comun.error_escritor.lock()
+                            && g.is_none()
+                        {
+                            *g = Some(e);
+                        }
+                        comun.abortar.store(true, Ordering::Relaxed);
+                        if let Some(c) = &comun.cortar {
+                            c();
+                        }
+                        Err(())
+                    }
+                })
+                .map_err(|e| ErrorRed::Local(format!("hilo: {e}")))?,
+        );
+    }
+    // Los flujos de datos no traen nada del receptor: sus lecturas se
+    // sueltan (no se cierra nada: el flujo sigue abierto para escribir).
+    drop(lectores_extra);
+    let salida_tx = salidas[0].clone();
     let h_escaner = {
         let comun = Arc::clone(&comun);
         let salida = salida_tx.clone();
@@ -208,7 +276,7 @@ pub fn enviar(
     for i in 0..hilos_compresion {
         let comun = Arc::clone(&comun);
         let rx = unidades_rx.clone();
-        let salida = salida_tx.clone();
+        let salida = salidas.clone();
         let nivel = comprimir.unwrap_or(compresion::NIVEL_POR_DEFECTO);
         compresores.push(
             std::thread::Builder::new()
@@ -220,42 +288,50 @@ pub fn enviar(
     drop(unidades_rx);
     let h_productor = {
         let comun = Arc::clone(&comun);
-        let salida = salida_tx.clone();
+        let salida = std::mem::take(&mut salidas);
         let paso = if hilos_compresion > 0 {
             Paso::Compresores(unidades_tx)
         } else {
             drop(unidades_tx);
-            Paso::Directo(salida.clone())
+            Paso::Directo
         };
         std::thread::Builder::new()
             .name("red-productor".into())
-            .spawn(move || producir(&trabajos_rx, paso, &salida, comprimir.is_some(), &comun))
+            .spawn(move || producir(&trabajos_rx, paso, salida, comprimir.is_some(), &comun))
             .map_err(|e| ErrorRed::Local(format!("hilo: {e}")))?
     };
 
     let mut informe = Informe::default();
     let mut lector = Some(lector);
     let r = match lector.as_mut() {
-        Some(l) => leer_respuestas(l, &salida_tx, Some(trabajos_tx), &comun, &mut informe),
+        Some(l) => leer_respuestas(
+            l,
+            &salida_tx,
+            Some(trabajos_tx),
+            delta,
+            &comun,
+            &mut informe,
+        ),
         None => Err(ErrorRed::Cerrada),
     };
     let resumen = match r {
         Ok(v) => v,
         Err(e) => {
-            // ¿Falló antes el escritor? Entonces su error es la causa y lo que
-            // llegó después (el otro lado que cierra o avisa) es consecuencia.
-            let escritor_fallo = comun.abortar.swap(true, Ordering::Relaxed);
+            comun.abortar.store(true, Ordering::Relaxed);
             // Soltar la lectura cierra la conexión (si el transporte es
             // nuestro: el stdin del agente no se cierra hasta que sale).
             drop(lector.take());
             drop(salida_tx);
-            // El resto de hilos se dejan terminar solos: el escritor puede
+            // El resto de hilos se dejan terminar solos: un escritor puede
             // seguir bloqueado en un transporte que el otro lado ya no lee, y
             // esperarlo colgaría.
-            if escritor_fallo && let Ok(Err(ee)) = h_escritor.join() {
-                return Err(ee);
-            }
-            return Err(e);
+            //
+            // ¿Falló antes un escritor? Entonces su error es la causa y lo
+            // que llegó después (el otro lado que cierra o avisa) es
+            // consecuencia.
+            drop(h_escritores);
+            let causa = comun.error_escritor.lock().ok().and_then(|mut g| g.take());
+            return Err(causa.unwrap_or(e));
         }
     };
     drop(salida_tx);
@@ -264,16 +340,27 @@ pub fn enviar(
     for c in compresores {
         let _ = c.join();
     }
-    let r_escritor = h_escritor.join();
+    let mut escritos = 0u64;
+    let mut error = None;
+    for h in h_escritores {
+        match h.join() {
+            Ok(Ok(n)) => escritos += n,
+            Ok(Err(())) => {
+                let e = comun.error_escritor.lock().ok().and_then(|mut g| g.take());
+                error.get_or_insert(e.unwrap_or(ErrorRed::Cerrada));
+            }
+            Err(_) => {
+                error.get_or_insert(ErrorRed::Local("el hilo escritor falló".into()));
+            }
+        }
+    }
     drop(lector);
 
     {
         {
-            let escritos = match r_escritor {
-                Ok(Ok(n)) => n,
-                Ok(Err(e)) => return Err(e),
-                Err(_) => return Err(ErrorRed::Local("el hilo escritor falló".into())),
-            };
+            if let Some(e) = error {
+                return Err(e);
+            }
             if r_escaner.is_err() || r_productor.is_err() {
                 return Err(ErrorRed::Local("un hilo del emisor falló".into()));
             }
@@ -298,10 +385,13 @@ fn leer_respuestas(
     lector: &mut LectorTramas,
     salida: &Sender<Salida>,
     mut trabajos: Option<Sender<Trabajo>>,
+    delta: bool,
     comun: &Comun,
     informe: &mut Informe,
 ) -> Result<Resumen, ErrorRed> {
     let mut pendientes: HashSet<u64> = HashSet::new();
+    // Entradas a las que se mandó (o se está mandando) la firma.
+    let mut en_delta: HashSet<u64> = HashSet::new();
     let mut duplicados: HashSet<u64> = HashSet::new();
     let mut manifiesto_completo = false;
     let mut fin_enviado = false;
@@ -331,7 +421,26 @@ fn leer_respuestas(
                             Progreso::sumar(&progreso.bytes_hechos, desde);
                             pendientes.insert(id);
                             if let Some(tx) = &trabajos {
-                                let _ = tx.send(Trabajo { id, desde });
+                                let _ = tx.send(Trabajo {
+                                    id,
+                                    clase: Clase::Datos { desde },
+                                });
+                            }
+                        }
+                        Necesita::Delta => {
+                            if !delta || local.is_none() || tamano == 0 {
+                                return Err(ErrorRed::Protocolo(format!(
+                                    "el receptor pide un delta imposible de la entrada {id}"
+                                )));
+                            }
+                            comun.quitar_cache(id);
+                            pendientes.insert(id);
+                            en_delta.insert(id);
+                            if let Some(tx) = &trabajos {
+                                let _ = tx.send(Trabajo {
+                                    id,
+                                    clase: Clase::Firma,
+                                });
                             }
                         }
                         Necesita::Nada(motivo) => {
@@ -373,6 +482,38 @@ fn leer_respuestas(
                 }
             }
             tipo::FIN_MANIFIESTO => manifiesto_completo = true,
+            tipo::PIDE => {
+                let pide = Pide::decodificar(&t.cuerpo)?;
+                let id = pide.id;
+                if !en_delta.remove(&id) || !pendientes.contains(&id) {
+                    return Err(ErrorRed::Protocolo(format!(
+                        "el receptor pide partes de la entrada {id}, que no está en delta"
+                    )));
+                }
+                let tamano = comun.local(id).map_or(0, |l| l.tamano);
+                let clase = if pide.todo {
+                    Clase::Datos { desde: 0 }
+                } else {
+                    // En orden, sin solaparse y dentro del fichero.
+                    let mut fin = 0u64;
+                    let mut suma = 0u64;
+                    for (d, n) in &pide.rangos {
+                        if *n == 0 || *d < fin || d.checked_add(*n).is_none_or(|f| f > tamano) {
+                            return Err(ErrorRed::Protocolo(format!(
+                                "rangos imposibles para la entrada {id}"
+                            )));
+                        }
+                        fin = d + n;
+                        suma += n;
+                    }
+                    informe.bytes_delta += tamano - suma;
+                    Clase::Rangos(pide.rangos)
+                };
+                let vacio = matches!(&clase, Clase::Rangos(r) if r.is_empty());
+                if !vacio && let Some(tx) = &trabajos {
+                    let _ = tx.send(Trabajo { id, clase });
+                }
+            }
             tipo::CONFIRMACION => {
                 for (id, r) in Confirmacion::decodificar(&t.cuerpo)?.items {
                     if !pendientes.remove(&id) {
@@ -406,7 +547,11 @@ fn leer_respuestas(
                                         l.intentos += 1;
                                     }
                                     pendientes.insert(id);
-                                    let _ = tx.send(Trabajo { id, desde: 0 });
+                                    en_delta.remove(&id);
+                                    let _ = tx.send(Trabajo {
+                                        id,
+                                        clase: Clase::Datos { desde: 0 },
+                                    });
                                 }
                                 _ => {
                                     let rel = local.map_or_else(|| format!("#{id}"), |l| l.rel);
@@ -722,7 +867,7 @@ fn escanear(config: &ConfigEmisor, comun: &Comun, salida: &Sender<Salida>) -> Re
 
 enum Paso {
     Compresores(Sender<Unidad>),
-    Directo(Sender<Salida>),
+    Directo,
 }
 
 struct Paquete {
@@ -743,40 +888,78 @@ impl Paquete {
 
 struct Productor<'a> {
     paso: Paso,
-    salida: &'a Sender<Salida>,
+    /// Un canal por flujo: el 0 es el de control.
+    salidas: Vec<Sender<Salida>>,
     comun: &'a Comun,
-    seq: u64,
+    /// Siguiente número de secuencia de cada flujo.
+    seqs: Vec<u64>,
+    /// Siguiente flujo para un paquete de pequeños.
+    turno: usize,
     comprimir: bool,
     /// Paquete de lo que se intenta comprimir y paquete de lo que no.
     paquetes: [Paquete; 2],
 }
 
 impl Productor<'_> {
-    fn enviar_unidad(&mut self, piezas: Vec<Pieza>, datos: Vec<u8>, comprimir: bool) -> bool {
-        let seq = self.seq;
-        self.seq += 1;
+    /// Flujo de los datos de un fichero grande (y de su abandono): siempre
+    /// el mismo, porque el receptor los necesita en orden.
+    fn flujo_de(&self, id: u64) -> usize {
+        let datos = self.salidas.len() - 1;
+        if datos == 0 {
+            0
+        } else {
+            1 + (id % datos as u64) as usize
+        }
+    }
+
+    fn siguiente_flujo(&mut self) -> usize {
+        let datos = self.salidas.len() - 1;
+        if datos == 0 {
+            return 0;
+        }
+        self.turno = (self.turno + 1) % datos;
+        1 + self.turno
+    }
+
+    fn siguiente_seq(&mut self, flujo: usize) -> u64 {
+        let s = self.seqs[flujo];
+        self.seqs[flujo] += 1;
+        s
+    }
+
+    fn enviar_unidad(
+        &mut self,
+        flujo: usize,
+        piezas: Vec<Pieza>,
+        datos: Vec<u8>,
+        comprimir: bool,
+    ) -> bool {
+        let seq = self.siguiente_seq(flujo);
         match &self.paso {
             Paso::Compresores(tx) => tx
                 .send(Unidad {
+                    flujo,
                     seq,
                     piezas,
                     datos,
                     comprimir,
                 })
                 .is_ok(),
-            Paso::Directo(tx) => {
+            Paso::Directo => {
                 let d = codificar_datos(piezas, datos, None, self.comun);
-                tx.send(Salida::Ordenado(seq, tipo::DATOS, d)).is_ok()
+                self.salidas[flujo]
+                    .send(Salida::Ordenado(seq, tipo::DATOS, d))
+                    .is_ok()
             }
         }
     }
 
     fn abandonar(&mut self, id: u64, mensaje: &str) -> bool {
-        let seq = self.seq;
-        self.seq += 1;
+        let flujo = self.flujo_de(id);
+        let seq = self.siguiente_seq(flujo);
         let mut e = codec::Escritor::nuevo();
         e.var(id).texto(mensaje);
-        self.salida
+        self.salidas[flujo]
             .send(Salida::Ordenado(seq, tipo::ABANDONO, e.terminar()))
             .is_ok()
     }
@@ -785,10 +968,105 @@ impl Productor<'_> {
         for i in 0..2 {
             if !self.paquetes[i].piezas.is_empty() {
                 let p = std::mem::replace(&mut self.paquetes[i], Paquete::nuevo(i == 0));
-                if !self.enviar_unidad(p.piezas, p.datos, p.comprimir) {
+                let flujo = self.siguiente_flujo();
+                if !self.enviar_unidad(flujo, p.piezas, p.datos, p.comprimir) {
                     return false;
                 }
             }
+        }
+        true
+    }
+
+    /// Firma del fichero (delta): sus trozos, en partes, por el flujo de
+    /// control.
+    fn firma(&mut self, id: u64, local: &Local) -> bool {
+        let trozos = match cdc::trocear_fichero(&local.ruta) {
+            Ok(t) => t,
+            Err(e) => return self.abandonar(id, &format!("no se puede leer el origen: {e}")),
+        };
+        let total: u64 = trozos.iter().map(|t| u64::from(t.longitud)).sum();
+        if total != local.tamano {
+            return self.abandonar(id, "el origen cambió de tamaño durante la copia");
+        }
+        let mut partes = trozos.chunks(TROZOS_POR_FIRMA).peekable();
+        if partes.peek().is_none() {
+            return self.abandonar(id, "el origen cambió de tamaño durante la copia");
+        }
+        while let Some(parte) = partes.next() {
+            let f = Firma {
+                id,
+                trozos: parte.iter().map(|t| (t.longitud, t.huella)).collect(),
+                ultima: partes.peek().is_none(),
+            };
+            if self.salidas[0]
+                .send(Salida::Directo(tipo::FIRMA, f.codificar()))
+                .is_err()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Los rangos que pidió el receptor (delta), en unidades de hasta
+    /// [`TROZO`] bytes con varias piezas del mismo fichero.
+    fn rangos(&mut self, id: u64, local: &Local, rangos: &[(u64, u64)]) -> bool {
+        let mut f = match File::open(&local.ruta) {
+            Ok(f) => f,
+            Err(e) => return self.abandonar(id, &format!("no se puede leer el origen: {e}")),
+        };
+        if f.metadata().map(|m| m.len()).ok() != Some(local.tamano) {
+            return self.abandonar(id, "el origen cambió de tamaño durante la copia");
+        }
+        let flujo = self.flujo_de(id);
+        let mut piezas = Vec::new();
+        let mut datos: Vec<u8> = Vec::with_capacity(TROZO);
+        let mut comprimir = None;
+        for &(desde, longitud) in rangos {
+            if self.comun.abortando() {
+                return false;
+            }
+            let mut pos = desde;
+            let fin = desde + longitud;
+            if let Err(e) = f.seek(SeekFrom::Start(desde)) {
+                return self.abandonar(id, &format!("no se puede leer el origen: {e}"));
+            }
+            while pos < fin {
+                let n = (fin - pos).min((TROZO - datos.len()) as u64) as usize;
+                let inicio = datos.len();
+                datos.resize(inicio + n, 0);
+                if let Err(e) = f.read_exact(&mut datos[inicio..]) {
+                    let m = if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                        "el origen cambió de tamaño durante la copia".to_owned()
+                    } else {
+                        format!("error al leer el origen: {e}")
+                    };
+                    return self.abandonar(id, &m);
+                }
+                piezas.push(Pieza {
+                    id,
+                    desplazamiento: pos,
+                    longitud: n as u64,
+                });
+                pos += n as u64;
+                if datos.len() >= TROZO {
+                    let c = *comprimir.get_or_insert_with(|| {
+                        self.comprimir
+                            && !local.ya_comprimido
+                            && compresion::merece_comprimir(&datos)
+                    });
+                    let d = std::mem::replace(&mut datos, Vec::with_capacity(TROZO));
+                    if !self.enviar_unidad(flujo, std::mem::take(&mut piezas), d, c) {
+                        return false;
+                    }
+                }
+            }
+        }
+        if !piezas.is_empty() {
+            let c = *comprimir.get_or_insert_with(|| {
+                self.comprimir && !local.ya_comprimido && compresion::merece_comprimir(&datos)
+            });
+            return self.enviar_unidad(flujo, piezas, datos, c);
         }
         true
     }
@@ -814,7 +1092,8 @@ impl Productor<'_> {
         p.datos.extend_from_slice(&datos);
         if p.datos.len() >= PAQUETE_MAXIMO || p.piezas.len() >= PIEZAS_POR_PAQUETE {
             let p = std::mem::replace(&mut self.paquetes[i], Paquete::nuevo(i == 0));
-            return self.enviar_unidad(p.piezas, p.datos, p.comprimir);
+            let flujo = self.siguiente_flujo();
+            return self.enviar_unidad(flujo, p.piezas, p.datos, p.comprimir);
         }
         true
     }
@@ -832,6 +1111,7 @@ impl Productor<'_> {
         let mut pos = desde;
         let mut comprimir = self.comprimir && !local.ya_comprimido;
         let mut trozos: u64 = 0;
+        let flujo = self.flujo_de(id);
         loop {
             if self.comun.abortando() {
                 return false;
@@ -859,7 +1139,7 @@ impl Productor<'_> {
                 desplazamiento: pos,
                 longitud: n as u64,
             };
-            if !self.enviar_unidad(vec![pieza], buf, comprimir) {
+            if !self.enviar_unidad(flujo, vec![pieza], buf, comprimir) {
                 return false;
             }
             pos += n as u64;
@@ -873,15 +1153,16 @@ impl Productor<'_> {
 fn producir(
     trabajos: &Receiver<Trabajo>,
     paso: Paso,
-    salida: &Sender<Salida>,
+    salidas: Vec<Sender<Salida>>,
     comprimir: bool,
     comun: &Comun,
 ) {
     let mut p = Productor {
         paso,
-        salida,
+        seqs: vec![0; salidas.len()],
+        salidas,
         comun,
-        seq: 0,
+        turno: 0,
         comprimir,
         paquetes: [Paquete::nuevo(true), Paquete::nuevo(false)],
     };
@@ -906,10 +1187,11 @@ fn producir(
         let Some(local) = comun.local(t.id) else {
             continue;
         };
-        let seguir = if t.desde == 0 && local.tamano < UMBRAL_PEQUENO {
-            p.pequeno(t.id, &local)
-        } else {
-            p.grande(t.id, &local, t.desde)
+        let seguir = match t.clase {
+            Clase::Datos { desde: 0 } if local.tamano < UMBRAL_PEQUENO => p.pequeno(t.id, &local),
+            Clase::Datos { desde } => p.grande(t.id, &local, desde),
+            Clase::Firma => p.firma(t.id, &local),
+            Clase::Rangos(r) => p.rangos(t.id, &local, &r),
         };
         if !seguir {
             return;
@@ -945,7 +1227,12 @@ fn codificar_datos(
     .codificar()
 }
 
-fn comprimir_unidades(nivel: i32, rx: &Receiver<Unidad>, salida: &Sender<Salida>, comun: &Comun) {
+fn comprimir_unidades(
+    nivel: i32,
+    rx: &Receiver<Unidad>,
+    salidas: &[Sender<Salida>],
+    comun: &Comun,
+) {
     let mut compresor = Compresor::nuevo(nivel).ok();
     while let Ok(u) = rx.recv() {
         if comun.abortando() {
@@ -957,6 +1244,9 @@ fn comprimir_unidades(nivel: i32, rx: &Receiver<Unidad>, salida: &Sender<Salida>
             None
         };
         let d = codificar_datos(u.piezas, u.datos, c, comun);
+        let Some(salida) = salidas.get(u.flujo) else {
+            return;
+        };
         if salida
             .send(Salida::Ordenado(u.seq, tipo::DATOS, d))
             .is_err()

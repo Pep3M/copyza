@@ -33,6 +33,9 @@ impl std::fmt::Debug for Flujo {
     }
 }
 
+/// Corta la conexión (ver [`Transporte::cortador`]).
+pub type Cortar = Arc<dyn Fn() + Send + Sync>;
+
 /// Una conexión con el otro lado.
 pub trait Transporte: Send {
     /// Para los mensajes: «ssh usuario@host», «agente local»…
@@ -41,10 +44,29 @@ pub trait Transporte: Send {
     /// El flujo principal (control y datos). Se pide una vez.
     fn flujo_principal(&mut self) -> Result<Flujo, ErrorRed>;
 
-    /// Un flujo más para datos, si el transporte los tiene (QUIC). Por
-    /// defecto, no: todo va por el principal.
+    /// `true` si el transporte tiene varios flujos por conexión (QUIC): solo
+    /// entonces se anuncia [`crate::mensaje::capacidad::VARIOS_FLUJOS`].
+    fn varios_flujos(&self) -> bool {
+        false
+    }
+
+    /// Un flujo más para datos, si el transporte los tiene (QUIC). Lo abre
+    /// el cliente. Por defecto, no: todo va por el principal.
     fn abrir_flujo(&mut self) -> Result<Option<Flujo>, ErrorRed> {
         Ok(None)
+    }
+
+    /// El siguiente flujo que abrió el otro lado (el agente acepta los que
+    /// abre el cliente).
+    fn aceptar_flujo(&mut self) -> Result<Option<Flujo>, ErrorRed> {
+        Ok(None)
+    }
+
+    /// Algo que corta la conexión entera desde cualquier hilo: con varios
+    /// flujos, un error en uno tiene que desbloquear a los hilos que leen de
+    /// los demás.
+    fn cortador(&self) -> Option<Cortar> {
+        None
     }
 
     /// Cierra la conexión y espera a que acabe (un proceso hijo: a que
@@ -364,6 +386,90 @@ pub fn par() -> (Memoria, Memoria) {
     (
         Memoria::con(Box::new(al), Box::new(ae), "a"),
         Memoria::con(Box::new(bl), Box::new(be), "b"),
+    )
+}
+
+/// Un extremo de una conexión en memoria con varios flujos, como QUIC: el
+/// principal y los que abra el cliente ([`par_multiple`]).
+pub struct MemoriaMultiple {
+    principal: Option<Flujo>,
+    abiertos: crossbeam_channel::Sender<Flujo>,
+    aceptados: crossbeam_channel::Receiver<Flujo>,
+    nombre: &'static str,
+}
+
+impl std::fmt::Debug for MemoriaMultiple {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemoriaMultiple")
+            .field("nombre", &self.nombre)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Transporte for MemoriaMultiple {
+    fn describir(&self) -> String {
+        format!("memoria con varios flujos ({})", self.nombre)
+    }
+
+    fn flujo_principal(&mut self) -> Result<Flujo, ErrorRed> {
+        self.principal
+            .take()
+            .ok_or_else(|| ErrorRed::Local("el flujo ya se pidió".to_owned()))
+    }
+
+    fn varios_flujos(&self) -> bool {
+        true
+    }
+
+    fn abrir_flujo(&mut self) -> Result<Option<Flujo>, ErrorRed> {
+        let (ae, bl, be, al) = par_de_tubos();
+        self.abiertos
+            .send(Flujo {
+                lectura: Box::new(bl),
+                escritura: Box::new(be),
+            })
+            .map_err(|_| ErrorRed::Cerrada)?;
+        Ok(Some(Flujo {
+            lectura: Box::new(al),
+            escritura: Box::new(ae),
+        }))
+    }
+
+    fn aceptar_flujo(&mut self) -> Result<Option<Flujo>, ErrorRed> {
+        // El otro extremo, al soltarse, desconecta el canal.
+        self.aceptados
+            .recv()
+            .map(Some)
+            .map_err(|_| ErrorRed::Cerrada)
+    }
+}
+
+/// Conexión en memoria con varios flujos: dos extremos unidos. El que llama
+/// a [`Transporte::abrir_flujo`] en uno lo recibe el otro con
+/// [`Transporte::aceptar_flujo`].
+pub fn par_multiple() -> (MemoriaMultiple, MemoriaMultiple) {
+    let (ae, bl, be, al) = par_de_tubos();
+    let (a_tx, b_rx) = crossbeam_channel::unbounded();
+    let (b_tx, a_rx) = crossbeam_channel::unbounded();
+    (
+        MemoriaMultiple {
+            principal: Some(Flujo {
+                lectura: Box::new(al),
+                escritura: Box::new(ae),
+            }),
+            abiertos: a_tx,
+            aceptados: a_rx,
+            nombre: "a",
+        },
+        MemoriaMultiple {
+            principal: Some(Flujo {
+                lectura: Box::new(bl),
+                escritura: Box::new(be),
+            }),
+            abiertos: b_tx,
+            aceptados: b_rx,
+            nombre: "b",
+        },
     )
 }
 

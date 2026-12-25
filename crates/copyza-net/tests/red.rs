@@ -124,6 +124,7 @@ impl Prueba {
     fn abrir(&self, opciones: OpcionesReceptor) -> Abrir {
         Abrir {
             id: 0x5eed,
+            flujos: 0,
             papel: Papel::Receptor {
                 destino: self.destino.to_str().unwrap().as_bytes().to_vec(),
                 origenes: 1,
@@ -437,6 +438,7 @@ fn origen_remoto() {
     let h = std::thread::spawn(move || servir(&mut b, None));
     let abrir = Abrir {
         id: 9,
+        flujos: 0,
         papel: Papel::Emisor {
             origenes: vec![p.origen.to_str().unwrap().as_bytes().to_vec()],
             opciones: OpcionesEmisor::default(),
@@ -452,6 +454,7 @@ fn origen_remoto() {
             opciones: OpcionesReceptor::default(),
             id: 9,
             carpeta_diario: Some(p.diarios.clone()),
+            confinar: true,
         }),
         Arc::new(Progreso::default()),
     )
@@ -469,6 +472,7 @@ fn origen_remoto_que_no_existe() {
     let h = std::thread::spawn(move || servir(&mut b, None));
     let abrir = Abrir {
         id: 9,
+        flujos: 0,
         papel: Papel::Emisor {
             origenes: vec![b"/no/existe/nada".to_vec()],
             opciones: OpcionesEmisor::default(),
@@ -484,6 +488,7 @@ fn origen_remoto_que_no_existe() {
             opciones: OpcionesReceptor::default(),
             id: 9,
             carpeta_diario: Some(p.diarios.clone()),
+            confinar: true,
         }),
         Arc::new(Progreso::default()),
     );
