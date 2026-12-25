@@ -624,7 +624,11 @@ export component ColumnaCopias {
         self.alto-lista = self.alto-lista-pedido;
     }
 
-    width: 264px;
+    // Con la ventana estrecha cede sitio al detalle (ventana-windows).
+    min-width: 184px;
+    preferred-width: 264px;
+    max-width: 264px;
+    horizontal-stretch: 1;
     accessible-role: list;
     accessible-label: @tr("Copias");
 

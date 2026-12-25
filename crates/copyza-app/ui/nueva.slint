@@ -9,7 +9,7 @@
 // Ningún texto largo (una ruta) ensancha el panel: se corta con «…» y el
 // lector de pantalla recibe el texto entero.
 
-import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+import { Tema, Marca, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
 // `ListView` tal cual: Slint 1.19.1 solo virtualiza un `for` cuyo padre es
 // exactamente un `ListView` (ver componentes/mod.slint).
 import { ListView } from "std-widgets.slint";
@@ -110,13 +110,9 @@ export component Casilla {
                 border-color: !foco.has-focus ? (root.marcada ? Tema.acento : Tema.borde-control)
                     : root.marcada ? Tema.sobre-acento : Tema.foco;
                 background: root.marcada ? Tema.acento : Tema.fondo;
-                Text {
-                    text: root.marcada ? "✓" : "";
-                    color: Tema.sobre-acento;
-                    font-family: Tema.familia;
-                    font-size: Tema.texto-pequeno;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                if root.marcada: Marca {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                 }
             }
             Text {

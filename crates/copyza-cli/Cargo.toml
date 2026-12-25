@@ -46,5 +46,10 @@ copyza-net = { workspace = true, features = ["pruebas"] }
 serde_json.workspace = true
 tempfile.workspace = true
 
+# Icono y VERSIONINFO del .exe (empaquetado/windows/recursos.rs). Solo al
+# compilar en Windows, que es donde se generan los .exe de la release.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource.workspace = true
+
 [lints]
 workspace = true

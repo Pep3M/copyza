@@ -262,6 +262,11 @@ component BotonSeccion {
                     font-weight: root.activa ? Tema.peso-semi : Tema.peso-normal;
                     vertical-alignment: center;
                     overflow: elide;
+                    // Con la columna estrecha se corta con «…» (el nombre
+                    // accesible es el entero).
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
                 }
             }
         }
@@ -353,6 +358,11 @@ component FilaFavoritoAjustes {
 }
 
 export component PanelAjustes {
+    // Columna de secciones más estrecha con la ventana estrecha. Copiado en
+    // un `changed`: leer `width` en el diseño sería un bucle.
+    property <bool> columna-estrecha: false;
+    changed width => { self.columna-estrecha = self.width < 600px; }
+    init => { self.columna-estrecha = self.width < 600px; }
     callback cerrar();
 
     accessible-role: groupbox;
@@ -417,89 +427,95 @@ export component PanelAjustes {
                 spacing: Tema.e4;
 
                 // --- R7: la columna de secciones ---
-                VerticalLayout {
-                    width: 168px;
-                    spacing: 2px;
-                    alignment: start;
-                    accessible-role: tab-list;
-                    accessible-label: @tr("Secciones de los ajustes");
-                    BotonSeccion {
-                        texto: @tr("General");
-                        indice: 0;
-                        cuenta: root.secciones;
-                        activa: AjustesUi.seccion == 0;
-                        pulsada => { root.ir-a(0); }
-                        vecina(p) => { root.ir-a(0 + p); }
-                    }
-                    BotonSeccion {
-                        texto: @tr("Copia");
-                        indice: 1;
-                        cuenta: root.secciones;
-                        activa: AjustesUi.seccion == 1;
-                        pulsada => { root.ir-a(1); }
-                        vecina(p) => { root.ir-a(1 + p); }
-                    }
-                    BotonSeccion {
-                        texto: @tr("Ficheros pequeños");
-                        indice: 2;
-                        cuenta: root.secciones;
-                        activa: AjustesUi.seccion == 2;
-                        pulsada => { root.ir-a(2); }
-                        vecina(p) => { root.ir-a(2 + p); }
-                    }
-                    BotonSeccion {
-                        texto: @tr("Perfiles");
-                        indice: 3;
-                        cuenta: root.secciones;
-                        activa: AjustesUi.seccion == 3;
-                        pulsada => { root.ir-a(3); }
-                        vecina(p) => { root.ir-a(3 + p); }
-                    }
-                    BotonSeccion {
-                        texto: @tr("Destinos favoritos");
-                        indice: 4;
-                        cuenta: root.secciones;
-                        activa: AjustesUi.seccion == 4;
-                        pulsada => { root.ir-a(4); }
-                        vecina(p) => { root.ir-a(4 + p); }
-                    }
-                    // «Registro de copias» y no «Registro»: así no se confunde
-                    // con la pestaña Registro de arriba.
-                    BotonSeccion {
-                        texto: @tr("Registro de copias");
-                        indice: 5;
-                        cuenta: root.secciones;
-                        activa: AjustesUi.seccion == 5;
-                        pulsada => { root.ir-a(5); }
-                        vecina(p) => { root.ir-a(5 + p); }
-                    }
-                    // --- Fase 5: equipos emparejados ---
-                    BotonSeccion {
-                        texto: @tr("Equipos");
-                        indice: 6;
-                        cuenta: root.secciones;
-                        activa: AjustesUi.seccion == 6;
-                        pulsada => { root.ir-a(6); EquiposUi.actualizar(); }
-                        vecina(p) => { root.ir-a(6 + p); }
-                    }
-                    // --- F7 ---
-                    BotonSeccion {
-                        texto: @tr("Acerca de");
-                        indice: 7;
-                        cuenta: root.secciones;
-                        activa: AjustesUi.seccion == 7;
-                        pulsada => { root.ir-a(7); }
-                        vecina(p) => { root.ir-a(7 + p); }
-                    }
-                    // --- F8B: copias programadas (después de Acerca de, para no
-                    // cambiar los números de las demás) ---
-                    BotonSeccion {
-                        texto: @tr("Copias programadas");
-                        indice: 8;
-                        cuenta: root.secciones;
-                        activa: AjustesUi.seccion == 8;
-                        pulsada => { root.ir-a(8); ProgramadasUi.actualizar(); }
-                        vecina(p) => { root.ir-a(8 + p); }
+                // Se desplaza si la ventana es baja (ventana-windows): nueve
+                // secciones no caben en 800×600 a 150 %.
+                ScrollView {
+                    width: root.columna-estrecha ? 136px : 168px;
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        width: parent.width;
+                        spacing: 2px;
+                        alignment: start;
+                        accessible-role: tab-list;
+                        accessible-label: @tr("Secciones de los ajustes");
+                        BotonSeccion {
+                            texto: @tr("General");
+                            indice: 0;
+                            cuenta: root.secciones;
+                            activa: AjustesUi.seccion == 0;
+                            pulsada => { root.ir-a(0); }
+                            vecina(p) => { root.ir-a(0 + p); }
+                        }
+                        BotonSeccion {
+                            texto: @tr("Copia");
+                            indice: 1;
+                            cuenta: root.secciones;
+                            activa: AjustesUi.seccion == 1;
+                            pulsada => { root.ir-a(1); }
+                            vecina(p) => { root.ir-a(1 + p); }
+                        }
+                        BotonSeccion {
+                            texto: @tr("Ficheros pequeños");
+                            indice: 2;
+                            cuenta: root.secciones;
+                            activa: AjustesUi.seccion == 2;
+                            pulsada => { root.ir-a(2); }
+                            vecina(p) => { root.ir-a(2 + p); }
+                        }
+                        BotonSeccion {
+                            texto: @tr("Perfiles");
+                            indice: 3;
+                            cuenta: root.secciones;
+                            activa: AjustesUi.seccion == 3;
+                            pulsada => { root.ir-a(3); }
+                            vecina(p) => { root.ir-a(3 + p); }
+                        }
+                        BotonSeccion {
+                            texto: @tr("Destinos favoritos");
+                            indice: 4;
+                            cuenta: root.secciones;
+                            activa: AjustesUi.seccion == 4;
+                            pulsada => { root.ir-a(4); }
+                            vecina(p) => { root.ir-a(4 + p); }
+                        }
+                        // «Registro de copias» y no «Registro»: así no se confunde
+                        // con la pestaña Registro de arriba.
+                        BotonSeccion {
+                            texto: @tr("Registro de copias");
+                            indice: 5;
+                            cuenta: root.secciones;
+                            activa: AjustesUi.seccion == 5;
+                            pulsada => { root.ir-a(5); }
+                            vecina(p) => { root.ir-a(5 + p); }
+                        }
+                        // --- Fase 5: equipos emparejados ---
+                        BotonSeccion {
+                            texto: @tr("Equipos");
+                            indice: 6;
+                            cuenta: root.secciones;
+                            activa: AjustesUi.seccion == 6;
+                            pulsada => { root.ir-a(6); EquiposUi.actualizar(); }
+                            vecina(p) => { root.ir-a(6 + p); }
+                        }
+                        // --- F7 ---
+                        BotonSeccion {
+                            texto: @tr("Acerca de");
+                            indice: 7;
+                            cuenta: root.secciones;
+                            activa: AjustesUi.seccion == 7;
+                            pulsada => { root.ir-a(7); }
+                            vecina(p) => { root.ir-a(7 + p); }
+                        }
+                        // --- F8B: copias programadas (después de Acerca de, para no
+                        // cambiar los números de las demás) ---
+                        BotonSeccion {
+                            texto: @tr("Copias programadas");
+                            indice: 8;
+                            cuenta: root.secciones;
+                            activa: AjustesUi.seccion == 8;
+                            pulsada => { root.ir-a(8); ProgramadasUi.actualizar(); }
+                            vecina(p) => { root.ir-a(8 + p); }
+                        }
                     }
                 }
 

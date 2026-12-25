@@ -55,7 +55,9 @@ if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
     $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
 }
 wix extension add -g WixToolset.Util.wixext/5.0.2
-wix build "$aqui\copyza.wxs" -arch $arqWix -ext WixToolset.Util.wixext `
+wix extension add -g WixToolset.UI.wixext/5.0.2
+# Interfaz estándar (WixUI_Minimal) en español: la de WixToolset.UI.wixext.
+wix build "$aqui\copyza.wxs" -arch $arqWix -culture es-ES -ext WixToolset.Util.wixext -ext WixToolset.UI.wixext `
     -d "Version=$versionMsi" -d "Binarios=$msiBin" -d "Recursos=$repo\empaquetado\icono" `
     -d "Licencia=$trabajo\LICENSE.rtf" -o "$Salida\$nombre.msi"
 if ($LASTEXITCODE -ne 0) { throw 'wix build falló' }

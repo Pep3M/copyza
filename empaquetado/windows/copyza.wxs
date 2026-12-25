@@ -9,14 +9,22 @@
     como estaba (fase4 §1). Sin consola: WixQuietExec.
   - El UpgradeCode no cambia nunca: así cada versión sustituye a la anterior.
 
-  Variables (las pasa windows/msi.ps1): Version (la de MSI, `copyza
+  - Con la interfaz estándar de WiX en español (ventana-windows): bienvenida
+    con la licencia GPL, «Instalar», el progreso y un final con «Abrir
+    Copyza». Antes no llevaba ninguna y Windows Installer solo enseñaba
+    su ventanita de «Preparando…»: parecía que no hacía nada.
+
+  Variables (las pasa windows/paquetes.ps1): Version (la de MSI, `copyza
   distribucion version-msi`), Binarios (carpeta con los .exe), Recursos
   (empaquetado/icono) y Licencia (LICENSE.rtf).
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="Copyza"
-           Manufacturer="Copyza"
+           Manufacturer="Proyecto Copyza"
+           Language="3082"
+           Codepage="1252"
            Version="$(var.Version)"
            UpgradeCode="8e4b65e6-b401-4a08-a3b7-e61832c4beb0"
            Scope="perUser"
@@ -30,6 +38,19 @@
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/Pep3M/copyza" />
     <Property Id="ARPHELPLINK" Value="https://github.com/Pep3M/copyza/issues" />
     <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- Interfaz: WixUI_Minimal (licencia + Instalar; sin elegir carpeta:
+         va siempre en el perfil del usuario). En español con -culture es-ES. -->
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.Licencia)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Abrir Copyza" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <CustomAction Id="AbrirCopyza" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]copyza-app.exe&quot;"
+                  Execute="immediate" Impersonate="yes" Return="asyncNoWait" />
+    <UI>
+      <ui:WixUI Id="WixUI_Minimal" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="AbrirCopyza"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramasUsuario" Name="Programs">
@@ -65,7 +86,7 @@
     <Component Id="Acceso" Directory="ProgramMenuFolder" Guid="5b1998ea-9e76-4978-ae30-684780cc42cd">
       <RegistryValue Root="HKCU" Key="Software\Copyza\Instalacion" Name="Acceso" Type="integer" Value="1" KeyPath="yes" />
       <Shortcut Id="AccesoCopyza" Name="Copyza" Description="Copiar, mover y verificar ficheros"
-                Target="[INSTALLFOLDER]copyza-app.exe" WorkingDirectory="INSTALLFOLDER" Icon="copyza.ico" />
+                Target="[INSTALLFOLDER]copyza-app.exe" WorkingDirectory="INSTALLFOLDER" Icon="copyza.ico" IconIndex="0" />
     </Component>
 
     <Feature Id="Principal" Title="Copyza" Level="1">

@@ -37,6 +37,13 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.9.0~beta.2" date="2026-12-25" type="development">
+      <url type="details">https://github.com/Pep3M/copyza/releases/tag/v0.9.0-beta.2</url>
+      <description>
+        <p>Window fits small and scaled screens, app icon, Windows installer with a user interface.</p>
+        <p xml:lang="es">La ventana cabe en pantallas pequeñas y escaladas, icono de la aplicación e instalador de Windows con interfaz.</p>
+      </description>
+    </release>
     <release version="0.9.0~beta.1" date="2026-12-25" type="development">
       <url type="details">https://github.com/Pep3M/copyza/releases/tag/v0.9.0-beta.1</url>
       <description>

@@ -4,6 +4,23 @@ Formato de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versione
 
 ## [Sin publicar]
 
+## [0.9.0-beta.2]
+
+Arreglos de lo visto al instalar la beta 1 en Windows 11.
+
+### Ventana
+- La ventana se abre más grande (900×640) y, si no cabe en la pantalla (por ejemplo, 1366×768 a 150 %), se encoge y se centra en ella.
+- «Nueva copia», la zona vacía y la columna de los ajustes se desplazan cuando no caben, en vez de quedar cortadas por abajo sin manera de ver el resto. Se puede hacer más pequeña (400×300) y todo sigue al alcance; un test comprueba que ninguna pantalla pide más.
+- La columna de copias, la del registro y la de los ajustes ceden sitio con la ventana estrecha; las rutas y los textos largos se cortan con «…» o se ajustan en vez de salirse.
+- Los botones de cerrar (✕) y las marcas de las casillas se dibujan, en vez de usar un glifo que en Windows no salía.
+
+### Windows
+- Icono de Copyza en los .exe, la ventana, la barra de tareas y el menú Inicio, y datos del programa (nombre, versión, descripción, licencia) en «Propiedades → Detalles».
+- El instalador MSI tiene ahora su interfaz, en español: bienvenida con la licencia, «Instalar», el progreso y, al final, «Abrir Copyza».
+
+### Linux
+- La ventana se identifica como `io.github.pep3m.copyza` (Wayland y X11), la del .desktop, para que el escritorio le ponga su icono.
+
 ## [0.9.0-beta.1]
 
 Primera beta pública. Lo que trae:
@@ -32,5 +49,6 @@ Primera beta pública. Lo que trae:
 - «Informar de un fallo» en Ajustes → Acerca de y `copyza fallo`, con los datos del sistema a la vista y sin nada personal.
 - En macOS, soltar ficheros sobre el icono de Copyza abre «Nueva copia» con ellos.
 
-[Sin publicar]: https://github.com/Pep3M/copyza/compare/v0.9.0-beta.1...HEAD
+[Sin publicar]: https://github.com/Pep3M/copyza/compare/v0.9.0-beta.2...HEAD
+[0.9.0-beta.2]: https://github.com/Pep3M/copyza/compare/v0.9.0-beta.1...v0.9.0-beta.2
 [0.9.0-beta.1]: https://github.com/Pep3M/copyza/releases/tag/v0.9.0-beta.1

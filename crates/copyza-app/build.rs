@@ -7,6 +7,8 @@
 //! para buscar elementos por su nombre accesible (fase3 §5.1). El binario
 //! release no la lleva.
 
+include!("../../empaquetado/windows/recursos.rs");
+
 fn main() {
     let depuracion = std::env::var("PROFILE").is_ok_and(|p| p == "debug");
     let config = slint_build::CompilerConfiguration::new()
@@ -25,6 +27,8 @@ fn main() {
         eprintln!("error al compilar ui/app.slint: {e}");
         std::process::exit(1);
     }
+    // --- ventana-windows: icono y VERSIONINFO del .exe ---
+    incrustar_recursos("Copyza", "copyza-app.exe");
     println!("cargo::rerun-if-changed=fuente");
     println!("cargo::rerun-if-changed=traducciones");
 }

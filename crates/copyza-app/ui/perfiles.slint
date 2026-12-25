@@ -6,7 +6,7 @@
 // src/ajustes.rs. Cada perfil guarda las opciones que la interfaz enseña de
 // `Opciones` (copyza-vista `perfiles.rs`).
 
-import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+import { Tema, Marca, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
 import { Ficha } from "destinos.slint";
 
 export struct PerfilUi {
@@ -82,13 +82,9 @@ export component CasillaAjuste {
                 border-width: foco.has-focus ? 2px : 1px;
                 border-color: foco.has-focus ? Tema.foco : Tema.borde;
                 background: root.marcada ? Tema.acento : Tema.fondo;
-                Text {
-                    text: root.marcada ? "✓" : "";
-                    color: Tema.sobre-acento;
-                    font-family: Tema.familia;
-                    font-size: Tema.texto-pequeno;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                if root.marcada: Marca {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                 }
             }
             Text {

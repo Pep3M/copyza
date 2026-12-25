@@ -237,6 +237,38 @@ jobs:
           $msi = (Get-ChildItem dist\*.msi).FullName
           $carpeta = "$env:LOCALAPPDATA\Programs\Copyza"
           $verbo = 'HKCU:\Software\Classes\AllFilesystemObjects\shell\Copyza.Copiar'
+          # La interfaz del MSI (ventana-windows): aquí solo se puede instalar
+          # en silencio, así que se mira que lleve los diálogos de WixUI_Minimal
+          # en español y el «Abrir Copyza» del final.
+          $wi = New-Object -ComObject WindowsInstaller.Installer
+          $db = $wi.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $wi, @($msi, 0))
+          function Consulta($sql) {
+            $v = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @($sql))
+            $v.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $v, $null) | Out-Null
+            $filas = @()
+            while ($f = $v.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $v, $null)) {
+              $filas += $f.GetType().InvokeMember('StringData', 'GetProperty', $null, $f, 1)
+            }
+            $v.GetType().InvokeMember('Close', 'InvokeMethod', $null, $v, $null) | Out-Null
+            return ,$filas
+          }
+          $dialogos = Consulta 'SELECT `Dialog` FROM `Dialog`'
+          foreach ($d in 'WelcomeEulaDlg', 'ProgressDlg', 'ExitDialog') {
+            if ($dialogos -notcontains $d) { throw "el MSI no tiene el diálogo $d (tiene: $($dialogos -join ', '))" }
+          }
+          if ((Consulta "SELECT ``Argument`` FROM ``ControlEvent`` WHERE ``Dialog_``='ExitDialog' AND ``Event``='DoAction'") -notcontains 'AbrirCopyza') { throw 'falta «Abrir Copyza» al final' }
+          if ((Consulta "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductLanguage'") -notcontains '3082') { throw 'el MSI no está en español' }
+          Write-Host "MSI: $($dialogos.Count) diálogos, en español, con «Abrir Copyza»"
+          [Runtime.InteropServices.Marshal]::ReleaseComObject($db) | Out-Null
+          # Icono y VERSIONINFO de los .exe (empaquetado/windows/recursos.rs).
+          Add-Type -Namespace Copyza -Name Iconos -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconEx(string f, int i, IntPtr[] g, IntPtr[] p, uint n);'
+          foreach ($exe in 'copyza.exe', 'copyza-app.exe') {
+            $ruta = (Resolve-Path "target\distribucion\$exe").Path
+            if ([Copyza.Iconos]::ExtractIconEx($ruta, -1, $null, $null, 0) -lt 1) { throw "$exe no lleva icono" }
+            $vi = (Get-Item $ruta).VersionInfo
+            if ($vi.ProductName -ne 'Copyza' -or -not $vi.LegalCopyright) { throw "$exe sin VERSIONINFO: $($vi | Out-String)" }
+            Write-Host "$exe: icono y $($vi.FileDescription) $($vi.ProductVersion)"
+          }
           $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'instalar.log' -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content instalar.log -Tail 60; throw "msiexec /i: $($p.ExitCode)" }
           if (-not (Test-Path "$carpeta\copyza.exe")) { throw 'no se instaló copyza.exe' }

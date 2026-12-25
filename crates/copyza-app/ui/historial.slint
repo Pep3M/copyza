@@ -1022,7 +1022,11 @@ export component PanelHistorial {
         HorizontalLayout {
             // --- Lista ---
             Rectangle {
-                width: 330px;
+                // Estrecha, la lista cede sitio al detalle (ventana-windows).
+                min-width: 220px;
+                preferred-width: 330px;
+                max-width: 330px;
+                horizontal-stretch: 1;
                 background: Tema.columna;
                 Rectangle {
                     x: parent.width - 1px;
@@ -1091,7 +1095,8 @@ export component PanelHistorial {
                         accessible-role: list;
                         accessible-label: @tr("Copias del registro");
                         vertical-stretch: 1;
-                        min-height: 120px;
+                        // Con la ventana baja, al menos una fila y media (ventana-windows).
+                        min-height: 80px;
                         for f in HistorialUi.filas: FilaHistorial {
                             fila: f;
                             elegida: f.clave == HistorialUi.elegida;

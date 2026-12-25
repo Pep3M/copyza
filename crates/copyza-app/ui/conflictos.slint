@@ -22,7 +22,7 @@
 // 0 saltar, 1 reemplazar, 2 reemplazar si es más nuevo, 3 conservar ambos.
 // Alcance: 0 este, 1 todos los de esta copia, 2 recordar siempre.
 
-import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+import { Tema, Marca, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
 import { ListView } from "std-widgets.slint";
 
 // Un conflicto pendiente.
@@ -104,12 +104,9 @@ component Casilla {
                 border-color: !foco.has-focus ? (root.marcada ? Tema.acento : Tema.borde-control)
                     : root.marcada ? Tema.sobre-acento : Tema.foco;
                 background: root.marcada ? Tema.acento : Tema.superficie;
-                Text {
-                    text: root.marcada ? "✓" : "";
-                    color: Tema.sobre-acento;
-                    font-size: Tema.texto-pequeno;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                if root.marcada: Marca {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                 }
             }
             Text {
@@ -118,6 +115,11 @@ component Casilla {
                 font-family: Tema.familia;
                 font-size: Tema.texto-normal;
                 vertical-alignment: center;
+                // Estrecha, se ajusta en vez de ensanchar el panel.
+                wrap: word-wrap;
+                min-width: 0px;
+                preferred-width: 0px;
+                horizontal-stretch: 1;
             }
         }
         TouchArea {
@@ -369,6 +371,8 @@ export component PanelConflictos {
                             font-size: Tema.texto-grande;
                             font-weight: Tema.peso-semi;
                             overflow: elide;
+                            // Una carpeta de nombre largo no ensancha el panel.
+                            min-width: 0px;
                             accessible-role: none;
                         }
                         Text {
@@ -376,6 +380,8 @@ export component PanelConflictos {
                             color: Tema.texto-secundario;
                             font-family: Tema.familia;
                             font-size: Tema.texto-normal;
+                            overflow: elide;
+                            min-width: 0px;
                             accessible-role: text;
                             accessible-label: root.p.resumen;
                         }
@@ -420,7 +426,8 @@ export component PanelConflictos {
                         font-size: Tema.texto-pequeno;
                         accessible-role: none;
                     }
-                    HorizontalLayout {
+                    // Estrecha, los cuatro botones pasan a dos filas.
+                    FlexboxLayout {
                         spacing: Tema.e2;
                         alignment: start;
                         Boton {

@@ -6,6 +6,37 @@
 
 import { Tema } from "../tema.slint";
 
+// Aspa (cerrar, quitar) y marca de casilla dibujadas, no con un glifo:
+// «✕» y «✓» no están en Copyza Sans (Inter), y en Windows 11 el sustituto
+// del sistema no salía: los botones de cerrar quedaban en blanco
+// (ventana-windows).
+export component Aspa inherits Path {
+    in property <color> color: Tema.texto;
+    width: 10px;
+    height: 10px;
+    viewbox-width: 10;
+    viewbox-height: 10;
+    commands: "M 1 1 L 9 9 M 9 1 L 1 9";
+    stroke: root.color;
+    stroke-width: 1.6px;
+    stroke-line-cap: round;
+    accessible-role: none;
+}
+
+export component Marca inherits Path {
+    in property <color> color: Tema.sobre-acento;
+    width: 10px;
+    height: 10px;
+    viewbox-width: 10;
+    viewbox-height: 10;
+    commands: "M 1.5 5.2 L 4 7.7 L 8.5 2.5";
+    stroke: root.color;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    accessible-role: none;
+}
+
 export component Boton {
     in property <string> texto;
     // Nombre para el lector de pantalla; por defecto, el texto.
@@ -112,7 +143,12 @@ export component BotonIcono {
             background: area.has-hover ? Tema.superficie-encima : transparent;
             border-width: foco.has-focus ? 2px : 0px;
             border-color: Tema.foco;
-            Text {
+            if root.icono == "✕": Aspa {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                color: root.habilitado ? Tema.texto : Tema.texto-secundario;
+            }
+            if root.icono != "✕": Text {
                 text: root.icono;
                 color: root.habilitado ? Tema.texto : Tema.texto-secundario;
                 font-family: Tema.familia;

@@ -25,7 +25,7 @@
 // copia elegida, con el panel abierto y la ventana a la vista. Las órdenes
 // vuelven por los callbacks de `ColaUi` con el índice de la fila.
 
-import { Tema, Boton } from "componentes/mod.slint";
+import { Tema, Marca, Boton } from "componentes/mod.slint";
 import { ListView } from "std-widgets.slint";
 
 // Una fila de la lista. `tipo`: 0 grande, 1 del grupo, 2 nota, 3 cabecera
@@ -124,13 +124,9 @@ component Caja inherits Rectangle {
         : marcada ? Tema.acento : Tema.borde-control;
     background: marcada ? Tema.acento : Tema.superficie;
     opacity: habilitada ? 1 : 0.5;
-    Text {
-        text: root.marcada ? "✓" : "";
-        color: Tema.sobre-acento;
-        font-size: Tema.texto-pequeno;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        accessible-role: none;
+    if root.marcada: Marca {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
     }
 }
 

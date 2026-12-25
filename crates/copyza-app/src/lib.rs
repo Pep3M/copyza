@@ -48,6 +48,8 @@ pub mod accesibilidad;
 pub mod idioma;
 // --- fin K ---
 pub mod ventana;
+// --- ventana-windows: que la ventana quepa en la pantalla al abrirse ---
+pub mod pantalla;
 // --- L: medida de la interfaz ---
 pub mod medir;
 // --- fin L ---
@@ -268,6 +270,13 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
     };
     // --- fin G ---
     let ajustes = leer_ajustes();
+    // El app_id de Wayland y la clase de X11: los del .desktop, para que el
+    // escritorio enseñe su icono en la barra y el Dock (ventana-windows).
+    // Antes de crear la ventana.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Err(e) = slint::set_xdg_app_id(ID_ESCRITORIO) {
+        eprintln!("copyza-app: no se pudo fijar el app_id: {e}");
+    }
     let ui = VentanaPrincipal::new()?;
     // --- F7: soltar sobre el icono de Copyza.app (winit ya puso su delegado) ---
     #[cfg(target_os = "macos")]
@@ -320,7 +329,9 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
         // --- F: soltar ficheros (el filtro de winit es uno por ventana) ---
         Ok(()) => {
             let mut soltar = entrada::receptor_soltar(&ui);
+            let mut encajar = encajar_en_pantalla(&ui);
             ui.window().on_winit_window_event(move |_, evento| {
+                encajar();
                 soltar(evento);
                 // --- L: medida de la interfaz ---
                 medir::evento_winit(evento);
@@ -336,7 +347,9 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
             let mut pendiente = Some((app.clone(), args.pedido.clone(), conectar_g.clone()));
             // --- F: soltar ficheros ---
             let mut soltar = entrada::receptor_soltar(&ui);
+            let mut encajar = encajar_en_pantalla(&ui);
             ui.window().on_winit_window_event(move |_, evento| {
+                encajar();
                 soltar(evento);
                 // --- L: medida de la interfaz ---
                 medir::evento_winit(evento);
@@ -371,6 +384,27 @@ fn ventana(args: &Argumentos, permiso: &Permiso) -> Result<(), slint::PlatformEr
     // --- G ---
     escritorio.terminar();
     resultado
+}
+
+/// Nombre del .desktop (empaquetado/linux) sin la extensión.
+#[cfg(all(unix, not(target_os = "macos")))]
+const ID_ESCRITORIO: &str = "io.github.pep3m.copyza";
+
+/// Lo que hay que llamar en cada evento de winit para que, con el primero
+/// (la ventana ya existe), se encoja y se centre si no cabe en la pantalla
+/// ([`pantalla::encajar_ventana`]). Va en la vuelta siguiente del bucle: no
+/// se toca la ventana de winit mientras Slint reparte el evento.
+fn encajar_en_pantalla(ui: &VentanaPrincipal) -> impl FnMut() + 'static {
+    let mut ui = Some(ui.as_weak());
+    move || {
+        if let Some(debil) = ui.take() {
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                if let Some(ui) = debil.upgrade() {
+                    ui.window().with_winit_window(pantalla::encajar_ventana);
+                }
+            });
+        }
+    }
 }
 
 // --- G: bandeja, notificaciones e instancia única ---

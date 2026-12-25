@@ -74,6 +74,76 @@ export struct PendienteUi {
     detalle: string,
 }
 
+// Las copias sin terminar de sesiones anteriores, con Reanudar y Descartar.
+component ListaPendientes inherits VerticalLayout {
+    in property <[PendienteUi]> pendientes;
+    callback reanudar(string);
+    callback descartar(string);
+    spacing: Tema.e2;
+    accessible-role: list;
+    accessible-label: @tr("Copias sin terminar");
+    Text {
+        text: @tr("Copias sin terminar");
+        color: Tema.texto;
+        font-family: Tema.familia;
+        font-size: Tema.texto-normal;
+        font-weight: Tema.peso-semi;
+    }
+    for p in root.pendientes: Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.superficie;
+        border-width: 1px;
+        border-color: Tema.borde;
+        accessible-role: groupbox;
+        accessible-label: p.titulo;
+        HorizontalLayout {
+            padding: Tema.e3;
+            spacing: Tema.e2;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: p.titulo;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    overflow: elide;
+                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: p.detalle;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    overflow: elide;
+                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
+                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    accessible-role: text;
+                    accessible-label: p.detalle;
+                }
+            }
+            Boton {
+                texto: @tr("Reanudar");
+                nombre: @tr("Reanudar: {}", p.titulo);
+                principal: true;
+                pulsado => { root.reanudar(p.ruta); }
+            }
+            Boton {
+                texto: @tr("Descartar");
+                nombre: @tr("Descartar: {}", p.titulo);
+                pulsado => { root.descartar(p.ruta); }
+            }
+        }
+    }
+}
+
 // --- R3: una pestaña de la barra ---
 component Pestana {
     in property <string> texto;
@@ -168,12 +238,37 @@ component Pestana {
 
 export component VentanaPrincipal inherits Window {
     title: tarjetas.length == 0 ? "Copyza" : @tr("Copyza · {}", titulo-progreso);
+    // Icono de la ventana y de la barra de tareas (Windows y X11; en Wayland
+    // y macOS lo pone el sistema desde el .desktop o Copyza.app).
+    icon: @image-url("../../../empaquetado/icono/copyza-256.png");
     default-font-family: Tema.familia;
     background: Tema.fondo;
-    preferred-width: tarjetas.length == 0 ? 640px : 980px;
-    preferred-height: tarjetas.length == 0 ? 420px : 720px;
-    min-width: 480px;
-    min-height: 320px;
+    // Tamaño al abrir (ventana-windows): el de antes sin copias, 640×420,
+    // no daba para «Nueva copia» ni para los ajustes. src/ventana_inicial.rs
+    // lo encoge si no cabe en la pantalla.
+    preferred-width: tarjetas.length == 0 ? 900px : 980px;
+    preferred-height: tarjetas.length == 0 ? 640px : 720px;
+    // Lo más pequeña que se puede dejar: 800×600 a 150 % (533×400) cabe
+    // entera, y 800×600 a 200 % casi. Todo lo de dentro se desplaza o se
+    // corta con «…» para caber aquí (tests/caber.rs).
+    min-width: 400px;
+    min-height: 300px;
+    // Lo mínimo que pide el contenido, para tests/caber.rs: nunca más que
+    // el mínimo de la ventana, o algo se saldría por abajo o por la derecha.
+    out property <length> contenido-min-ancho: capa.min-width;
+    out property <length> contenido-min-alto: capa.min-height;
+    // Ventana estrecha: sin el nombre en la barra ni la velocidad total.
+    // Copiado en un `changed`: leer `width` en el diseño sería un bucle.
+    property <bool> estrecha: false;
+    property <bool> muy-estrecha: false;
+    changed width => {
+        self.estrecha = self.width < 640px;
+        self.muy-estrecha = self.width < 560px;
+    }
+    init => {
+        self.estrecha = self.width < 640px;
+        self.muy-estrecha = self.width < 560px;
+    }
 
     // --- Estado (lo escribe Rust desde la instantánea del puente) ---
     // Una fila por copia, en el orden de la columna.
@@ -361,7 +456,7 @@ export component VentanaPrincipal inherits Window {
         pestana-vecina(paso) => { root.pestana-vecina(paso); }
         copia-vecina(paso) => { root.copia-vecina(paso); }
     // --- fin F ---
-    VerticalLayout {
+    capa := VerticalLayout {
         // --- R3: barra de pestañas ---
         Rectangle {
             background: Tema.barra-superior;
@@ -371,12 +466,14 @@ export component VentanaPrincipal inherits Window {
                 background: Tema.borde;
             }
             HorizontalLayout {
-                padding-left: Tema.e3;
-                padding-right: Tema.e3;
+                // Muy estrecha, más junta, para que quepan las pestañas y el botón.
+                padding-left: root.muy-estrecha ? Tema.e2 : Tema.e3;
+                padding-right: root.muy-estrecha ? Tema.e2 : Tema.e3;
                 padding-top: Tema.e1 + 2px;
                 padding-bottom: Tema.e1 + 2px;
-                spacing: Tema.e2;
-                Text {
+                spacing: root.muy-estrecha ? Tema.e1 : Tema.e2;
+                // Estrecha, sin el nombre: no cabría con las pestañas y el botón.
+                if !root.muy-estrecha: Text {
                     text: "Copyza";
                     color: Tema.texto;
                     font-family: Tema.familia;
@@ -387,7 +484,7 @@ export component VentanaPrincipal inherits Window {
                 }
                 HorizontalLayout {
                     spacing: 2px;
-                    padding-left: Tema.e2;
+                    padding-left: root.muy-estrecha ? 0px : Tema.e2;
                     accessible-role: tab-list;
                     accessible-label: @tr("Secciones");
                     Pestana {
@@ -418,7 +515,7 @@ export component VentanaPrincipal inherits Window {
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                if root.velocidad-total != "": Text {
+                if root.velocidad-total != "" && !root.estrecha: Text {
                     text: root.velocidad-total;
                     color: Tema.texto-secundario;
                     font-family: Tema.familia;
@@ -493,20 +590,30 @@ export component VentanaPrincipal inherits Window {
             VerticalLayout {
                 horizontal-stretch: 1;
                 // --- F: nueva copia y vista previa ---
-                if NuevaUi.abierta: VerticalLayout {
+                // Con la ventana baja (o a 125-150 %), el panel se desplaza en
+                // vez de quedar cortado por abajo (ventana-windows).
+                if NuevaUi.abierta && NuevaUi.estado-previa == 0: ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        width: parent.width;
+                        padding: Tema.e5;
+                        spacing: Tema.e4;
+                        alignment: start;
+                        PanelNuevaCopia { }
+                        // --- J: destinos favoritos con la nueva copia abierta y sin copias ---
+                        if root.tarjetas.length == 0 && DestinosUi.favoritos.length > 0: FavoritosZona {
+                            usar(ruta) => { DestinosUi.usar(ruta); }
+                        }
+                    }
+                }
+                if NuevaUi.abierta && NuevaUi.estado-previa > 0: VerticalLayout {
                     vertical-stretch: 1;
                     padding: Tema.e5;
-                    spacing: Tema.e4;
-                    if NuevaUi.estado-previa == 0: PanelNuevaCopia { }
-                    if NuevaUi.estado-previa > 0: PanelVistaPrevia {
+                    PanelVistaPrevia {
                         vertical-stretch: 1;
-                        min-height: 280px;
+                        min-height: 200px;
                     }
-                    // --- J: destinos favoritos con la nueva copia abierta y sin copias ---
-                    if root.tarjetas.length == 0 && DestinosUi.favoritos.length > 0 && NuevaUi.estado-previa == 0: FavoritosZona {
-                        usar(ruta) => { DestinosUi.usar(ruta); }
-                    }
-                    if NuevaUi.estado-previa == 0: Rectangle { vertical-stretch: 1; }
                 }
                 // --- El detalle de la copia elegida ---
                 if !NuevaUi.abierta && root.tarjetas.length > 0: DetalleCopia {
@@ -535,7 +642,7 @@ export component VentanaPrincipal inherits Window {
                     padding-top: 0px;
                     PanelConflictos {
                         vertical-stretch: 1;
-                        min-height: 280px;
+                        min-height: 200px;
                         p: root.panel-conflictos;
                         conflictos: root.conflictos;
                         errores: root.errores-panel;
@@ -546,109 +653,59 @@ export component VentanaPrincipal inherits Window {
                     }
                 }
                 // --- Sin copias: zona para soltar, favoritos y pendientes ---
-                if !NuevaUi.abierta && root.panel-conflictos.tarea == "" && root.tarjetas.length == 0: VerticalLayout {
+                if !NuevaUi.abierta && root.panel-conflictos.tarea == "" && root.tarjetas.length == 0: ScrollView {
                     vertical-stretch: 1;
-                    padding: Tema.e5;
-                    spacing: Tema.e4;
-                    alignment: start;
-                    Rectangle {
-                        height: 140px;
-                        border-radius: Tema.radio-grande;
-                        border-width: 1px;
-                        border-color: Tema.borde;
-                        accessible-role: text;
-                        accessible-label: zona.text;
-                        zona := Text {
-                            // --- F: en Wayland no se pueden soltar ficheros (fase3 §9) ---
-                            text: NuevaUi.soltar-disponible
-                                ? @tr("Suelta aquí ficheros o carpetas para copiarlos")
-                                : @tr("Aquí no se pueden soltar ficheros (Wayland): usa «Abrir…» o pega sus rutas (Ctrl+V)");
-                            wrap: word-wrap;
-                            color: Tema.texto-secundario;
-                            font-size: Tema.texto-normal;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        width: parent.width;
+                        padding: Tema.e5;
+                        spacing: Tema.e4;
+                        alignment: start;
+                        Rectangle {
+                            height: 140px;
+                            border-radius: Tema.radio-grande;
+                            border-width: 1px;
+                            border-color: Tema.borde;
+                            accessible-role: text;
+                            accessible-label: zona.text;
+                            zona := Text {
+                                // --- F: en Wayland no se pueden soltar ficheros (fase3 §9) ---
+                                text: NuevaUi.soltar-disponible
+                                    ? @tr("Suelta aquí ficheros o carpetas para copiarlos")
+                                    : @tr("Aquí no se pueden soltar ficheros (Wayland): usa «Abrir…» o pega sus rutas (Ctrl+V)");
+                                wrap: word-wrap;
+                                color: Tema.texto-secundario;
+                                font-size: Tema.texto-normal;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
                         }
-                    }
-                    // --- F: abrir y pegar (la nueva copia va en la barra) ---
-                    AccionesNueva {
-                        con-nueva: false;
-                        pegar => { atajos.pegar-portapapeles(); }
-                    }
-                    // --- J: destinos favoritos en la zona vacía ---
-                    if DestinosUi.favoritos.length > 0: FavoritosZona {
-                        usar(ruta) => {
-                            NuevaUi.abrir(false, -1);
-                            DestinosUi.usar(ruta);
+                        // --- F: abrir y pegar (la nueva copia va en la barra) ---
+                        AccionesNueva {
+                            con-nueva: false;
+                            pegar => { atajos.pegar-portapapeles(); }
+                        }
+                        // --- J: destinos favoritos en la zona vacía ---
+                        if DestinosUi.favoritos.length > 0: FavoritosZona {
+                            usar(ruta) => {
+                                NuevaUi.abrir(false, -1);
+                                DestinosUi.usar(ruta);
+                            }
+                        }
+                        // Sin copias, las pendientes van en el mismo desplazamiento.
+                        if root.pendientes.length > 0: ListaPendientes {
+                            pendientes: root.pendientes;
+                            reanudar(ruta) => { root.reanudar-pendiente(ruta); }
+                            descartar(ruta) => { root.descartar-pendiente(ruta); }
                         }
                     }
                 }
                 // --- Copias pendientes de reanudar (diarios de sesiones anteriores) ---
-                if root.pendientes.length > 0 && !NuevaUi.abierta: VerticalLayout {
+                if root.pendientes.length > 0 && !NuevaUi.abierta && root.tarjetas.length > 0: ListaPendientes {
                     padding: Tema.e5;
-                    spacing: Tema.e2;
-                    accessible-role: list;
-                    accessible-label: @tr("Copias sin terminar");
-                    Text {
-                        text: @tr("Copias sin terminar");
-                        color: Tema.texto;
-                        font-family: Tema.familia;
-                        font-size: Tema.texto-normal;
-                        font-weight: Tema.peso-semi;
-                    }
-                    for p in root.pendientes: Rectangle {
-                        border-radius: Tema.radio;
-                        background: Tema.superficie;
-                        border-width: 1px;
-                        border-color: Tema.borde;
-                        accessible-role: groupbox;
-                        accessible-label: p.titulo;
-                        HorizontalLayout {
-                            padding: Tema.e3;
-                            spacing: Tema.e2;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                Text {
-                                    text: p.titulo;
-                                    color: Tema.texto;
-                                    font-family: Tema.familia;
-                                    font-size: Tema.texto-normal;
-                                    overflow: elide;
-                                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
-                                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
-                                    min-width: 0px;
-                                    preferred-width: 0px;
-                                    horizontal-stretch: 1;
-                                }
-                                Text {
-                                    text: p.detalle;
-                                    color: Tema.texto-secundario;
-                                    font-family: Tema.familia;
-                                    font-size: Tema.texto-pequeno;
-                                    overflow: elide;
-                                    // Sin esto, un texto largo (una ruta) pide su anchura entera y
-                                    // ensancha la tarjeta y la ventana, con los botones fuera de la vista.
-                                    min-width: 0px;
-                                    preferred-width: 0px;
-                                    horizontal-stretch: 1;
-                                    accessible-role: text;
-                                    accessible-label: p.detalle;
-                                }
-                            }
-                            Boton {
-                                texto: @tr("Reanudar");
-                                nombre: @tr("Reanudar: {}", p.titulo);
-                                principal: true;
-                                pulsado => { root.reanudar-pendiente(p.ruta); }
-                            }
-                            Boton {
-                                texto: @tr("Descartar");
-                                nombre: @tr("Descartar: {}", p.titulo);
-                                pulsado => { root.descartar-pendiente(p.ruta); }
-                            }
-                        }
-                    }
+                    pendientes: root.pendientes;
+                    reanudar(ruta) => { root.reanudar-pendiente(ruta); }
+                    descartar(ruta) => { root.descartar-pendiente(ruta); }
                 }
             }
         }
@@ -660,7 +717,6 @@ export component VentanaPrincipal inherits Window {
             accessible-label: @tr("Registro");
             PanelHistorial {
                 vertical-stretch: 1;
-                min-height: 320px;
                 cerrar => { root.historial-abierto = false; }
                 // --- R5: Repetir, Reintentar y Seguir llevan a Copias ---
                 lanzada => { root.ir-a(0); }
@@ -674,7 +730,6 @@ export component VentanaPrincipal inherits Window {
             accessible-label: @tr("Ajustes");
             PanelAjustes {
                 vertical-stretch: 1;
-                min-height: 360px;
                 cerrar => { AjustesUi.abierto = false; }
             }
         }
