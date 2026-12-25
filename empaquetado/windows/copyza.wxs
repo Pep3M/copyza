@@ -37,7 +37,8 @@
     <Property Id="ARPPRODUCTICON" Value="copyza.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/Pep3M/copyza" />
     <Property Id="ARPHELPLINK" Value="https://github.com/Pep3M/copyza/issues" />
-    <Property Id="ARPNOMODIFY" Value="1" />
+    <!-- ARPNOMODIFY (sin «Modificar» en Aplicaciones instaladas) ya lo pone
+         WixUI_Minimal: aquí estaría repetido (WIX0091). -->
 
     <!-- Interfaz: WixUI_Minimal (licencia + Instalar; sin elegir carpeta:
          va siempre en el perfil del usuario). En español con -culture es-ES. -->
