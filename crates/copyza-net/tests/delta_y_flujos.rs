@@ -11,15 +11,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use copyza_net::emisor::ConfigEmisor;
-use copyza_net::mensaje::{
-    Abrir, ClaseEntrada, Entrada, Manifiesto, Necesita, OpcionesEmisor, OpcionesReceptor, Papel,
-    Respuesta, SiExiste, tipo,
-};
+use copyza_net::mensaje::{Abrir, OpcionesEmisor, OpcionesReceptor, Papel, SiExiste};
+// Solo las pruebas con enlaces simbólicos (Unix) hablan el protocolo a mano.
+#[cfg(unix)]
+use copyza_net::mensaje::{ClaseEntrada, Entrada, Manifiesto, Necesita, Respuesta, tipo};
 use copyza_net::receptor::ConfigReceptor;
+#[cfg(unix)]
+use copyza_net::sesion;
 use copyza_net::transporte::{self, Transporte};
 use copyza_net::{
     ErrorRed, Informe, LadoLocal, Politica, Progreso, Raiz, cdc, cliente, servir, servir_con,
-    sesion,
 };
 
 fn ruido(n: usize, semilla: u64) -> Vec<u8> {
@@ -356,6 +357,7 @@ impl Compartida {
         (r, h.join().unwrap())
     }
 
+    #[cfg(unix)]
     fn pedir(&self, origen: &[u8]) -> Result<Informe, ErrorRed> {
         let politica = self.politica();
         let (mut a, mut b) = transporte::par();
