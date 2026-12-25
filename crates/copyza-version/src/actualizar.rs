@@ -493,7 +493,12 @@ pub fn sustituir(nuevo: &Path, destino: &Path) -> Result<(), Error> {
         .into_owned();
     let temporal = carpeta.join(format!(".{nombre}.copyza-nuevo"));
     fs::copy(nuevo, &temporal)?;
-    fs::File::open(&temporal)?.sync_all()?;
+    // Con permiso de escritura: en Windows, FlushFileBuffers sobre un
+    // fichero abierto solo para leer da «Acceso denegado».
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&temporal)?
+        .sync_all()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
