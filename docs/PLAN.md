@@ -144,10 +144,10 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [ ] Versión 1.0.
 
 ### Fase 8: integridad avanzada y extras (continuo)
-- [ ] Manifiestos .blake3 y .sha256 y «verificar carpeta contra manifiesto».
-- [ ] Registros de recuperación opcionales (estilo PAR2).
-- [ ] Modo disco dañado para rescatar lo legible con bloques decrecientes.
-- [ ] Modo espejo o sincronización con vista previa obligatoria de borrados.
+- [x] Manifiestos .blake3 y .sha256 y «verificar carpeta contra manifiesto».
+- [x] Registros de recuperación opcionales (estilo PAR2).
+- [x] Modo disco dañado para rescatar lo legible con bloques decrecientes.
+- [x] Modo espejo o sincronización con vista previa obligatoria de borrados.
 - [ ] Copias programadas.
 - [ ] Server-side copy en NAS cuando el sistema no lo use.
 - [ ] NVMe copy offload cuando esté en el kernel.
