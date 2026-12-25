@@ -118,19 +118,28 @@ jobs:
           sudo systemctl restart smbd
           sudo mount -t cifs //127.0.0.1/prueba /mnt/smb -o "vers=3.1.1,username=$USER,password=clave-de-prueba,uid=$(id -u),gid=$(id -g)"
           grep cifs /proc/self/mountinfo
+      - uses: actions/setup-go@v6
+        continue-on-error: true
+        with:
+          go-version: stable
+          cache: false
       - id: minio
         continue-on-error: true
-        # MinIO ya no publica imágenes en Docker Hub (2025): las de quay.io,
-        # fijadas. El cubo se crea con la CLI de AWS que traen los runners.
+        # MinIO ya no publica imágenes ni binarios (Docker Hub, quay.io: 401):
+        # se compila de su código (AGPL, solo para la prueba, no se distribuye).
+        # El cubo se crea con la CLI de AWS que traen los runners.
         env:
           AWS_ACCESS_KEY_ID: copyzaprueba
           AWS_SECRET_ACCESS_KEY: copyza-secreto-de-prueba
           AWS_REGION: us-east-1
+          MINIO_ROOT_USER: copyzaprueba
+          MINIO_ROOT_PASSWORD: copyza-secreto-de-prueba
         run: |
-          for imagen in quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z quay.io/minio/minio:latest; do
-            docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=copyzaprueba -e MINIO_ROOT_PASSWORD=copyza-secreto-de-prueba "$imagen" server /data && break
-          done
-          for i in $(seq 1 30); do curl -fs http://127.0.0.1:9000/minio/health/live && break; sleep 1; done
+          git clone -q --depth 1 https://github.com/minio/minio "$RUNNER_TEMP/minio-src"
+          (cd "$RUNNER_TEMP/minio-src" && go build -o "$RUNNER_TEMP/minio-bin" .)
+          mkdir -p "$RUNNER_TEMP/minio"
+          nohup "$RUNNER_TEMP/minio-bin" server "$RUNNER_TEMP/minio" --address 127.0.0.1:9000 > "$RUNNER_TEMP/minio.log" 2>&1 &
+          for i in $(seq 1 60); do curl -fs http://127.0.0.1:9000/minio/health/live && break; sleep 1; done
           aws --endpoint-url http://127.0.0.1:9000 s3 mb s3://copyza-prueba
       - id: smb
         continue-on-error: true
