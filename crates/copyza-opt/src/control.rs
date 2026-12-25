@@ -146,6 +146,15 @@ impl Palanca {
 }
 
 /// Media y error típico de una medida.
+/// Una prueba se corta antes de acabar su ventana si va claramente peor que
+/// la base: con [`MUESTRAS_CORTE`] muestras, más de un [`PERDIDA_CORTE`] por
+/// debajo y fuera del ruido. Una prueba fallida cuesta lo que dura, y las
+/// que empeoran mucho (la mitad de hilos en un SSD) son las caras: medido
+/// en el portátil de desarrollo, −25 a −62 % durante 2,75 s.
+const MUESTRAS_CORTE: usize = 4;
+/// Ver [`MUESTRAS_CORTE`].
+const PERDIDA_CORTE: f64 = 0.2;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Medida {
     media: f64,
@@ -431,7 +440,7 @@ impl Controlador {
         }
         self.muestras.push(rendimiento);
         self.ultimo = Some(rendimiento);
-        if pasado < self.cfg.asentar + self.cfg.ventana {
+        if pasado < self.cfg.asentar + self.cfg.ventana && !self.cortar_prueba() {
             return Vec::new();
         }
         let Some(medida) = medir(&self.muestras) else {
@@ -448,6 +457,21 @@ impl Controlador {
                 ..
             } => self.juzgar(t, indice, anterior, base, medida, entorno),
         }
+    }
+
+    /// `true` si la prueba en curso va tan mal que no hace falta esperar al
+    /// final de su ventana (ver [`MUESTRAS_CORTE`]).
+    fn cortar_prueba(&self) -> bool {
+        let Fase::Prueba { base, .. } = self.fase else {
+            return false;
+        };
+        if self.muestras.len() < MUESTRAS_CORTE {
+            return false;
+        }
+        medir(&self.muestras).is_some_and(|m| {
+            let ruido = 2.0 * (base.error.powi(2) + m.error.powi(2)).sqrt();
+            m.media < base.media * (1.0 - PERDIDA_CORTE) && base.media - m.media > ruido
+        })
     }
 
     /// Elige la siguiente palanca y la prueba.
@@ -660,6 +684,28 @@ mod tests {
             150e6 / (1.0 + 0.15 * (h as f64 - 1.0))
         });
         assert_eq!(c.valor(IdPalanca::Hilos), Some(1));
+    }
+
+    #[test]
+    fn una_prueba_que_hunde_la_velocidad_se_corta_antes() {
+        let mut c = Controlador::nuevo(Config::default(), &[hilos(8, 8)]);
+        // Con menos hilos, la mitad de velocidad (un SSD que quiere cola).
+        simular(&mut c, 12, 0.02, |h, _| 100e6 * (h as f64 / 8.0));
+        let d = &c.registro().decisiones;
+        let prueba = d
+            .iter()
+            .find(|d| matches!(d.motivo, Motivo::Prueba { .. }))
+            .map(|d| d.t_ms);
+        let vuelta = d
+            .iter()
+            .find(|d| matches!(d.motivo, Motivo::SinMejora { .. }))
+            .map(|d| d.t_ms);
+        let (Some(p), Some(v)) = (prueba, vuelta) else {
+            panic!("{d:?}");
+        };
+        // Asentarse (750 ms) y cuatro muestras, no la ventana entera (2 s).
+        assert!(v - p <= 1750, "{p} → {v}");
+        assert_eq!(c.valor(IdPalanca::Hilos), Some(8));
     }
 
     #[test]

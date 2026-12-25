@@ -638,3 +638,41 @@ done
 rm -rf $D/*; time en b $B cp --flujos 4 $C/pequenos copyza://a@127.0.0.1:47017/   # con zstd
 # Lo mismo con codigo y con grandes/registros.log grandes/pelicula.mkv. Al acabar: kill %2; rm -rf $T
 ```
+
+## Optimizador (Fase 6)
+
+### Linux: portátil de desarrollo (2026-12-25)
+
+Binario release de la rama `fase6`, `copyza cp --estrategia flujo` (lectura única con hash, sin clonar: el camino donde mandan las palancas), destino vacío en el mismo Btrfs del NVMe QLC (o en tmpfs), corpus con la caché caliente, HOME temporal, en serie y alternando con y sin `--sin-optimizar`. Lo que decidió el bucle sale de `--decisiones`. Diseño en [diseno/fase6](diseno/fase6.md).
+
+| Copia | Con optimizar | `--sin-optimizar` | Lo que decidió el bucle |
+|---|---|---|---|
+| `pequenos` (100 000 ficheros) | 14,6 / 12,2 s | 12,1 / 14,6 s | Probó 8 → 4 hilos (`por_fichero`): +12,6 %, no pasa el ruido, vuelta atrás |
+| `codigo` (35 000) | 7,3 / 7,7 s | 7,7 / 6,8 s | 8 → 4 hilos: −59 %, vuelta atrás |
+| `pequenos` + `codigo` (135 000, 820 MB) | 18,9 / 20,9 s | 18,1 / 18,3 s | 8 → 4 hilos: −25 %, vuelta atrás (la primera prueba, a los 13-17 s: antes el cuello era el escaneo) |
+| Lo mismo, con el corte de pruebas (§5.5) | 18,8 / 19,5 s | 19,0 / 18,2 s | 8 → 4 hilos: −34 %, vuelta atrás |
+| `pelicula.mkv` (1 GiB) | 1,9 / 9,4 s | 7,2 / 8,2 s | 8 → 4 hilos (`disco_destino`): −19 %, vuelta atrás |
+| `grandes` (4 GiB) | 14,1 s | 27,5 s | 8 → 4 hilos: −62 %, vuelta atrás; bloque 1 → 2 MiB, en prueba al terminar |
+| `pequenos` + `codigo` a tmpfs | 4,2 / 2,5 s | 3,6 / 2,4 s | Nada: acaba antes de la primera medida |
+| `imagen-disco.img` (2 GiB) a tmpfs | 2,9 / 2,3 s | 2,3 / 2,3 s | Nada |
+| `pequenos` por QUIC en el bucle local, 4 flujos y zstd | 13,6 / 11,5 s | 18,4 / 11,2 s | Nada: ninguna cola del emisor llena (manda el receptor), no se prueba nada |
+
+Qué dicen:
+
+- **En este equipo los perfiles ya aciertan, y el bucle lo confirma sin estropear nada**: cada palanca que probó empeoraba, volvió atrás en la misma medida, y ninguna copia acabó con un valor peor que el perfil (salvo la prueba en curso al terminar). Las diferencias entre con y sin optimizar están dentro del ruido del SSD QLC, que llega a 2-4× entre copias iguales (`pelicula.mkv`, `grandes`): con dos repeticiones no se puede afirmar ni una mejora ni un empeoramiento.
+- **Lo que cuesta optimizar es la prueba que falla**: 2,75 s (750 ms para asentarse y 2 s de medida) con la mitad de hilos, a −19 a −62 %. En una copia de 20 s es un 3-8 %. De ahí el corte de las pruebas que van claramente peor (§5.5 del diseño); con el ruido de este disco no siempre salta (−34 % con mucho ruido no pasa el criterio de dos errores típicos).
+- **Las copias cortas acaban con el perfil**, que es lo que pedía la fase: a tmpfs ninguna dura lo bastante para medir.
+- **Que cada palanca mejore o se desactive sola** se comprueba con plantas simuladas en `copyza-opt` (un disco que se atasca con más hilos baja a 1 hilo; un bloque con óptimo en 4 MiB se asienta en 4 MiB; sin efecto, ninguna se queda cambiada ni con ±20 % de ruido; con poca diferencia, se desactiva tras dos pruebas) y en el motor de verdad con un disco simulado (`crates/copyza-core/tests/optimizador.rs`: de 8 a 2 hilos, +41 % y +26 %). Donde los perfiles no aciertan (HDD, USB, un NAS) es donde el bucle tiene que ganar: caso O1 del [protocolo](benchmarks/protocolo.md#11-optimizador-fase-6-pruebas-a-mano).
+
+**Memoria con diez copias** (`copyza-bench memoria`, diez copias frenadas a 2,5 MB/s de 20 ficheros de 4 MiB en un proceso, como la fase «diez» de `medir.py` sin la ventana):
+
+| | RSS | PSS | Hilos |
+|---|---:|---:|---:|
+| Una copia | 17,5 MB | 14,7 MB | 23 |
+| Diez, antes (ya con el reparto de hilos) | 233 MB | 230 MB | 145 (224 sin el reparto, medido en la Fase 3) |
+| Diez, mensajes de los canales en `Box` | 71-98 MB | 68-95 MB | 145 |
+| Diez, y presupuesto de búferes de 32 MiB | **61-64 MB** | **59-61 MB** | 145 |
+
+Las diez regiones de 17 MiB que se veían en la Fase 3 no eran búferes de datos sino los huecos que reservan al crearse los canales acotados del motor (§10 del diseño). Con la ventana (23 MiB en reposo) debería quedar cerca de la meta de 80 MB; la medida con la ventana de verdad es el caso O4 del protocolo.
+
+**Temporal sin nombre** (`O_TMPFILE` y `linkat`) y **diccionarios de zstd**: medidos y descartados, con las tablas en §11 y §12 del [diseño](diseno/fase6.md).

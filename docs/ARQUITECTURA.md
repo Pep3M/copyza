@@ -86,6 +86,7 @@ Se agrupa por **dispositivo físico**, no por letra ni punto de montaje: varias 
 - **Palancas**: hilos de E/S, tamaño de bloque, nivel de zstd (o ninguno), tamaño de los paquetes de ficheros pequeños, número de flujos de red y uso de diccionario.
 - **Control**: AIMD o bandit con histéresis. Cada decisión queda registrada con su motivo (nivel 3).
 - Modelo completo en [04-optimizador-adaptativo](investigacion/04-optimizador-adaptativo.md).
+- Lo hecho en la Fase 6 ([diseno/fase6](diseno/fase6.md)): control de una palanca cada vez con medida antes y después (se queda lo que mejora un 5 % y fuera del ruido; lo que no, se desactiva solo), hilos y bloque en el motor, nivel de zstd, paquete y flujos en el emisor de red, batería y ahorro, y un presupuesto común de búferes por proceso (en copyza-io). El diccionario de zstd y el temporal sin nombre se midieron y se descartaron.
 
 ## Protocolo de red (borrador)
 

@@ -16,6 +16,7 @@ Cada caso dice qué preparar, qué ejecutar, cuánto tarda y qué devolver. Se p
 | [8](#8-integración-con-el-sistema-fase-4-pruebas-a-mano) | Linux (con Nautilus, Dolphin, Thunar o Nemo), Windows y macOS | Menús de los exploradores, Ctrl+V del Explorador, soltar sobre el icono y desinstalación limpia | 30-45 min por máquina |
 | [9](#9-integridad-avanzada-fase-8-pruebas-a-mano) | Linux, Windows y macOS (una memoria USB; para F3, un disco con sectores dañados o `dm-error`) | Manifiestos con b3sum/sha256sum, reparar, rescate de un disco dañado y espejo (disco desmontado, mayúsculas, volúmenes y enlaces) | 45-60 min por máquina |
 | [10](#10-equipos-emparejados-fase-5-pruebas-a-mano) | Dos equipos de la misma red de casa (cable o wifi) | Descubrimiento mDNS, emparejar con código, copiar por QUIC (velocidad frente a SMB y a rsync por SSH), rechazos, la interfaz | 45-60 min |
+| [11](#11-optimizador-fase-6-pruebas-a-mano) | Un HDD o un USB, un portátil con batería y, para O3, un ext4 o XFS | Con y sin optimizar en discos lentos, batería, temporal sin nombre y memoria con diez copias en la ventana | 45-90 min |
 
 ## 0. Preparación (una vez por máquina)
 
@@ -595,3 +596,30 @@ Devolver: los tiempos y las líneas de resumen de cada orden.
 3. «+ Nueva copia»: bajo los favoritos sale «⇄ A»; con el agente de A parado, atenuada. Pulsarla pone `copyza://A/`. Añadir una carpeta y «Copiar»: el panel dice «Copiando a …» y después el resumen. (No sale tarjeta en la cola: está previsto así, fase5 §13.)
 4. «Olvidar» en Ajustes → Equipos: desaparece de la lista y de la nueva copia.
 5. Con el lector de pantalla: las fichas de los equipos, los botones de emparejar y el código se leen con nombre.
+
+## 11. Optimizador (Fase 6): pruebas a mano
+
+Lo de [diseno/fase6](../diseno/fase6.md) que necesita hardware que la CI no tiene: discos lentos de verdad, una batería y otros sistemas de ficheros. En todas, `--decisiones FICHERO` guarda lo que decidió el bucle con su motivo: devolver esos JSON junto con los tiempos.
+
+### O1. Con y sin optimizar en discos lentos
+
+En un HDD (caso 2) y en un USB (caso 3), copias de al menos un minuto (`mezcla` o `video`), alternando:
+
+```sh
+copyza cp --estrategia flujo --decisiones opt-1.json ORIGEN DESTINO/
+copyza cp --estrategia flujo --sin-optimizar --decisiones sin-1.json ORIGEN DESTINO/
+```
+
+Tres de cada, borrando el destino entre copias. Lo esperado: con optimizar, igual o más rápido que sin; cada palanca que se movió, con `mejora`, o vuelta atrás con `sin_mejora` y, tras dos, `desactivada`.
+
+### O2. Batería
+
+En un portátil, una copia larga enchufado; a mitad, desenchufar; un minuto después, volver a enchufar. En el JSON: `bateria` (hilos a la mitad, con el porcentaje) al desenchufar, ninguna `prueba` mientras dura, y `corriente` (los valores de antes) al enchufar. En Linux, igual con el perfil de energía en «ahorro» (`powerprofilesctl set power-saver`) enchufado.
+
+### O3. Temporal sin nombre en ext4 o XFS
+
+`copyza-bench perfil --origen CORPUS/pequenos --destino DISCO/perfil --max 5000 --hilos 1 --hilos 8` en un ext4 y en un XFS (Linux). Devolver las filas «con nombre…», «sin nombre…» y las de «sincronizar el volumen» de las rondas 4 y 5: en Btrfs no compensa (§12 del diseño); si en ext4 o XFS el camino «sin nombre» en el orden seguro (ronda 5) gana más de un 15 % en dos tandas, se reconsidera.
+
+### O4. Memoria con diez copias en la ventana
+
+`crates/copyza-app/humo/local.sh medir` (ventana compilada en modo release), fase «diez»: PSS con diez copias a la vez, meta < 80 MB. Sin la ventana, `copyza-bench memoria --trabajo /tmp/memoria --tareas 10` da lo del motor solo.
