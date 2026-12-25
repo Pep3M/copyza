@@ -18,6 +18,8 @@ anstream.workspace = true
 anstyle.workspace = true
 clap.workspace = true
 copyza-core.workspace = true
+# Copias entre equipos (Fase 5): `copyza cp … usuario@host:ruta` y `copyza agent`.
+copyza-net.workspace = true
 # Solo para escribir manifiestos (`--manifiesto`) en el formato de b3sum/sha256sum.
 copyza-hash.workspace = true
 ctrlc.workspace = true
@@ -31,6 +33,8 @@ serde_json.workspace = true
 # el binario que compilan los tests obedece a `COPYZA_PUNTO_DE_FALLO` para
 # abortar en un punto concreto. No cambia el binario publicado.
 copyza-core = { workspace = true, features = ["pruebas"] }
+# Cortes de la conexión en las pruebas de copias entre equipos.
+copyza-net = { workspace = true, features = ["pruebas"] }
 serde_json.workspace = true
 tempfile.workspace = true
 

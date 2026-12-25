@@ -10,6 +10,7 @@ mod formato;
 mod historial;
 mod integrar;
 mod manifiesto;
+mod remoto;
 mod salida;
 mod senal;
 
@@ -120,7 +121,7 @@ enum OrdenCli {
                       Si DESTINO es una carpeta que existe, hay varios orígenes o DESTINO \
                       acaba en el separador (/), cada origen se copia DENTRO de DESTINO con \
                       su nombre. Si no, el único origen se copia COMO DESTINO.",
-        after_help = "Ejemplos:\n  copyza cp Fotos /media/usb/\n  copyza cp --si-existe mas-nuevo --manifiesto fotos.blake3 Fotos /media/usb\n  copyza cp --simular Documentos /media/usb"
+        after_help = "Ejemplos:\n  copyza cp Fotos /media/usb/\n  copyza cp --si-existe mas-nuevo --manifiesto fotos.blake3 Fotos /media/usb\n  copyza cp --simular Documentos /media/usb\n  copyza cp Fotos pepe@nas:/srv/copias/      (a otro equipo, por SSH)\n  copyza cp pepe@nas:/srv/copias/Fotos .     (desde otro equipo)"
     )]
     Cp(ArgsCopia),
     /// Mueve ficheros y carpetas (renombra si es el mismo volumen)
@@ -178,6 +179,16 @@ enum OrdenCli {
         after_help = "Ejemplos:\n  copyza integrar instalar\n  copyza integrar instalar --gestor dolphin --gestor thunar\n  copyza integrar instalar --sustituir-pegado   (Windows)\n  copyza integrar estado\n  copyza integrar quitar"
     )]
     Integrar(integrar::ArgsIntegrar),
+    /// Agente para las copias entre equipos (lo lanza copyza por SSH)
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza agent --servir",
+        long_about = "El otro lado de una copia entre equipos. «copyza cp Fotos \
+                      usuario@host:/ruta» lo lanza en el otro equipo con «ssh usuario@host \
+                      copyza agent --servir» y le habla por la entrada y la salida estándar, \
+                      como rsync. No hace falta lanzarlo a mano."
+    )]
+    Agent(remoto::ArgsAgente),
 }
 
 /// Qué hacer si el destino ya existe y es distinto.
@@ -417,6 +428,9 @@ struct ArgsCopia {
     avanzadas: ArgsAvanzadas,
 
     #[command(flatten)]
+    red: remoto::ArgsRed,
+
+    #[command(flatten)]
     salida: ArgsSalida,
 
     // --- R1 ---
@@ -585,6 +599,7 @@ fn principal() -> u8 {
         OrdenCli::List(a) => listar(&a),
         OrdenCli::Historial(a) => historial::ejecutar(a),
         OrdenCli::Integrar(a) => integrar::ejecutar(a),
+        OrdenCli::Agent(a) => remoto::agente(a),
     }
 }
 
@@ -680,6 +695,9 @@ fn acaba_en_separador(p: &Path) -> bool {
 
 fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
     a.diarios = absoluta(a.diarios.take());
+    if remoto::hay_remoto(&a.rutas) {
+        return remoto::copiar(a, operacion == Operacion::Mover);
+    }
     let mut rutas = a.rutas;
     let Some(destino) = rutas.pop() else {
         return error_uso("faltan el origen y el destino");

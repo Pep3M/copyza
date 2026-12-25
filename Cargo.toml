@@ -22,6 +22,8 @@ publish = false
 copyza-core = { path = "crates/copyza-core" }
 copyza-hash = { path = "crates/copyza-hash" }
 copyza-io = { path = "crates/copyza-io" }
+# Fase 5: copyza-cli → copyza-net → {copyza-core, copyza-io, copyza-hash}.
+copyza-net = { path = "crates/copyza-net" }
 copyza-shell = { path = "crates/copyza-shell" }
 copyza-vista = { path = "crates/copyza-vista" }
 
@@ -72,6 +74,11 @@ windows-sys = { version = "0.101.0", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+# Compresión de la red (Fase 5, docs/diseno/fase5.md §6): la libzstd de C por
+# su velocidad (varias veces la del codificador en Rust puro) y, en la Fase 6,
+# sus diccionarios entrenados. Sin características por defecto (formatos
+# antiguos y constructor de diccionarios): se activan cuando hagan falta.
+zstd = { version = "0.13.6", default-features = false }
 # La que ya está en Cargo.lock por Slint, AccessKit, notify-rust y keepawake:
 # bandeja (paquete G) y UDisks2 y logind en copyza-io (paquete H, característica
 # `escritorio`). Con sus características por defecto, que incluyen las que usa
