@@ -23,6 +23,7 @@ Primera beta pública. Lo que trae:
 
 ### Red e integridad avanzada
 - Copias entre equipos por SSH con un agente (`copyza agent`): empaquetado de ficheros pequeños, zstd, deduplicación y reanudación por trozo.
+- Equipos de la red de casa sin SSH: se descubren solos (mDNS), se emparejan con un código de 6 cifras (`copyza equipos emparejar`) y se copia a `copyza://equipo/ruta` por QUIC, con delta para lo que ya está; en la ventana, como fichas de destino y en Ajustes → Equipos.
 - Manifiestos `.blake3` y `.sha256`, registros de recuperación Reed-Solomon (`copyza manifiesto`, `copyza reparar`), rescate de discos dañados y espejo con vista previa obligatoria de borrados (`copyza espejo`).
 
 ### Distribución (Fase 7)
