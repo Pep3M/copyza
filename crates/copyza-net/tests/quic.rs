@@ -133,6 +133,7 @@ impl Dos {
             LadoLocal::Emisor(ConfigEmisor {
                 origenes: vec![self.origen.clone()],
                 opciones: OpcionesEmisor::default(),
+                optimizar: true,
             }),
             Arc::new(Progreso::default()),
         )
@@ -157,6 +158,29 @@ fn copia_por_quic_con_varios_flujos() {
     let informe = r.unwrap();
     h.join().unwrap().unwrap();
     assert_eq!(informe.ficheros, 61);
+    // El optimizador del emisor (Fase 6) anota de dónde parte cada palanca:
+    // el nivel de zstd, el paquete y los cuatro flujos.
+    let perfil: Vec<_> = informe
+        .ajustes
+        .decisiones
+        .iter()
+        .filter(|d| matches!(d.motivo, copyza_opt::Motivo::Perfil))
+        .map(|d| (d.palanca, d.a))
+        .collect();
+    assert!(
+        perfil.contains(&(copyza_opt::IdPalanca::Flujos, 4)),
+        "{perfil:?}"
+    );
+    assert!(
+        perfil.contains(&(copyza_opt::IdPalanca::Paquete, 4 << 20)),
+        "{perfil:?}"
+    );
+    assert!(
+        perfil
+            .iter()
+            .any(|p| p.0 == copyza_opt::IdPalanca::NivelZstd),
+        "{perfil:?}"
+    );
     for (rel, datos) in esperado {
         assert_eq!(
             fs::read(d.compartida.join("origen").join(&rel)).unwrap(),

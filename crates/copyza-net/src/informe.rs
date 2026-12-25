@@ -46,7 +46,7 @@ pub struct Fallo {
 }
 
 /// Resultado de una transferencia.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Informe {
     /// Ficheros en el manifiesto.
     pub ficheros: u64,
@@ -84,6 +84,8 @@ pub struct Informe {
     pub fallidos: Vec<Fallo>,
     /// Duración.
     pub duracion: Duration,
+    /// Decisiones del optimizador del emisor (Fase 6), con su motivo.
+    pub ajustes: copyza_opt::RegistroDecisiones,
 }
 
 impl Informe {

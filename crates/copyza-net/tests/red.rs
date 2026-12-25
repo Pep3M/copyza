@@ -151,6 +151,7 @@ impl Prueba {
             LadoLocal::Emisor(ConfigEmisor {
                 origenes: vec![self.origen.clone()],
                 opciones: emisor,
+                optimizar: true,
             }),
             Arc::new(Progreso::default()),
         );

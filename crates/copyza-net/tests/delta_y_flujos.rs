@@ -109,6 +109,7 @@ impl Prueba {
             LadoLocal::Emisor(ConfigEmisor {
                 origenes: vec![self.origen.clone()],
                 opciones: OpcionesEmisor::default(),
+                optimizar: true,
             }),
             Arc::new(Progreso::default()),
         );
@@ -350,6 +351,7 @@ impl Compartida {
             LadoLocal::Emisor(ConfigEmisor {
                 origenes: vec![self.origen.clone()],
                 opciones: OpcionesEmisor::default(),
+                optimizar: true,
             }),
             Arc::new(Progreso::default()),
         );

@@ -277,6 +277,7 @@ pub fn copiar(a: ArgsCopia, mover: bool) -> u8 {
             let local = LadoLocal::Emisor(copyza_net::emisor::ConfigEmisor {
                 origenes: rutas_cli.clone(),
                 opciones: opciones_emisor(&a),
+                optimizar: !a.avanzadas.sin_optimizar,
             });
             let desc = if en_equipo.is_some() {
                 format!("{}/{}", d.destino_ssh, d.ruta)
@@ -395,6 +396,16 @@ pub fn copiar(a: ArgsCopia, mover: bool) -> u8 {
         Ok(inf) => {
             if let Err(e) = cierre {
                 salida::error_general(&format!("al cerrar la conexión: {e}"));
+            }
+            // Decisiones del optimizador del emisor (Fase 6): las de este
+            // lado si es el que envía.
+            if let Some(ruta) = &a.avanzadas.decisiones
+                && let Err(err) = std::fs::write(ruta, inf.ajustes.a_json() + "\n")
+            {
+                salida::error_general(&format!(
+                    "no se pudieron escribir las decisiones en «{}»: {err}",
+                    ruta.display()
+                ));
             }
             resumen(&inf, &descripcion)
         }

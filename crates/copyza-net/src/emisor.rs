@@ -33,6 +33,9 @@ use std::time::{Instant, SystemTime};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, unbounded};
 
+use copyza_opt::metricas::{Buffer, Etapa};
+
+use crate::ajuste::{self, Ajuste};
 use crate::compresion::{self, Compresor};
 use crate::informe::{Fallo, Informe, Progreso};
 use crate::mensaje::{
@@ -77,6 +80,9 @@ pub struct ConfigEmisor {
     pub origenes: Vec<PathBuf>,
     /// Compresión y enlaces.
     pub opciones: OpcionesEmisor,
+    /// Ajustar el nivel de zstd, el paquete y los flujos según lo medido
+    /// (Fase 6). `false`: los valores de siempre (`--sin-optimizar`).
+    pub optimizar: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -91,8 +97,9 @@ struct Local {
 enum Salida {
     /// Se escribe en cuanto llega.
     Directo(u8, Vec<u8>),
-    /// Datos: se escriben en orden de número de secuencia.
-    Ordenado(u64, u8, Vec<u8>),
+    /// Datos: se escriben en orden de número de secuencia. El último campo
+    /// son los bytes originales que llevan (para medir lo que sale).
+    Ordenado(u64, u8, Vec<u8>, u64),
 }
 
 struct Unidad {
@@ -131,6 +138,10 @@ struct Comun {
     /// El primer error de un escritor: es la causa de lo demás.
     error_escritor: Mutex<Option<ErrorRed>>,
     cortar: Option<Cortar>,
+    /// Valores del optimizador (Fase 6).
+    ajuste: Ajuste,
+    /// Bytes originales de datos ya escritos en el transporte.
+    entregados: AtomicU64,
 }
 
 impl Comun {
@@ -204,6 +215,15 @@ pub fn enviar_con_flujos(
         carpetas: AtomicU64::new(0),
         error_escritor: Mutex::new(None),
         cortar: flujos.cortar.clone(),
+        ajuste: Ajuste::nuevo(
+            config
+                .opciones
+                .compresion
+                .unwrap_or(compresion::NIVEL_POR_DEFECTO),
+            PAQUETE_MAXIMO,
+            flujos.flujos.len(),
+        ),
+        entregados: AtomicU64::new(0),
     });
     let delta = capacidades & capacidad::DELTA != 0;
     let comprimir = if capacidades & capacidad::ZSTD != 0 {
@@ -231,7 +251,7 @@ pub fn enviar_con_flujos(
         h_escritores.push(
             std::thread::Builder::new()
                 .name(format!("red-escritor-{i}"))
-                .spawn(move || match escribir(escritor, &rx) {
+                .spawn(move || match escribir(escritor, &rx, &comun.entregados) {
                     Ok(n) => Ok(n),
                     Err(e) => {
                         if let Ok(mut g) = comun.error_escritor.lock()
@@ -272,6 +292,57 @@ pub fn enviar_con_flujos(
         0
     };
     let (unidades_tx, unidades_rx) = bounded::<Unidad>(2 * hilos_compresion.max(1));
+    // El optimizador mira las colas: la de los compresores y las de los
+    // escritores.
+    let sonda_unidades = (hilos_compresion > 0).then(|| unidades_tx.clone());
+    let sonda_salidas = salidas.clone();
+    let terminar_ajuste = Arc::new(AtomicBool::new(false));
+    // Al salir por donde sea (también por error), el optimizador termina y
+    // suelta sus copias de los canales.
+    let _parar_ajuste = AlSalir(Arc::clone(&terminar_ajuste));
+    let h_ajuste = {
+        let comun = Arc::clone(&comun);
+        let terminar = Arc::clone(&terminar_ajuste);
+        let nivel = comprimir;
+        let flujos_datos = salidas.len().saturating_sub(1).max(1);
+        let optimizar = config.optimizar;
+        std::thread::Builder::new()
+            .name("red-ajuste".into())
+            .spawn(move || {
+                let medir = || {
+                    let mut buffers = Vec::with_capacity(2);
+                    if let Some(u) = &sonda_unidades {
+                        buffers.push(Buffer {
+                            etapa: Etapa::Compresion,
+                            en_cola: u.len() as u64,
+                            capacidad: u.capacity().unwrap_or(1) as u64,
+                        });
+                    }
+                    buffers.push(Buffer {
+                        etapa: Etapa::Envio,
+                        en_cola: sonda_salidas.iter().map(|s| s.len() as u64).sum(),
+                        capacidad: sonda_salidas
+                            .iter()
+                            .map(|s| s.capacity().unwrap_or(1) as u64)
+                            .sum(),
+                    });
+                    (comun.entregados.load(Ordering::Relaxed), buffers)
+                };
+                let energia = || copyza_opt::energia::del_sistema().estado();
+                ajuste::bucle(
+                    &comun.ajuste,
+                    &ajuste::Entrada {
+                        nivel,
+                        flujos_datos,
+                        optimizar,
+                        terminar: &terminar,
+                        medir: &medir,
+                        energia: &energia,
+                    },
+                )
+            })
+            .map_err(|e| ErrorRed::Local(format!("hilo: {e}")))?
+    };
     let mut compresores = Vec::new();
     for i in 0..hilos_compresion {
         let comun = Arc::clone(&comun);
@@ -288,6 +359,10 @@ pub fn enviar_con_flujos(
     drop(unidades_rx);
     let h_productor = {
         let comun = Arc::clone(&comun);
+        // Sin productor no hay nada que ajustar, y el optimizador tiene
+        // copias de los canales de los compresores y los escritores: tiene
+        // que soltarlas para que se cierren los flujos de datos.
+        let fin_ajuste = AlSalir(Arc::clone(&terminar_ajuste));
         let salida = std::mem::take(&mut salidas);
         let paso = if hilos_compresion > 0 {
             Paso::Compresores(unidades_tx)
@@ -297,7 +372,10 @@ pub fn enviar_con_flujos(
         };
         std::thread::Builder::new()
             .name("red-productor".into())
-            .spawn(move || producir(&trabajos_rx, paso, salida, comprimir.is_some(), &comun))
+            .spawn(move || {
+                let _fin = fin_ajuste;
+                producir(&trabajos_rx, paso, salida, comprimir.is_some(), &comun);
+            })
             .map_err(|e| ErrorRed::Local(format!("hilo: {e}")))?
     };
 
@@ -336,6 +414,10 @@ pub fn enviar_con_flujos(
     };
     drop(salida_tx);
     let r_escaner = h_escaner.join();
+    terminar_ajuste.store(true, Ordering::Relaxed);
+    if let Ok(r) = h_ajuste.join() {
+        informe.ajustes = r;
+    }
     let r_productor = h_productor.join();
     for c in compresores {
         let _ = c.join();
@@ -377,6 +459,15 @@ pub fn enviar_con_flujos(
             informe.duracion = inicio.elapsed();
             Ok(informe)
         }
+    }
+}
+
+/// Pone la marca a `true` al soltarse.
+struct AlSalir(Arc<AtomicBool>);
+
+impl Drop for AlSalir {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
@@ -592,16 +683,21 @@ fn leer_respuestas(
     }
 }
 
-fn escribir(mut escritor: EscritorTramas, rx: &Receiver<Salida>) -> Result<u64, ErrorRed> {
+fn escribir(
+    mut escritor: EscritorTramas,
+    rx: &Receiver<Salida>,
+    entregados: &AtomicU64,
+) -> Result<u64, ErrorRed> {
     let mut siguiente: u64 = 0;
-    let mut espera: BTreeMap<u64, (u8, Vec<u8>)> = BTreeMap::new();
+    let mut espera: BTreeMap<u64, (u8, Vec<u8>, u64)> = BTreeMap::new();
     while let Ok(s) = rx.recv() {
         match s {
             Salida::Directo(t, c) => escritor.escribir(t, &c)?,
-            Salida::Ordenado(seq, t, c) => {
-                espera.insert(seq, (t, c));
-                while let Some((t, c)) = espera.remove(&siguiente) {
+            Salida::Ordenado(seq, t, c, n) => {
+                espera.insert(seq, (t, c, n));
+                while let Some((t, c, n)) = espera.remove(&siguiente) {
                     escritor.escribir(t, &c)?;
+                    entregados.fetch_add(n, Ordering::Relaxed);
                     siguiente += 1;
                 }
             }
@@ -912,8 +1008,12 @@ impl Productor<'_> {
         }
     }
 
+    /// Flujo del siguiente paquete de pequeños: por turno entre los
+    /// activos (el optimizador puede dejar menos que los abiertos).
     fn siguiente_flujo(&mut self) -> usize {
-        let datos = self.salidas.len() - 1;
+        let datos = (self.salidas.len() - 1)
+            .min(self.comun.ajuste.flujos.load(Ordering::Relaxed))
+            .max(usize::from(self.salidas.len() > 1));
         if datos == 0 {
             return 0;
         }
@@ -946,9 +1046,10 @@ impl Productor<'_> {
                 })
                 .is_ok(),
             Paso::Directo => {
+                let n = datos.len() as u64;
                 let d = codificar_datos(piezas, datos, None, self.comun);
                 self.salidas[flujo]
-                    .send(Salida::Ordenado(seq, tipo::DATOS, d))
+                    .send(Salida::Ordenado(seq, tipo::DATOS, d, n))
                     .is_ok()
             }
         }
@@ -960,7 +1061,7 @@ impl Productor<'_> {
         let mut e = codec::Escritor::nuevo();
         e.var(id).texto(mensaje);
         self.salidas[flujo]
-            .send(Salida::Ordenado(seq, tipo::ABANDONO, e.terminar()))
+            .send(Salida::Ordenado(seq, tipo::ABANDONO, e.terminar(), 0))
             .is_ok()
     }
 
@@ -1090,7 +1191,13 @@ impl Productor<'_> {
             longitud: datos.len() as u64,
         });
         p.datos.extend_from_slice(&datos);
-        if p.datos.len() >= PAQUETE_MAXIMO || p.piezas.len() >= PIEZAS_POR_PAQUETE {
+        let maximo = self
+            .comun
+            .ajuste
+            .paquete
+            .load(Ordering::Relaxed)
+            .clamp(1, PAQUETE_MAXIMO);
+        if p.datos.len() >= maximo || p.piezas.len() >= PIEZAS_POR_PAQUETE {
             let p = std::mem::replace(&mut self.paquetes[i], Paquete::nuevo(i == 0));
             let flujo = self.siguiente_flujo();
             return self.enviar_unidad(flujo, p.piezas, p.datos, p.comprimir);
@@ -1233,22 +1340,32 @@ fn comprimir_unidades(
     salidas: &[Sender<Salida>],
     comun: &Comun,
 ) {
+    let mut actual = nivel;
     let mut compresor = Compresor::nuevo(nivel).ok();
     while let Ok(u) = rx.recv() {
         if comun.abortando() {
             return;
+        }
+        // El optimizador cambió el nivel: compresor nuevo (el contexto de
+        // zstd no se puede cambiar de nivel a medias de nada, pero entre
+        // unidades sí; recrearlo es lo más simple y cuesta microsegundos).
+        let pedido = comun.ajuste.nivel.load(Ordering::Relaxed);
+        if pedido != actual {
+            actual = pedido;
+            compresor = Compresor::nuevo(pedido).ok();
         }
         let c = if u.comprimir && u.datos.len() >= 64 {
             compresor.as_mut()
         } else {
             None
         };
+        let n = u.datos.len() as u64;
         let d = codificar_datos(u.piezas, u.datos, c, comun);
         let Some(salida) = salidas.get(u.flujo) else {
             return;
         };
         if salida
-            .send(Salida::Ordenado(u.seq, tipo::DATOS, d))
+            .send(Salida::Ordenado(u.seq, tipo::DATOS, d, n))
             .is_err()
         {
             return;

@@ -458,6 +458,9 @@ fn servir_sin_despedirse(
             let config = ConfigEmisor {
                 origenes: rutas,
                 opciones,
+                // El agente que envía ajusta lo suyo (Fase 6): el protocolo no
+                // lleva `--sin-optimizar`, y ajustar no cambia lo que llega.
+                optimizar: true,
             };
             emisor::enviar_con_flujos(
                 s.lector,

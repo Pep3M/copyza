@@ -18,6 +18,8 @@ pruebas = []
 copyza-core.workspace = true
 copyza-hash.workspace = true
 copyza-io.workspace = true
+# Optimizador (Fase 6): nivel de zstd, paquete y flujos del emisor.
+copyza-opt.workspace = true
 crossbeam-channel.workspace = true
 mdns-sd.workspace = true
 quinn.workspace = true

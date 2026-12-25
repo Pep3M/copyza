@@ -15,6 +15,7 @@
 //!
 //! Diseño completo en `docs/diseno/fase5.md`.
 
+mod ajuste;
 pub mod cdc;
 pub mod codec;
 pub mod compresion;

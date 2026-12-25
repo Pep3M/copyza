@@ -1128,6 +1128,7 @@ dependencies = [
  "copyza-core",
  "copyza-hash",
  "copyza-io",
+ "copyza-opt",
  "crossbeam-channel",
  "libc",
  "mdns-sd",
