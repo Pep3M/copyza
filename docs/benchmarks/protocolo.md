@@ -539,6 +539,43 @@ sobre un disco con datos):
 6. **Volumen dentro del destino**: montar una memoria en una carpeta de DESTINO que no esté en ORIGEN (Linux: `mount --bind` o un montaje de verdad). Al aplicar, esa carpeta sale como «no se movió» (otro volumen o punto de montaje ocupado) y su contenido sigue ahí.
 7. **Enlaces**: un enlace simbólico (o una unión en Windows: `mklink /J`) en DESTINO que apunta a una carpeta con datos fuera: al aplicar se mueve el enlace a la cuarentena y la carpeta de fuera queda intacta.
 8. Destino en FAT32 o exFAT (fechas de 2 en 2 s): tras un `--aplicar`, otro `copyza espejo` dice «Nada que hacer» (no vuelve a copiar todo).
+
+### F5. Copias programadas de verdad
+
+En cada sistema (Linux con systemd, Linux sin systemd o con cron, macOS,
+Windows), con una carpeta de prueba como origen y una memoria USB como
+destino:
+
+1. `copyza programar añadir --hora HH:MM cp ~/prueba /media/usb/` con la hora de dentro de dos minutos. Comprobar que quedó registrada: `systemctl --user list-timers 'copyza-programada-*'`, `crontab -l`, `launchctl list | grep org.copyza`, o «Programador de tareas» → carpeta Copyza.
+2. A la hora: sale la notificación, `copyza programar lista` dice «última: …» y `copyza historial` tiene la copia.
+3. **Disco desconectado**: expulsar la memoria (el punto de montaje queda vacío o no existe) y `copyza programar ejecutar ID`: «no está disponible» / «está ahora en el disco del sistema», y no se escribe nada en `/media` ni en el disco del sistema.
+4. Equipo apagado a la hora (o suspendido): al encender, se ejecuta una vez (systemd `Persistent=true`, Windows `StartWhenAvailable`; launchd la lanza al despertar; cron no: se dice en fase8 §7.4).
+5. Espejo: `copyza programar añadir --hora HH:MM espejo ~/prueba /media/usb/prueba` (sin confirmar) y borrar un fichero del origen: tras ejecutarse, el destino lo conserva y la notificación avisa. Con `--confirmar-borrados`: va a `.copyza-cuarentena`. Vaciar el origen: no se hace nada («masivo»).
+6. Desde la ventana: «Nueva copia» → «Programar…» → hora y «Guardar programada»; sale en Ajustes → Copias programadas; «Ejecutar ahora» y «Quitar» (comprobar que desaparece también del programador del sistema).
+7. `copyza programar quitar ID` deja el programador del sistema como estaba.
+
+### F6. Copia en el servidor de un NAS
+
+Con un NAS (Samba, Synology, TrueNAS…) montado por SMB 3 y, si se puede,
+por NFS 4.2, y un fichero de varios GB en él:
+
+1. `copyza cp --detalle --json NAS/grande.iso NAS/copia.iso | grep estrategia`: motivo `copia_en_servidor`.
+2. Mirar el tráfico de red del equipo durante la copia (`nload`, el Monitor de actividad o el Administrador de tareas): casi nada mientras se copia, y luego el tráfico de leer el destino entero para verificar. Con `--verificar=ninguna`, casi nada en total. Comparar el tiempo con `--estrategia flujo`.
+3. NFS montado con `vers=4.1`: el motivo no es `copia_en_servidor`.
+4. Windows: lo mismo hacia `\\NAS\recurso`; macOS: hacia `/Volumes/recurso` (sin comprobar aún).
+
+Devolver: tiempos, tráfico y las líneas de `estrategia`.
+
+### F7. S3 y R2 de verdad
+
+Con un cubo de pruebas vacío y credenciales que solo puedan escribir en él
+(nunca las de una cuenta con datos):
+
+1. R2: `AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… copyza cp --servidor https://<cuenta>.r2.cloudflarestorage.com --region auto ~/prueba s3://cubo/prueba/`; S3: lo mismo con `--region` y sin `--servidor`.
+2. Un fichero de varios GB: cortar la red a mitad y volver a lanzar la misma orden: «… ya estaban de antes» y solo se suben las partes que faltaban. Comprobar en el panel del proveedor que no quedan subidas a medias.
+3. `aws s3api head-object --checksum-mode ENABLED` (o el panel): el `ChecksumSHA256` coincide con el que calculó copyza (`--json`, evento `fin`). Si el proveedor no guarda sumas, el resumen lo dice.
+4. Lanzar otra vez: nada se sube. Cambiar un fichero: se salta (ya existe) y el código es 5; con `--si-existe reemplazar`, se sube.
+5. Buscar el secreto en la salida, en `--json` y en `~/.local/state/copyza/diarios/nube/` (`grep -r`): no aparece.
 ## 10. Equipos emparejados (Fase 5): pruebas a mano
 
 Lo de [diseno/fase5](../diseno/fase5.md) §11-§13 que no se prueba en un solo portátil: el anuncio mDNS en una red de verdad, el emparejamiento entre dos máquinas, la velocidad por cable y por wifi, y los avisos de seguridad. Hacen falta **dos equipos** (A y B) en la misma red, con `copyza` (y `copyza-app` para C6) en los dos. El cortafuegos tiene que dejar pasar **UDP 47017** (el agente) y **47018** (emparejar) en A, y mDNS (UDP 5353) en los dos.

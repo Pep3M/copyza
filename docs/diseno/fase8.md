@@ -1,7 +1,9 @@
 # Fase 8: integridad avanzada y extras
 
-Estado: primera parte (§1-§5) hecha en la rama `fase8a`; segunda parte (§7)
-solo esbozada, la hará otro agente.
+Estado: primera parte (§1-§5) hecha en la rama `fase8a`; segunda parte
+(§7-§10) hecha en la rama `fase8b`: copias programadas, copia en el servidor
+de un NAS, destinos S3 y el estado del NVMe copy offload (que aún no está en
+el núcleo).
 
 Todo lo de esta primera parte vive en `copyza_core::integridad` (un módulo por
 apartado) y en cuatro órdenes de la CLI. No toca el camino de la copia normal:
@@ -200,25 +202,218 @@ que no hiciera eso confundiría. Va con la segunda parte: la pantalla de
 espejo y copias programadas tendrá el diálogo de borrados y la opción de
 recuperación.
 
-## 7. Segunda parte (esbozo, para otro agente)
+## 7. Copias programadas (`copyza programar`)
 
-- **Copias programadas**: perfiles con un horario guardados en la
-  configuración y ejecutados por el programador del sistema (systemd
-  `--user` timers en Linux, `launchd` en macOS, Programador de tareas en
-  Windows) que lanza `copyza cp` o `copyza espejo --aplicar` sin ventana.
-  Nada de demonio propio. Un espejo programado no puede preguntar: se
-  guarda la huella de la lista de borrados confirmada y, si el plan de una
-  ejecución tiene borrados nuevos o pasa del 50 %, no borra y avisa.
-- **Server-side copy en NAS**: SMB2/3 `FSCTL_SRV_COPYCHUNK` y NFS 4.2
-  `COPY`. En Linux `copy_file_range` ya lo usa cuando el cliente del núcleo
-  lo soporta; falta detectar cuándo no (CIFS antiguo, montajes FUSE) y
-  ofrecerlo por el agente remoto de la Fase 5. En Windows `CopyFile2` ya hace
-  ODX y copychunk.
-- **NVMe copy offload**: el comando Copy de NVMe (TP 4065) aún no tiene una
-  llamada estable en el núcleo de Linux (hay parches de `copy_file_range`
-  hacia `REQ_OP_COPY`). Cuando entre, llega solo por `copy_file_range`; solo
-  hará falta medirlo y que el planificador lo prefiera.
-- **Destinos en la nube** (S3, R2…): un backend de destino propio (no un
-  sistema de ficheros) con subida por partes, comprobación con
-  `x-amz-checksum-sha256` y reanudación desde el diario. Probarlo exige una
-  cuenta; en la CI, MinIO.
+Crate nuevo `copyza-programar` (sin dependencias de red ni de interfaz:
+serde y thiserror) y la orden `copyza programar añadir|lista|quitar|ejecutar`.
+
+### 7.1 Qué se guarda
+
+`programadas.json` en la carpeta de configuración (la misma que
+`copyza-vista`), con versión (se rechaza una más nueva), cerrojo
+(`programadas.cerrojo`, `File::lock`) y escritura atómica (temporal, fsync,
+rename). Cada tarea: id de 8 hexadecimales, nombre, horario (cada día a una
+hora, unos días de la semana a una hora, o cada N horas), el trabajo (una
+copia con sus opciones de `cp`, o un espejo), dónde quedó registrada y la
+última ejecución. Las rutas locales se guardan absolutas; las remotas y
+`s3://` tal cual. `añadir` valida las opciones de `cp` con el mismo `clap`
+de la orden (así no hay dos analizadores), y rechaza `--simular`, `--json`,
+`--rescate` y `mv`: una tarea sin nadie delante no mueve ni simula.
+
+### 7.2 El programador del sistema, sin demonio propio
+
+| Sistema | Cómo | Por qué |
+|---|---|---|
+| Linux con systemd | `copyza-programada-<id>.{service,timer}` en `$XDG_CONFIG_HOME/systemd/user`, `Persistent=true`, `systemctl --user daemon-reload` y `enable --now` | Si el equipo estaba apagado a la hora, se ejecuta al encender. Se detecta con `systemctl --user show-environment` (falla sin sesión de usuario). |
+| Linux sin systemd | una línea de `crontab` con la marca `# copyza-programada:<id>` | Para quitarla se filtra por la marca y no se toca el resto de la tabla. |
+| macOS | `~/Library/LaunchAgents/org.copyza.programada.<id>.plist` con `StartCalendarInterval`, `launchctl bootstrap gui/<uid>` (y `load -w` si falla) | Agente de usuario: sin contraseña de administrador. |
+| Windows | `schtasks /Create /TN \Copyza\<id> /XML` (UTF-16), `InteractiveToken`, `StartWhenAvailable`, `IgnoreNew` | Sin administrador; si el equipo estaba apagado, al volver; nunca dos a la vez. |
+
+La orden que se registra es siempre `<este copyza> programar ejecutar <id>`:
+la definición de la tarea vive en el JSON y no en la unidad, así cambiarla
+no exige registrar otra vez. Si registrar falla a medias se deshace lo
+hecho. `COPYZA_PROGRAMADOR=ninguno` solo guarda (lo usan los tests: nunca
+tocan el systemd, launchd ni schtasks de nadie; la ejecución de órdenes va
+por un `trait Ordenes` que los tests sustituyen). En la CI de macOS y
+Windows un test (`de_verdad_en_la_ci`, solo con `CI` y `GITHUB_ACTIONS`)
+registra y quita una tarea de verdad en el runner.
+
+### 7.3 Ejecutar sin nadie delante
+
+- Cerrojo por tarea (`programada-<id>.cerrojo`, `try_lock`): si la
+  anterior sigue, esta no empieza.
+- **Disco desconectado**: si el destino (o su carpeta madre) no existe, no
+  se hace nada. Al crear la tarea se anota si el destino estaba en otro
+  sistema de ficheros que `/` (`st_dev`); si al ejecutar está en el de `/`,
+  es que el disco no está montado y se escribiría en el punto de montaje
+  vacío: tampoco se hace nada.
+- **Copia**: `copyza cp` con las opciones guardadas (por defecto
+  `--si-existe saltar`, como siempre: nada se sobrescribe).
+- **Espejo**: el plan de `copyza espejo` (§5) con todas sus protecciones
+  (origen vacío o desmontado, más del 50 %): si es masivo **no se hace nada
+  en absoluto**, ni copias. Si la tarea se creó sin `--confirmar-borrados`
+  copia y actualiza pero no borra nada y lo avisa. Con
+  `--confirmar-borrados` (al crearla se enseña el plan entero y su lista de
+  borrados, y se rechaza si ya es masivo) mueve a la cuarentena del destino
+  lo que sobra.
+- El resultado se guarda en la tarea (`ultima`), sale en `copyza programar
+  lista` y en una notificación del sistema (`notify-send`, `osascript`, un
+  toast de PowerShell; `COPYZA_SIN_NOTIFICACIONES` la quita). Las copias
+  pasan por el motor, así que además quedan en el historial como cualquier
+  otra.
+
+**Decisión: no se exige la misma lista de borrados en cada ejecución.** El
+esbozo proponía guardar la huella de la lista confirmada y no borrar si
+cambiaba. Pero un espejo que se repite tiene, por definición, borrados
+nuevos cada vez (lo que se borró en el origen desde la última), así que esa
+regla lo dejaría sin borrar nunca y la confirmación no serviría de nada. Lo
+que protege de verdad es: la confirmación explícita al crearla con la lista
+delante, el umbral del 50 % y el origen vacío o desmontado (que bloquean
+todo), y que «borrar» es mover a la cuarentena, que se puede deshacer. La
+huella se guarda igualmente, para el registro.
+
+### 7.4 Límites conocidos
+
+- systemd: sin `loginctl enable-linger` los temporizadores de usuario solo
+  corren con la sesión abierta. No se activa solo (cambia algo del sistema);
+  `programar añadir` lo explica.
+- cron no tiene sesión gráfica: la notificación puede no salir; el resultado
+  sigue en `programar lista`.
+- Windows: el Programador de tareas abre un instante una consola al lanzar
+  `copyza.exe` (es un programa de consola). Evitarlo exige un lanzador sin
+  consola; queda para la fase de paquetes.
+
+### 7.5 Interfaz
+
+Mínima y con los mismos componentes: en «Nueva copia», un botón
+«Programar…» (solo para copias, no para mover) abre en línea la hora y
+«Cada día / De lunes a viernes / Fines de semana»; en Ajustes, una sección
+nueva «Copias programadas» con la lista, «Ejecutar ahora» y «Quitar».
+La lista se lee del JSON con `copyza-programar`; añadir, quitar y ejecutar
+lanzan el `copyza` que acompaña a la aplicación (como los equipos de la
+Fase 5), porque es ese programa el que queda registrado en el sistema. El
+espejo no está en la ventana, así que el diálogo de la lista de borrados
+tampoco: en la CLI la lista se enseña siempre antes de confirmar.
+
+## 8. Copia en el servidor de un NAS
+
+Cuando origen y destino están en el mismo servidor de red, la copia del
+sistema (`copy_file_range`, `CopyFile2`, `copyfile`) le pide al servidor
+que copie él (NFS 4.2 `COPY`, SMB2/3 `FSCTL_SRV_COPYCHUNK`): los datos no
+viajan por la red dos veces.
+
+- `Backend::copia_en_servidor(origen, destino) -> Soporte` (por defecto
+  `No`), que `BackendBloqueante` responde con `copyza_io::copia_en_servidor`:
+  solo si los dos volúmenes son de red y del mismo tipo (NFS/NFS o
+  SMB/SMB).
+  - **Linux**: se busca el montaje en `/proc/self/mountinfo` por
+    `major:minor` del `st_dev` (con caché). NFS solo con `vers=4.2` (la 4.0
+    y 4.1 no tienen `COPY`; `copy_file_range` copiaría por el cliente);
+    `cifs`/`smb3` salvo `vers=1.0`. FUSE (sshfs, rclone) no cuenta.
+  - **Windows**: `CopyFile2` ya hace copychunk y ODX; se detecta SMB con
+    `FileRemoteProtocolInfo` (`WNNC_NET_SMB`), y el tipo del volumen pasa a
+    ser SMB.
+  - **macOS**: `copyfile` en SMB hace copia en el servidor si el servidor
+    la ofrece; se responde «probar» (sin comprobar en un Mac con NAS).
+- El planificador, en `auto`, prueba primero clonar y luego, si el backend
+  dice que el servidor copia, pide `EnNucleo` aunque haya que verificar,
+  con el motivo nuevo `MotivoEstrategia::CopiaEnServidor` (sale en
+  `--detalle` y en `--json`). La verificación no cambia: se relee el destino
+  entero y se compara con el hash del origen.
+- Si el backend degrada (devolvió flujo), se anota la pareja de volúmenes
+  (`no_en_servidor`) y no se vuelve a pedir. Como el planificador va por
+  delante de los ejecutores, la memoria vale para lo que se planifica
+  después.
+- Prueba: `copia_en_servidor.rs` en copyza-core (backend de pega) y, en
+  `prueba-rama.yml`, un Samba dentro del runner de Linux montado con
+  `vers=3.1.1` y `tests/smb.rs` de la CLI (`COPYZA_PRUEBA_SMB`), que copia
+  dentro del recurso, exige el motivo `copia_en_servidor` y compara el
+  destino.
+
+Lo que no se hace: ofrecerlo por el agente remoto de la Fase 5 (allí origen
+y destino ya están en el mismo equipo y el agente usa el mismo motor, así
+que llega solo si ese equipo monta el NAS).
+
+## 9. NVMe copy offload
+
+Estado (diciembre de 2026): **no está en el núcleo**. La serie «Block
+storage copy offloading» (`REQ_OP_COPY` en el bloque, NVMe, nvmet,
+device-mapper y null_blk) se volvió a mandar en abril de 2026 y en mayo
+seguía en revisión con fallos de blktests; el núcleo de este equipo (7.3)
+no tiene `queue/copy_max_bytes` en sysfs. Cuando entre, llegará por
+`copy_file_range` dentro de un mismo sistema de ficheros, que es justo la
+copia del sistema (`EnNucleo`) que el planificador ya pide cuando no se
+puede clonar y no hay que verificar con flujo propio. Faltará entonces:
+leer `queue/copy_max_bytes` para saber si el disco lo ofrece, medirlo en
+`docs/benchmarks/protocolo.md` y, si compensa, pedirlo también con
+verificación (como la copia en el servidor de §8). No se deja código de
+detección muerto: sin el núcleo no hay forma de probarlo.
+
+## 10. Destinos en la nube (`copyza cp ORIGEN s3://cubo/prefijo`)
+
+Crate nuevo `copyza-nube`. No es un sistema de ficheros ni pasa por el
+motor: es un destino propio con su propia garantía.
+
+- **Rutas**: `s3://cubo/prefijo/` (o varios orígenes) sube dentro
+  (`prefijo/Fotos/…`); `s3://cubo/clave` con un solo fichero lo sube con
+  ese nombre. Los enlaces simbólicos y las entradas especiales no se suben
+  (se avisa); los nombres que no son UTF-8 dan error (las claves lo son).
+- **Credenciales** como las herramientas de AWS: `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_PROFILE`/`--perfil` con
+  `~/.aws/credentials` y `~/.aws/config`, región de `AWS_REGION`/`--region`
+  o el perfil (R2: `auto`), servidor de `AWS_ENDPOINT_URL(_S3)`/`--servidor`
+  (con servidor propio, estilo ruta; con AWS, estilo de host salvo cubos con
+  puntos). El secreto va en un tipo `Secreto` cuyo `Debug` y `Display` son
+  `***` y no sale en errores, eventos, diario ni historial (hay tests que lo
+  buscan en todo eso).
+- **Integridad**: cada petición va firmada con SigV4 incluyendo el SHA-256
+  del cuerpo (el servidor rechaza un cuerpo distinto); cada objeto y parte
+  lleva `x-amz-checksum-sha256`; al acabar, `HEAD` con
+  `x-amz-checksum-mode: ENABLED` y se compara con lo calculado al leer el
+  origen (el compuesto `sha256(sha256(p1)‖…‖sha256(pN))-N` en uno por
+  partes). Si el servidor no guarda sumas, se comprueba el tamaño y se dice
+  en el resumen. Si el origen cambia durante la subida (tamaño o fecha), la
+  subida se cancela y es un error.
+- **Sin sobrescribir**: lo que ya existe se salta (código 5) salvo con
+  `--si-existe reemplazar`, y además cada `PUT` y cada
+  `CompleteMultipartUpload` lleva `If-None-Match: *`, así que si otro lo
+  crea a la vez el servidor lo impide. `mas-nuevo` y `ambos` no tienen
+  sentido aquí y se rechazan, igual que `mv`, `--simular`, `--manifiesto`,
+  `--limite` y `--rescate`.
+- **Por partes y reanudable**: hasta `--tam-parte` (16 MiB; mínimo 5 MiB,
+  el de S3) un `PUT`; si no, subida por partes (como mucho 10 000; si no
+  caben, partes más grandes). Cada parte confirmada se anota en un diario
+  redb (`<diarios>/nube/<id>.redb`, id = hash de orígenes, destino y
+  servidor) con durabilidad inmediata. Volver a lanzar la misma orden
+  pregunta al servidor qué partes tiene (`ListParts`), sube solo las que
+  faltan y termina; si la subida caducó (`NoSuchUpload`), empieza de nuevo;
+  si se completó justo antes de un corte, lo reconoce por la suma. Lo ya
+  subido y sin cambios no se vuelve a subir.
+- Errores de red y respuestas 5xx o 429 se reintentan con espera creciente
+  (firmando de nuevo cada intento).
+- **Ctrl+C**: corta el proceso; como cada parte está anotada, se reanuda
+  con la misma orden. La subida a medias queda en el servidor hasta que se
+  reanude o la borre una regla de ciclo de vida.
+
+**Dependencias (decisión)**: ureq 3 (HTTP síncrono, sin tokio, con rustls y
+ring, el mismo proveedor que copyza-net, y las raíces de `webpki-roots`;
+`AWS_CA_BUNDLE` añade las de un servidor propio) y la firma SigV4 propia
+(~200 líneas, con los vectores de la documentación de AWS como tests). El
+SDK de AWS arrastra tokio, hyper y aws-lc-rs (CMake y un compilador de C) y
+varios cientos de crates; reqwest, tokio y hyper; rusty-s3 y similares
+ahorran la firma pero no el resto. Con ureq entran 4 crates nuevos
+(`ureq`, `ureq-proto`, `utf8-zero`, `webpki-roots`), todos con licencias
+admitidas por `deny.toml`.
+
+**Pruebas**: un S3 de pega en un hilo (`copyza-nube/tests/comun`) que
+**comprueba la firma** recalculándola, el SHA-256 del cuerpo y las sumas
+como S3, con fallos inyectables (una parte que da 500, subidas que
+caducan, 403, servidor sin sumas): subida entera y por partes, reanudación
+por la parte que falta, origen cambiado, objetos que existen, enlaces y
+credenciales que no salen. En `prueba-rama.yml`, un MinIO dentro del
+runner de Linux (`COPYZA_PRUEBA_S3`) con la CLI de verdad. Nunca cuentas
+reales; R2 y S3 de verdad van al protocolo manual.
+
+Lo que no hace aún: descargar de la nube (`s3://` como origen), la nube en
+la ventana, el historial de las subidas (no pasan por el motor) y subir
+varias partes a la vez (una conexión; la memoria es una parte).

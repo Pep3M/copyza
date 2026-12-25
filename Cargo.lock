@@ -1019,6 +1019,7 @@ version = "0.9.0-beta.1"
 dependencies = [
  "copyza-core",
  "copyza-io",
+ "copyza-programar",
  "copyza-shell",
  "copyza-version",
  "copyza-vista",
