@@ -148,10 +148,10 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Registros de recuperación opcionales (estilo PAR2).
 - [x] Modo disco dañado para rescatar lo legible con bloques decrecientes.
 - [x] Modo espejo o sincronización con vista previa obligatoria de borrados.
-- [ ] Copias programadas.
-- [ ] Server-side copy en NAS cuando el sistema no lo use.
-- [ ] NVMe copy offload cuando esté en el kernel.
-- [ ] Destinos en la nube (S3, R2…).
+- [x] Copias programadas.
+- [x] Server-side copy en NAS cuando el sistema no lo use.
+- [ ] NVMe copy offload cuando esté en el kernel. A diciembre de 2026 no está en el núcleo (REQ_OP_COPY sigue en revisión); llegará por `copy_file_range`, que el motor ya usa ([fase8](diseno/fase8.md) §9).
+- [x] Destinos en la nube (S3, R2…).
 
 ## 4. Riesgos
 
