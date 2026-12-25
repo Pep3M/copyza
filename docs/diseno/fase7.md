@@ -158,7 +158,7 @@ Viene con Windows 10 1803+, macOS y cualquier Linux. *Por qué no `ureq` o `reqw
 
 ## 7. Flujo de release
 
-`release.yml`, al empujar una etiqueta `v*` (o a mano, en modo prueba):
+`release.yml`, al empujar una etiqueta `v*` o, en modo prueba, a mano (`workflow_dispatch`, que GitHub solo ofrece cuando el flujo ya está en `main`) o empujando a una rama `prueba-release/<algo>` (`git push origin HEAD:prueba-release/x`; así se probó desde `fase7`, y ningún otro flujo corre en esas ramas):
 
 1. **preparar**: versión de la etiqueta, que tiene que coincidir con `Cargo.toml`; desde una rama, siempre modo prueba.
 2. **linux** (x86_64 y aarch64, Ubuntu 22.04), **windows** (x86_64 y aarch64), **macos** (universal), **flatpak** (x86_64): compilan con el perfil `distribucion`, firman si hay secretos, empaquetan y **prueban el paquete**: instalar el `.deb` y quitarlo, el `.rpm` por dentro, el AppImage arrancando, el MSI instalando, integrando y desinstalando limpio, el DMG con sus dos arquitecturas y soltar sobre el icono, y el Flatpak instalado y arrancando su CLI.
