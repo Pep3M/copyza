@@ -17,10 +17,15 @@ use copyza_programar::{
     SalidaOrden, TareaProgramada, Trabajo, quitar, registrar,
 };
 
+/// Una orden anotada: programa, argumentos y lo que se le pasó por la entrada.
+type Anotada = (String, Vec<String>, Option<String>);
+/// Lo que responde cada orden.
+type Responder = Box<dyn Fn(&str, &[String]) -> io::Result<SalidaOrden>>;
+
 /// Anota cada orden y responde según `responder`.
 struct Falsas {
-    anotadas: RefCell<Vec<(String, Vec<String>, Option<String>)>>,
-    responder: Box<dyn Fn(&str, &[String]) -> io::Result<SalidaOrden>>,
+    anotadas: RefCell<Vec<Anotada>>,
+    responder: Responder,
 }
 
 impl Falsas {

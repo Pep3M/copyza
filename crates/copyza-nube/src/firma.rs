@@ -61,7 +61,7 @@ pub fn desde_base64(t: &str) -> Option<Vec<u8>> {
         }))
     };
     let t = t.trim().as_bytes();
-    if t.len() % 4 != 0 {
+    if !t.len().is_multiple_of(4) {
         return None;
     }
     let mut r = Vec::with_capacity(t.len() / 4 * 3);

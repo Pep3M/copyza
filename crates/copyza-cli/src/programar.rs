@@ -33,7 +33,7 @@ enum Accion {
     /// Guarda una copia (o un espejo) y la registra en el programador del sistema
     #[command(
         name = "añadir",
-        visible_alias = "anadir",
+        visible_aliases = ["anadir", "add"],
         override_usage = "copyza programar añadir (--hora HH:MM [--dias DÍAS] | --cada-horas N) [OPCIONES] cp [OPCIONES DE cp] ORIGEN... DESTINO\n       copyza programar añadir (--hora HH:MM [--dias DÍAS] | --cada-horas N) [--confirmar-borrados] espejo [--comparar] ORIGEN DESTINO",
         after_help = "Ejemplos:\n  copyza programar añadir --hora 03:00 cp --si-existe mas-nuevo ~/Fotos /media/usb/\n  copyza programar añadir --hora 22:30 --dias lun,jue espejo ~/Trabajo /media/copia/Trabajo\n  copyza programar añadir --cada-horas 6 --confirmar-borrados espejo ~/Notas /mnt/nas/Notas\n  copyza programar añadir --hora 02:00 cp ~/Documentos s3://mi-cubo/documentos/"
     )]
@@ -46,12 +46,14 @@ enum Accion {
         json: bool,
     },
     /// Quita una copia programada (del programador del sistema y de la lista)
+    #[command(visible_alias = "remove")]
     Quitar {
         /// Identificador (o su principio)
         #[arg(value_name = "ID")]
         id: String,
     },
     /// Ejecuta ahora una copia programada (es lo que lanza el programador)
+    #[command(visible_alias = "run")]
     Ejecutar {
         /// Identificador (o su principio)
         #[arg(value_name = "ID")]

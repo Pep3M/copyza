@@ -183,6 +183,8 @@ fn si_el_origen_cambia_se_vuelve_a_subir_entero() {
     let (i, _) = p.subir(&[&f], "s3://cubo/", false);
     assert!(i.errores.is_empty(), "{:?}", i.errores);
     assert_eq!(p.s3.objeto("cubo/g.bin"), Some(nuevo));
+    // La subida a medias de la versión anterior se canceló en el servidor.
+    assert!(p.s3.con(|e| e.subidas.is_empty()));
 }
 
 #[test]

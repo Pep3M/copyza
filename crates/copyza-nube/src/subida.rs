@@ -404,8 +404,21 @@ fn subir_fichero(
 ) -> Result<Fin, Error> {
     let (tamano, modificado) = firma_de(&p.origen)?;
     let origen = p.origen.display().to_string();
-    let anotado = diario
-        .fichero(&p.clave)?
+    let anotado = diario.fichero(&p.clave)?;
+    // Una subida a medias de otra versión del origen: se cancela en el
+    // servidor (que borra sus partes) y se empieza de nuevo.
+    if let Some(EstadoFichero {
+        estado: Estado::Subiendo { id, .. },
+        ..
+    }) = anotado
+        .as_ref()
+        .filter(|a| !(a.origen == origen && a.tamano == tamano && a.modificado_ns == modificado))
+    {
+        let _ = c.abortar(&d.cubo, &p.clave, id);
+        let _ = diario.olvidar_partes(id);
+        diario.olvidar_fichero(&p.clave)?;
+    }
+    let anotado = anotado
         .filter(|a| a.origen == origen && a.tamano == tamano && a.modificado_ns == modificado);
     let mut reanudar = None;
     match anotado.as_ref().map(|a| &a.estado) {
