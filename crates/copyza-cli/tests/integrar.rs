@@ -58,6 +58,13 @@ fn foto(raiz: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     m
 }
 
+/// `$XDG_DATA_HOME`, que en macOS es `~/Library/Application Support`.
+const DATOS: &str = if cfg!(target_os = "macos") {
+    "home/Library/Application Support"
+} else {
+    "home/.local/share"
+};
+
 const GESTORES: [&str; 12] = [
     "--gestor",
     "escritorio",
@@ -109,9 +116,8 @@ fn instalar_estado_y_quitar_dejan_todo_como_estaba() {
     ] {
         assert!(texto.contains(&format!("{g}: instalado")), "{texto}");
     }
-    let desktop =
-        std::fs::read_to_string(raiz.join("home/.local/share/applications/copyza.desktop"))
-            .expect("desktop");
+    let desktop = std::fs::read_to_string(raiz.join(DATOS).join("applications/copyza.desktop"))
+        .expect("desktop");
     // La ruta, con el escape del formato (en Windows, las `\` dobladas).
     assert!(
         desktop.lines().any(|l| l.starts_with("Exec=")
