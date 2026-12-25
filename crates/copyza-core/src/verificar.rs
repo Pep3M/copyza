@@ -57,9 +57,14 @@ fn leer_manifiesto(ruta: &Path, alg: Algoritmo) -> Result<Vec<(Vec<u8>, Huella)>
                 e,
             ))
         })?;
-    copyza_hash::manifiesto::leer(&mut lector, alg)
-        .map(|v| v.into_iter().map(|e| (e.ruta, e.huella)).collect())
-        .map_err(|e| ErrorMotor::PeticionInvalida(e.to_string()))
+    let entradas = copyza_hash::manifiesto::leer(&mut lector, alg)
+        .map_err(|e| ErrorMotor::PeticionInvalida(e.to_string()))?;
+    // F8A: una ruta absoluta o con «..» haría leer fuera de la carpeta.
+    for e in &entradas {
+        crate::integridad::ruta_segura(&e.ruta, ruta)
+            .map_err(|e| ErrorMotor::PeticionInvalida(e.to_string()))?;
+    }
+    Ok(entradas.into_iter().map(|e| (e.ruta, e.huella)).collect())
 }
 
 pub(crate) fn lanzar(piezas: Piezas, p: PeticionVerificacion) -> Result<Tarea, ErrorMotor> {

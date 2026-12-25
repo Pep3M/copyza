@@ -31,6 +31,9 @@ mod evento;
 mod hilo_diario;
 pub mod historial;
 mod informe;
+// --- F8A: integridad avanzada (docs/diseno/fase8.md) ---
+pub mod integridad;
+// --- fin F8A ---
 mod lectura;
 mod limitador;
 mod limitante;

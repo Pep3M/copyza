@@ -14,6 +14,7 @@ Cada caso dice qué preparar, qué ejecutar, cuánto tarda y qué devolver. Se p
 | [6](#6-línea-base-de-la-fase-0-windows-y-macos) | Windows y macOS | Línea base con Robocopy, FastCopy, TeraCopy, Explorador y Finder | 1-2 h por máquina |
 | [7](#7-interfaz-fase-3-pruebas-a-mano) | Linux, Windows y macOS (una memoria USB) | La interfaz: arranque, memoria, bandeja, notificaciones, al terminar, soltar, diálogos, favoritos, lector de pantalla y «reducir movimiento» | 1-1,5 h por máquina |
 | [8](#8-integración-con-el-sistema-fase-4-pruebas-a-mano) | Linux (con Nautilus, Dolphin, Thunar o Nemo), Windows y macOS | Menús de los exploradores, Ctrl+V del Explorador, soltar sobre el icono y desinstalación limpia | 30-45 min por máquina |
+| [9](#9-integridad-avanzada-fase-8-pruebas-a-mano) | Linux, Windows y macOS (una memoria USB; para F3, un disco con sectores dañados o `dm-error`) | Manifiestos con b3sum/sha256sum, reparar, rescate de un disco dañado y espejo (disco desmontado, mayúsculas, volúmenes y enlaces) | 45-60 min por máquina |
 
 ## 0. Preparación (una vez por máquina)
 
@@ -492,3 +493,47 @@ Lo de [diseno/fase4](../diseno/fase4.md) que la CI no puede ver: que los menús 
 4. Windows: el menú del Explorador ya no tiene las entradas, Ctrl+V es el del Explorador y en `regedit`, `HKCU\Software\Classes\AllFilesystemObjects\shell`, `HKCU\Software\Copyza` y el valor `CopyzaPegado` de `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` ya no tienen nada de Copyza.
 5. macOS: `~/Library/Services` ya no tiene los tres `.workflow`.
 
+
+## 9. Integridad avanzada (Fase 8): pruebas a mano
+
+Lo que los tests no pueden hacer en la CI: discos que fallan de verdad,
+sistemas de ficheros que no distinguen mayúsculas, volúmenes montados dentro
+del destino y el caso del disco desmontado. Diseño en
+[diseno/fase8](../diseno/fase8.md). **Antes de cada prueba con datos
+propios, copia de seguridad.** Todo con `--diarios` en una carpeta de pruebas.
+
+### F1. Manifiesto compatible con b3sum y sha256sum
+
+1. `copyza manifiesto CARPETA -o /tmp/m.blake3` y `copyza manifiesto CARPETA -o /tmp/m.sha256`.
+2. Desde CARPETA: `b3sum --check /tmp/m.blake3` y `sha256sum -c /tmp/m.sha256` (en macOS, `shasum -a 256 -c`; en Windows, comparar con `Get-FileHash` dos o tres ficheros): todo «OK», también con nombres con espacios, acentos y emojis.
+3. Añadir un fichero y cambiar otro: `copyza verificar --manifiesto /tmp/m.blake3 CARPETA` da el distinto como error y el nuevo como sobrante (código 1).
+
+### F2. Reparar con el registro de recuperación
+
+1. `copyza manifiesto --recuperacion 10 CARPETA -o CARPETA/../m.blake3` (CARPETA con unos cientos de MB, de una copia de prueba).
+2. Estropear a mano un fichero grande (por ejemplo, `dd if=/dev/urandom of=FICHERO bs=4096 count=2 seek=100 conv=notrunc`), borrar uno pequeño y truncar otro.
+3. `copyza reparar --comprobar CARPETA --manifiesto ../m.blake3`: los tres «reparable»; no cambia nada.
+4. `copyza reparar CARPETA --manifiesto ../m.blake3`: los tres «reparado» y `b3sum --check` da todo «OK».
+5. Estropear más de lo que cubre el 10 % (todo un fichero de varios MB): «SIN REPARAR» y el fichero sigue exactamente como estaba (comparar su `b3sum` antes y después).
+
+### F3. Disco dañado (`--rescate`)
+
+Con un disco o una memoria USB que dé errores de lectura de verdad (o, en
+Linux, un dispositivo `dm-flakey`/`dm-error` sobre un fichero imagen; nunca
+sobre un disco con datos):
+
+1. `copyza cp --rescate ORIGEN DESTINO/`: avanza aunque haya errores, no se cuelga más de lo que tarde el núcleo en dar por perdido cada sector, y al final dice cuántos bytes se perdieron y en qué ficheros.
+2. `DESTINO/copyza-rescate.mapa` tiene los rangos con `-`; los ficheros sin errores coinciden (`b3sum`) con los de una copia anterior buena.
+3. Repetir el rescate sobre el mismo DESTINO: no sobrescribe nada («saltado: el destino ya existe»).
+4. Desconectar la memoria a mitad: el rescate termina con errores, sin colgarse, y lo ya escrito en DESTINO sigue ahí.
+
+### F4. Espejo: vista previa, confirmaciones y cuarentena
+
+1. `copyza espejo ORIGEN DESTINO` con algo nuevo, algo cambiado y algo que sobra en DESTINO: muestra el plan, no cambia nada (comparar `ls -laR` antes y después).
+2. `--aplicar` sin `--confirmar-borrados`: se niega y no cambia nada. `--aplicar --confirmar-borrados`: lo que sobraba está en `DESTINO/.copyza-cuarentena/<fecha>/` con su ruta, intacto. Moverlo de vuelta deshace.
+3. **Disco desmontado**: con ORIGEN en una memoria USB, expulsarla y lanzar `copyza espejo --aplicar --confirmar-borrados --borrado-masivo ORIGEN DESTINO` (el punto de montaje queda vacío o no existe): se niega y DESTINO queda igual.
+4. Dejar en ORIGEN solo un tercio de los ficheros: sin `--borrado-masivo` se niega diciendo el porcentaje.
+5. **Mayúsculas** (Windows, macOS con APFS normal, o una memoria FAT/exFAT en Linux): `Foto.jpg` en ORIGEN y `foto.jpg` en DESTINO. Tras aplicar, DESTINO tiene `Foto.jpg` con el contenido del origen y `foto.jpg` está en la cuarentena; no se pierde ninguno.
+6. **Volumen dentro del destino**: montar una memoria en una carpeta de DESTINO que no esté en ORIGEN (Linux: `mount --bind` o un montaje de verdad). Al aplicar, esa carpeta sale como «no se movió» (otro volumen o punto de montaje ocupado) y su contenido sigue ahí.
+7. **Enlaces**: un enlace simbólico (o una unión en Windows: `mklink /J`) en DESTINO que apunta a una carpeta con datos fuera: al aplicar se mueve el enlace a la cuarentena y la carpeta de fuera queda intacta.
+8. Destino en FAT32 o exFAT (fechas de 2 en 2 s): tras un `--aplicar`, otro `copyza espejo` dice «Nada que hacer» (no vuelve a copiar todo).

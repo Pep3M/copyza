@@ -9,6 +9,9 @@
 mod formato;
 mod historial;
 mod integrar;
+// --- F8A ---
+mod integridad;
+// --- fin F8A ---
 mod manifiesto;
 mod remoto;
 mod salida;
@@ -136,12 +139,15 @@ enum OrdenCli {
     Mv(ArgsCopia),
     /// Verifica una copia contra el origen o contra un manifiesto
     #[command(
+        visible_alias = "verificar",
         help_template = PLANTILLA,
         override_usage = "copyza verify [OPCIONES] ORIGEN DESTINO\n       copyza verify [OPCIONES] --manifiesto FICHERO CARPETA",
         long_about = "Verifica sin copiar nada, releyendo los ficheros sin caché.\n\n\
                       copyza verify ORIGEN DESTINO          compara los hashes de los dos lados\n\
                       copyza verify --manifiesto M CARPETA  compara CARPETA con el manifiesto M\n\n\
-                      Cada fichero distinto o ausente es un error y el código de salida es 1."
+                      Cada fichero distinto o ausente es un error y el código de salida es 1. \
+                      Con --manifiesto, los ficheros de CARPETA que no están en él se \
+                      listan como sobrantes (aviso, código 5)."
     )]
     Verify(ArgsVerificar),
     /// Reanuda una tarea cancelada o interrumpida
@@ -189,6 +195,44 @@ enum OrdenCli {
                       como rsync. No hace falta lanzarlo a mano."
     )]
     Agent(remoto::ArgsAgente),
+    // --- F8A: integridad avanzada (docs/diseno/fase8.md) ---
+    /// Escribe el manifiesto de una carpeta (y, si se pide, su registro de recuperación)
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza manifiesto [OPCIONES] CARPETA -o FICHERO",
+        long_about = "Escribe el manifiesto de hashes de CARPETA en el formato de b3sum o \
+                      sha256sum (rutas relativas a CARPETA), que se comprueba con \
+                      «copyza verificar --manifiesto FICHERO CARPETA» o con b3sum --check.\n\n\
+                      Con --recuperacion PCT escribe también FICHERO.copyza-rec con un PCT % \
+                      de paridad Reed-Solomon para reparar bloques dañados con «copyza reparar».",
+        after_help = "Ejemplos:\n  copyza manifiesto Fotos -o fotos.blake3\n  copyza manifiesto --recuperacion 10 /media/usb/Fotos -o /media/usb/fotos.sha256"
+    )]
+    Manifiesto(integridad::ArgsManifiesto),
+    /// Repara bloques dañados con el registro de recuperación de un manifiesto
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza reparar [OPCIONES] CARPETA --manifiesto FICHERO",
+        long_about = "Comprueba CARPETA bloque a bloque contra el registro de recuperación \
+                      (FICHERO.copyza-rec) y reconstruye lo dañado o lo que falta. Cada \
+                      fichero se repara en un temporal y solo sustituye al dañado si su huella \
+                      entera coincide: reparar nunca empeora un fichero.",
+        after_help = "Ejemplos:\n  copyza reparar --comprobar Fotos --manifiesto fotos.blake3\n  copyza reparar Fotos --manifiesto fotos.blake3"
+    )]
+    Reparar(integridad::ArgsReparar),
+    /// Deja DESTINO igual que ORIGEN, con vista previa obligatoria de los borrados
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza espejo [OPCIONES] ORIGEN DESTINO",
+        long_about = "Calcula qué copiar, qué actualizar y qué borrar en DESTINO para que quede \
+                      igual que ORIGEN. Sin --aplicar solo muestra el plan.\n\n\
+                      Lo que se borra no se borra: se mueve a DESTINO/.copyza-cuarentena/<fecha>. \
+                      Borrar exige --confirmar-borrados y, si es más del 50 % del destino, \
+                      también --borrado-masivo. Con el origen vacío o inexistente (¿desmontado?) \
+                      no se hace nada.",
+        after_help = "Ejemplos:\n  copyza espejo Fotos /media/usb/Fotos\n  copyza espejo --aplicar --confirmar-borrados Fotos /media/usb/Fotos\n  copyza espejo --aplicar --sin-borrar Fotos /media/usb/Fotos"
+    )]
+    Espejo(integridad::ArgsEspejo),
+    // --- fin F8A ---
 }
 
 /// Qué hacer si el destino ya existe y es distinto.
@@ -437,6 +481,11 @@ struct ArgsCopia {
     #[command(flatten)]
     cola: ArgsCola,
     // --- fin R1 ---
+
+    // --- F8A: modo disco dañado ---
+    #[command(flatten)]
+    rescate: integridad::ArgsRescate,
+    // --- fin F8A ---
 }
 
 /// Opciones avanzadas de copia: sobre todo para medir y comparar. Sin ellas,
@@ -567,7 +616,7 @@ fn main() -> ExitCode {
 
 /// Ruta absoluta (sin resolver enlaces) para que las sugerencias y el diario
 /// sirvan desde cualquier carpeta.
-fn absoluta(p: Option<PathBuf>) -> Option<PathBuf> {
+pub(crate) fn absoluta(p: Option<PathBuf>) -> Option<PathBuf> {
     p.map(|p| std::path::absolute(&p).unwrap_or(p))
 }
 
@@ -603,6 +652,11 @@ fn principal() -> u8 {
         OrdenCli::Historial(a) => historial::ejecutar(a),
         OrdenCli::Integrar(a) => integrar::ejecutar(a),
         OrdenCli::Agent(a) => remoto::agente(a),
+        // --- F8A ---
+        OrdenCli::Manifiesto(a) => integridad::manifiesto(a),
+        OrdenCli::Reparar(a) => integridad::reparar(a),
+        OrdenCli::Espejo(a) => integridad::espejo(a),
+        // --- fin F8A ---
     }
 }
 
@@ -682,7 +736,7 @@ fn uso_de(e: &clap::Error) -> String {
     }
 }
 
-fn error_uso(mensaje: &str) -> u8 {
+pub(crate) fn error_uso(mensaje: &str) -> u8 {
     salida::error_general(mensaje);
     codigos::USO
 }
@@ -699,6 +753,11 @@ fn acaba_en_separador(p: &Path) -> bool {
 fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
     a.diarios = absoluta(a.diarios.take());
     if remoto::hay_remoto(&a.rutas) {
+        // --- F8A ---
+        if a.rescate.rescate {
+            return error_uso("--rescate solo vale entre carpetas locales");
+        }
+        // --- fin F8A ---
         return remoto::copiar(a, operacion == Operacion::Mover);
     }
     let mut rutas = a.rutas;
@@ -713,6 +772,23 @@ fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
     } else {
         Destino::Ruta(destino)
     };
+    // --- F8A: modo disco dañado (no pasa por el motor) ---
+    if a.rescate.rescate {
+        if operacion == Operacion::Mover {
+            return error_uso(
+                "--rescate solo vale con «copyza cp»: nunca se borra un origen dañado",
+            );
+        }
+        if a.simular || a.manifiesto.is_some() {
+            return error_uso("--rescate no admite --simular ni --manifiesto");
+        }
+        let (d, carpeta) = match &destino {
+            Destino::Carpeta(d) => (d, true),
+            Destino::Ruta(d) => (d, false),
+        };
+        return integridad::rescatar(&a.rescate, &rutas, d, carpeta, a.salida.json);
+    }
+    // --- fin F8A ---
 
     let mut opciones = copyza_core::Opciones {
         verificacion: match a.verificar {
@@ -852,6 +928,12 @@ fn verificar(a: ArgsVerificar) -> u8 {
             return codigos::FALLIDA;
         }
     }
+    // --- F8A: sobrantes ---
+    let sobrantes = match &referencia {
+        Referencia::Manifiesto(m) => Some((objetivo.clone(), m.clone())),
+        Referencia::Ruta(_) => None,
+    };
+    // --- fin F8A ---
     let peticion = PeticionVerificacion {
         referencia,
         objetivo,
@@ -865,7 +947,7 @@ fn verificar(a: ArgsVerificar) -> u8 {
             return codigos::FALLIDA;
         }
     };
-    salida::ejecutar(
+    let codigo = salida::ejecutar(
         tarea,
         Ejecucion {
             orden: Orden::Verificar,
@@ -875,7 +957,20 @@ fn verificar(a: ArgsVerificar) -> u8 {
             diarios: None,
             manifiesto: None,
         },
-    )
+    );
+    // --- F8A ---
+    match sobrantes {
+        Some((carpeta, m))
+            if matches!(
+                codigo,
+                codigos::EXITO | codigos::CON_ERRORES | codigos::CON_AVISOS
+            ) =>
+        {
+            integridad::avisar_sobrantes(&carpeta, &m, algoritmo, a.salida.json, codigo)
+        }
+        _ => codigo,
+    }
+    // --- fin F8A ---
 }
 
 /// Busca el diario de una tarea: ruta de un fichero, identificador o principio

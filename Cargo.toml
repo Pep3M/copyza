@@ -52,6 +52,9 @@ rayon-core = "1.13.0"
 # La 4.19 pasa a zbus 6 y duplicaría zbus (Slint, AccessKit y keepawake usan zbus 5).
 notify-rust = "~4.18.0"
 redb = "5.0.1"
+# Registros de recuperación (Fase 8, docs/diseno/fase8.md §3): Reed-Solomon en
+# Rust puro, con SIMD detectado en tiempo de ejecución.
+reed-solomon-simd = "3.1.0"
 rfd = "0.18.0"
 rustix = { version = "1.1.6", features = ["fs"] }
 serde = { version = "1.0.230", features = ["derive"] }
