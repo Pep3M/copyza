@@ -157,6 +157,7 @@ fn absoluta(r: &str) -> String {
 
 /// La carpeta existente más cercana a `p` (ella misma, o el primer padre
 /// que exista).
+#[cfg(unix)]
 fn existente(p: &Path) -> Option<&Path> {
     p.ancestors()
         .find(|a| !a.as_os_str().is_empty() && a.exists())
