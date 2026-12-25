@@ -18,6 +18,8 @@ import { EditorPerfiles, CampoAjuste } from "perfiles.slint";
 import { SeccionEquipos, EquiposUi } from "equipos.slint";
 // --- F7: acerca de, actualizaciones e informar de un fallo ---
 import { AcercaUi } from "acerca.slint";
+// --- F8B: copias programadas ---
+import { SeccionProgramadas, ProgramadasUi } from "programadas.slint";
 
 export global AjustesUi {
     in-out property <bool> abierto: false;
@@ -357,8 +359,8 @@ export component PanelAjustes {
     accessible-label: @tr("Ajustes");
 
     // --- R7 ---
-    // F7: 8 con «Acerca de».
-    property <int> secciones: 8;
+    // F7: 8 con «Acerca de». F8B: 9 con «Copias programadas».
+    property <int> secciones: 9;
     function ir-a(n: int) {
         AjustesUi.seccion = Math.mod(n + root.secciones, root.secciones);
     }
@@ -488,6 +490,16 @@ export component PanelAjustes {
                         activa: AjustesUi.seccion == 7;
                         pulsada => { root.ir-a(7); }
                         vecina(p) => { root.ir-a(7 + p); }
+                    }
+                    // --- F8B: copias programadas (después de Acerca de, para no
+                    // cambiar los números de las demás) ---
+                    BotonSeccion {
+                        texto: @tr("Copias programadas");
+                        indice: 8;
+                        cuenta: root.secciones;
+                        activa: AjustesUi.seccion == 8;
+                        pulsada => { root.ir-a(8); ProgramadasUi.actualizar(); }
+                        vecina(p) => { root.ir-a(8 + p); }
                     }
                 }
 
@@ -872,6 +884,16 @@ export component PanelAjustes {
                                 intro: @tr("Equipos de la red de casa emparejados con este: salen como destinos en la nueva copia. Cada uno reconoce al otro por su clave; nadie más puede conectarse. El que recibe tiene que tener «copyza agent --escuchar» en marcha.");
                             }
                             SeccionEquipos { }
+                        }
+
+                        // --- F8B: copias programadas ---
+                        if AjustesUi.seccion == 8: VerticalLayout {
+                            spacing: Tema.e2;
+                            CabeceraSeccion {
+                                titulo: @tr("Copias programadas");
+                                intro: @tr("Copias que se repiten solas con el programador del sistema, aunque la ventana esté cerrada. Al terminar avisan con una notificación.");
+                            }
+                            SeccionProgramadas { }
                         }
 
                         // --- F7: acerca de, actualizaciones e informar de un fallo ---

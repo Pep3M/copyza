@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Copias programadas (fase8 §7.6): «Programar…» en la nueva copia (hora y
+// días) y la lista en los ajustes, con «Ejecutar ahora» y «Quitar». Todo
+// va por el global `ProgramadasUi`, que conecta src/programadas.rs con el
+// `copyza programar` que acompaña a la aplicación.
+
+import { Tema, Boton, BotonIcono, AvisoEnLinea, TipoAvisoUi } from "componentes/mod.slint";
+import { Ficha } from "destinos.slint";
+import { CampoAjuste } from "perfiles.slint";
+
+export struct ProgramadaUi {
+    id: string,
+    nombre: string,
+    cuando: string,
+    que: string,
+    ultima: string,
+    // La última ejecución falló o no se hizo.
+    fallo: bool,
+}
+
+export global ProgramadasUi {
+    // Hay un `copyza` junto a la aplicación (sin él no se puede programar).
+    in property <bool> disponible: false;
+    in property <[ProgramadaUi]> tareas;
+    in property <string> aviso;
+    in property <bool> aviso-es-error: false;
+    // En la nueva copia: el formulario abierto, la hora y los días
+    // (0 cada día, 1 de lunes a viernes, 2 sábado y domingo).
+    in-out property <bool> abierto: false;
+    in-out property <string> hora: "03:00";
+    in-out property <int> dias: 0;
+    callback actualizar();
+    callback programar();
+    callback ejecutar(int);
+    callback quitar(int);
+}
+
+// En la nueva copia, bajo el destino.
+export component ProgramarNueva {
+    VerticalLayout {
+        spacing: Tema.e2;
+        if !ProgramadasUi.abierto: HorizontalLayout {
+            alignment: start;
+            Boton {
+                texto: @tr("Programar…");
+                nombre: @tr("Programar esta copia para que se repita sola");
+                habilitado: ProgramadasUi.disponible;
+                pulsado => { ProgramadasUi.abierto = true; }
+            }
+        }
+        if ProgramadasUi.abierto: Rectangle {
+            border-radius: Tema.radio;
+            background: Tema.fondo;
+            border-width: 1px;
+            border-color: Tema.borde;
+            accessible-role: groupbox;
+            accessible-label: @tr("Programar la copia");
+            VerticalLayout {
+                padding: Tema.e2;
+                spacing: Tema.e2;
+                Text {
+                    text: @tr("Se repite sola aunque la ventana esté cerrada. Lo que ya existe en el destino no se toca, y si el disco de destino no está conectado no se hace nada.");
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+                HorizontalLayout {
+                    spacing: Tema.e2;
+                    Text {
+                        text: @tr("A las");
+                        color: Tema.texto;
+                        font-family: Tema.familia;
+                        font-size: Tema.texto-normal;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                    CampoAjuste {
+                        nombre: @tr("Hora (HH:MM)");
+                        indicacion: "03:00";
+                        texto <=> ProgramadasUi.hora;
+                        max-width: 96px;
+                    }
+                    FlexboxLayout {
+                        spacing: Tema.e1;
+                        horizontal-stretch: 1;
+                        Ficha {
+                            texto: @tr("Cada día");
+                            elegida: ProgramadasUi.dias == 0;
+                            pulsado => { ProgramadasUi.dias = 0; }
+                        }
+                        Ficha {
+                            texto: @tr("De lunes a viernes");
+                            elegida: ProgramadasUi.dias == 1;
+                            pulsado => { ProgramadasUi.dias = 1; }
+                        }
+                        Ficha {
+                            texto: @tr("Fines de semana");
+                            elegida: ProgramadasUi.dias == 2;
+                            pulsado => { ProgramadasUi.dias = 2; }
+                        }
+                    }
+                }
+                FlexboxLayout {
+                    spacing: Tema.e2;
+                    alignment: end;
+                    Boton {
+                        texto: @tr("Cancelar");
+                        pulsado => { ProgramadasUi.abierto = false; }
+                    }
+                    Boton {
+                        texto: @tr("Guardar programada");
+                        principal: true;
+                        pulsado => { ProgramadasUi.programar(); }
+                    }
+                }
+            }
+        }
+        if ProgramadasUi.aviso != "": AvisoEnLinea {
+            tipo: ProgramadasUi.aviso-es-error ? TipoAvisoUi.error : TipoAvisoUi.informacion;
+            texto: ProgramadasUi.aviso;
+        }
+    }
+}
+
+component FilaProgramada {
+    in property <ProgramadaUi> t;
+    callback ejecutar();
+    callback quitar();
+
+    accessible-role: list-item;
+    accessible-label: t.nombre;
+    accessible-description: t.cuando + ". " + t.que + ". " + t.ultima;
+
+    Rectangle {
+        border-radius: Tema.radio;
+        background: Tema.fondo;
+        border-width: 1px;
+        border-color: t.fallo ? Tema.error : Tema.borde;
+        HorizontalLayout {
+            padding: Tema.e2;
+            spacing: Tema.e2;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                spacing: 2px;
+                Text {
+                    text: root.t.nombre + " · " + root.t.cuando;
+                    color: Tema.texto;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-normal;
+                    overflow: elide;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    accessible-role: none;
+                }
+                Text {
+                    text: root.t.que;
+                    color: Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    overflow: elide;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    accessible-role: none;
+                }
+                if root.t.ultima != "": Text {
+                    text: root.t.ultima;
+                    color: root.t.fallo ? Tema.error : Tema.texto-secundario;
+                    font-family: Tema.familia;
+                    font-size: Tema.texto-pequeno;
+                    overflow: elide;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    accessible-role: none;
+                }
+            }
+            Boton {
+                texto: @tr("Ejecutar ahora");
+                nombre: @tr("Ejecutar ahora {}", root.t.nombre);
+                pulsado => { root.ejecutar(); }
+            }
+            BotonIcono {
+                icono: "✕";
+                nombre: @tr("Quitar la programada {}", root.t.nombre);
+                pulsado => { root.quitar(); }
+            }
+        }
+    }
+}
+
+// La sección de los ajustes.
+export component SeccionProgramadas {
+    VerticalLayout {
+        spacing: Tema.e2;
+        if !ProgramadasUi.disponible: Text {
+            text: @tr("No se encuentra el programa «copyza» junto a la aplicación: sin él no se pueden programar copias.");
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        if ProgramadasUi.disponible && ProgramadasUi.tareas.length == 0: Text {
+            text: @tr("Sin copias programadas. Se añaden desde la nueva copia, con «Programar…», o con «copyza programar añadir».");
+            color: Tema.texto-secundario;
+            font-family: Tema.familia;
+            font-size: Tema.texto-normal;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        for t[i] in ProgramadasUi.tareas: FilaProgramada {
+            t: t;
+            ejecutar => { ProgramadasUi.ejecutar(i); }
+            quitar => { ProgramadasUi.quitar(i); }
+        }
+        if ProgramadasUi.aviso != "": AvisoEnLinea {
+            tipo: ProgramadasUi.aviso-es-error ? TipoAvisoUi.error : TipoAvisoUi.informacion;
+            texto: ProgramadasUi.aviso;
+        }
+    }
+}

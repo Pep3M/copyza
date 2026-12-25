@@ -449,6 +449,8 @@ impl App {
         crate::entrada::conectar(ui, app.clone(), elegir);
         // --- Fase 5: equipos emparejados ---
         crate::equipos::conectar(ui, app.idioma());
+        // --- F8B: copias programadas ---
+        crate::programadas::conectar(ui, app.idioma());
         // --- G: bandeja, notificaciones e instancia única ---
         // (`conectar_escritorio`, aparte: los tests que no lo piden no lo tienen)
         // --- H: al terminar ---

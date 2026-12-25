@@ -14,6 +14,8 @@ copyza-core.workspace = true
 # Expulsar, suspender y apagar (paquete H).
 copyza-io = { workspace = true, features = ["escritorio"] }
 copyza-vista.workspace = true
+# Fase 8: la lista de copias programadas (el mismo programadas.json que la CLI).
+copyza-programar.workspace = true
 # Fase 7: «Acerca de», actualizaciones firmadas e «Informar de un fallo».
 copyza-version.workspace = true
 serde_json.workspace = true

@@ -31,6 +31,8 @@ pub mod conflictos;
 pub mod entrada;
 // --- Fase 5: equipos emparejados ---
 pub mod equipos;
+// --- F8B: copias programadas ---
+pub mod programadas;
 // --- G: bandeja, notificaciones, vigilia e instancia única ---
 pub mod bandeja;
 pub mod instancia;

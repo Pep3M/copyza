@@ -1583,3 +1583,74 @@ msgid "Proponer una idea"
 msgstr "Suggest an idea"
 
 #. --- fin F7 ---
+
+#. --- F8B: copias programadas ---
+#: ui/ajustes.slint ui/programadas.slint
+msgid "Copias programadas"
+msgstr "Scheduled copies"
+
+#: ui/ajustes.slint
+msgid "Copias que se repiten solas con el programador del sistema, aunque la ventana esté cerrada. Al terminar avisan con una notificación."
+msgstr "Copies that repeat on their own with the system scheduler, even with the window closed. They send a notification when they finish."
+
+#: ui/programadas.slint
+msgid "Programar…"
+msgstr "Schedule…"
+
+#: ui/programadas.slint
+msgid "Programar esta copia para que se repita sola"
+msgstr "Schedule this copy to repeat on its own"
+
+#: ui/programadas.slint
+msgid "Programar la copia"
+msgstr "Schedule the copy"
+
+#: ui/programadas.slint
+msgid "Se repite sola aunque la ventana esté cerrada. Lo que ya existe en el destino no se toca, y si el disco de destino no está conectado no se hace nada."
+msgstr "It repeats on its own even with the window closed. Whatever already exists at the destination is left alone, and if the destination disk is not connected nothing is done."
+
+#: ui/programadas.slint
+msgid "A las"
+msgstr "At"
+
+#: ui/programadas.slint
+msgid "Hora (HH:MM)"
+msgstr "Time (HH:MM)"
+
+#: ui/programadas.slint
+msgid "Cada día"
+msgstr "Every day"
+
+#: ui/programadas.slint
+msgid "De lunes a viernes"
+msgstr "Monday to Friday"
+
+#: ui/programadas.slint
+msgid "Fines de semana"
+msgstr "Weekends"
+
+#: ui/programadas.slint
+msgid "Guardar programada"
+msgstr "Save schedule"
+
+#: ui/programadas.slint
+msgid "Ejecutar ahora"
+msgstr "Run now"
+
+#: ui/programadas.slint
+msgid "Ejecutar ahora {}"
+msgstr "Run {} now"
+
+#: ui/programadas.slint
+msgid "Quitar la programada {}"
+msgstr "Remove the scheduled copy {}"
+
+#: ui/programadas.slint
+msgid "No se encuentra el programa «copyza» junto a la aplicación: sin él no se pueden programar copias."
+msgstr "The “copyza” program was not found next to the application: copies cannot be scheduled without it."
+
+#: ui/programadas.slint
+msgid "Sin copias programadas. Se añaden desde la nueva copia, con «Programar…», o con «copyza programar añadir»."
+msgstr "No scheduled copies. Add them from the new copy, with “Schedule…”, or with “copyza programar add”."
+
+#. --- fin F8B ---

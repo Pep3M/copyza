@@ -18,6 +18,8 @@ import { DestinosNueva } from "destinos.slint";
 import { ElegirPerfil, PerfilesUi } from "perfiles.slint";
 // --- Fase 5: equipos emparejados como destinos ---
 import { EquiposNueva } from "equipos.slint";
+// --- F8B: copias programadas ---
+import { ProgramarNueva } from "programadas.slint";
 
 export struct OrigenUi {
     nombre: string,
@@ -413,6 +415,9 @@ export component PanelNuevaCopia {
                 tipo: TipoAvisoUi.aviso;
                 texto: NuevaUi.aviso;
             }
+
+            // --- F8B: programar la copia (no un movimiento) ---
+            if !NuevaUi.mover: ProgramarNueva { }
 
             // --- Órdenes ---
             FlexboxLayout {
