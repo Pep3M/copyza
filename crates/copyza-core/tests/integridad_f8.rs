@@ -10,7 +10,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use copyza_core::integridad::espejo::{self, Confirmacion, MotivoBorrado, OpcionesEspejo};
+use copyza_core::integridad::espejo::{self, Confirmacion, OpcionesEspejo};
 use copyza_core::integridad::manifiesto::{self, OpcionesManifiesto};
 use copyza_core::integridad::recuperacion::{self, OpcionesReparar};
 use copyza_core::integridad::rescate::{self, FuenteRescate, OpcionesRescate, ResultadoFichero};
@@ -749,7 +749,10 @@ fn espejo_no_sigue_enlaces_del_destino_que_apuntan_fuera() {
     let plan = espejo::planificar(&o, &d, OpcionesEspejo::default()).expect("plan");
     assert_eq!(rutas(&plan.borrar), ["enlace", "sub"]);
     assert_eq!(plan.borrar[0].tipo, TipoArbol::Enlace);
-    assert_eq!(plan.borrar[1].motivo, Some(MotivoBorrado::TipoDistinto));
+    assert_eq!(
+        plan.borrar[1].motivo,
+        Some(espejo::MotivoBorrado::TipoDistinto)
+    );
     let (motor, op, mut ejecutar) = motor_y_ejecutar(&t.path().join("j"));
     let todo = Confirmacion {
         borrados: true,
