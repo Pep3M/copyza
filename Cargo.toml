@@ -80,6 +80,11 @@ serde_json = "1.0.157"
 sha2 = "0.11.3"
 sys-locale = "0.3.2"
 thiserror = "2.0.21"
+# Destinos en la nube (Fase 8, docs/diseno/fase8.md §10): cliente HTTP
+# síncrono y pequeño, con rustls (proveedor ring, el de quinn) y las raíces
+# de Mozilla. Sin aws-sdk (cientos de crates y aws-lc-rs) ni reqwest (tokio
+# y hyper para una sola conexión): la firma SigV4 es propia.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 windows-sys = { version = "0.101.0", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",

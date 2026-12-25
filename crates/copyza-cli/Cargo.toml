@@ -29,6 +29,8 @@ ctrlc.workspace = true
 copyza-shell.workspace = true
 # Fase 8: copias programadas (`copyza programar`).
 copyza-programar.workspace = true
+# Fase 8: destinos en la nube (`copyza cp ORIGEN s3://cubo/prefijo`).
+copyza-nube.workspace = true
 # Fase 7: `copyza fallo` y la verificación de firmas de `copyza distribucion`.
 copyza-version.workspace = true
 serde.workspace = true

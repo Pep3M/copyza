@@ -19,6 +19,7 @@ mod integridad;
 mod manifiesto;
 // --- F8B: copias programadas ---
 mod notificar;
+mod nube;
 mod programar;
 // --- fin F8B ---
 mod remoto;
@@ -548,6 +549,11 @@ struct ArgsCopia {
     #[command(flatten)]
     rescate: integridad::ArgsRescate,
     // --- fin F8A ---
+
+    // --- F8B: destinos en la nube ---
+    #[command(flatten)]
+    nube: nube::ArgsNube,
+    // --- fin F8B ---
 }
 
 /// Opciones avanzadas de copia: sobre todo para medir y comparar. Sin ellas,
@@ -838,6 +844,11 @@ fn acaba_en_separador(p: &Path) -> bool {
 
 fn copiar(mut a: ArgsCopia, operacion: Operacion) -> u8 {
     a.diarios = absoluta(a.diarios.take());
+    // --- F8B: s3://cubo/prefijo ---
+    if nube::es_nube(&a.rutas) {
+        return nube::copiar(a, operacion == Operacion::Mover);
+    }
+    // --- fin F8B ---
     if remoto::hay_remoto(&a.rutas) {
         // --- F8A ---
         if a.rescate.rescate {

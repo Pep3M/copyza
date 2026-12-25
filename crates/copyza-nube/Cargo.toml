@@ -1,0 +1,27 @@
+[package]
+name = "copyza-nube"
+description = "Destinos en la nube de Copyza: subida a S3 y compatibles (R2, MinIO) con firma SigV4 propia"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Diario de la subida (partes confirmadas), como el del motor.
+redb.workspace = true
+# TLS de ureq con el proveedor ring, el que ya usa copyza-net.
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
