@@ -46,6 +46,18 @@ pub fn avanzar(ms: u64) {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
 }
 
+/// Una vuelta del bucle de eventos simulado, sin avanzar el reloj:
+/// temporizadores vencidos y `changed` pendientes, como los que corre la
+/// ventana antes de pintar. Con el backend de pruebas nadie pinta, así que
+/// cada búsqueda de abajo la da antes de mirar: lo que depende de un
+/// `changed` (el tamaño y el alto del contenido de la columna y del
+/// detalle, fase3-rediseno §6) ya está al día, como en pantalla.
+pub fn asentar() {
+    // `mock_elapsed_time` con 0 ms: temporizadores vencidos, `changed` y
+    // las filas de las listas que el cambio deja a la vista.
+    avanzar(0);
+}
+
 /// Quita los repetidos: la búsqueda de Slint 1.19 puede devolver el mismo
 /// elemento varias veces cuando está dentro de un `if` o de un componente.
 /// Dos resultados son el mismo si coinciden en tipo, rol, posición y tamaño.
@@ -73,12 +85,14 @@ fn sin_repetidos(elementos: Vec<ElementHandle>) -> Vec<ElementHandle> {
 
 /// Todos los elementos con ese nombre accesible.
 pub fn todos(ventana: &VentanaPrincipal, nombre: &str) -> Vec<ElementHandle> {
+    asentar();
     sin_repetidos(ElementHandle::find_by_accessible_label(ventana, nombre).collect())
 }
 
 /// El único elemento con ese nombre y ese rol; falla con un mensaje claro si
 /// no hay ninguno o hay más de uno.
 pub fn uno(ventana: &VentanaPrincipal, nombre: &str, rol: AccessibleRole) -> ElementHandle {
+    asentar();
     let encontrados = sin_repetidos(
         ElementQuery::from_root(ventana)
             .match_descendants()
@@ -104,6 +118,7 @@ pub fn existe(ventana: &VentanaPrincipal, nombre: &str) -> bool {
 
 /// Todos los elementos con rol interactivo, para comprobar que tienen nombre.
 pub fn interactivos(ventana: &VentanaPrincipal) -> Vec<ElementHandle> {
+    asentar();
     let roles = [
         AccessibleRole::Button,
         AccessibleRole::Checkbox,
@@ -132,6 +147,7 @@ pub fn interactivos(ventana: &VentanaPrincipal) -> Vec<ElementHandle> {
 /// descendientes, y un `match_descendants()` más deja fuera a los hijos
 /// directos de la ventana (como la región viva).
 pub fn con_rol(ventana: &VentanaPrincipal) -> Vec<ElementHandle> {
+    asentar();
     let roles = [
         AccessibleRole::Button,
         AccessibleRole::Checkbox,

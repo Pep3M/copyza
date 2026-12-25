@@ -603,7 +603,17 @@ export component ColumnaCopias {
     // animaciones, así que cada entrega del puente pintaba dos fotogramas.
     // Copiado aquí por un `changed`, solo se propaga si cambia de verdad
     // (fase3-rediseno §6, CPU de la interfaz).
-    property <length> alto-lista-pedido: lista.min-height;
+    // Leído otra vez en la primera vuelta del bucle de eventos, como el del
+    // detalle (ver `montado` en DetalleCopia).
+    property <bool> montado;
+    property <length> alto-lista-pedido: root.montado ? lista.min-height : lista.min-height;
+    Timer {
+        interval: 0ms;
+        running: !root.montado;
+        triggered => {
+            root.montado = true;
+        }
+    }
     property <length> alto-lista;
     property <length> ancho-vista;
     property <length> alto-vista;
@@ -756,7 +766,20 @@ export component DetalleCopia {
     // con el mismo cortafuegos que la columna de copias (ver `alto-lista`
     // allí): el alto del detalle sale del diseño de la ventana, que también
     // se ensucia en cada tic.
-    property <length> alto-detalle-pedido: detalle.min-height;
+    // El `changed` lee el alto pedido al construirse el detalle, antes de
+    // que Slint cree lo que va dentro de un `if` (la cola, los avisos): ese
+    // primer valor se queda corto y nada lo ensucia después. `montado`
+    // cambia en la primera vuelta del bucle de eventos y obliga a leerlo
+    // otra vez, ya con todo creado.
+    property <bool> montado;
+    property <length> alto-detalle-pedido: root.montado ? detalle.min-height : detalle.min-height;
+    Timer {
+        interval: 0ms;
+        running: !root.montado;
+        triggered => {
+            root.montado = true;
+        }
+    }
     property <length> alto-detalle;
     property <length> alto-vista;
     property <length> ancho-vista;
