@@ -1042,8 +1042,11 @@ struct Recepcion<'a> {
     /// El diario estaba vacío al empezar: no hace falta consultarlo.
     diario_vacio: bool,
     /// Firmas a medio llegar (delta): trozos y bytes que suman.
-    firmas: HashMap<u64, (Vec<(u32, [u8; cdc::LONGITUD_HUELLA_TROZO])>, u64)>,
+    firmas: HashMap<u64, (Vec<TrozoFirma>, u64)>,
 }
+
+/// Un trozo de una firma: longitud y huella truncada.
+type TrozoFirma = (u32, [u8; cdc::LONGITUD_HUELLA_TROZO]);
 
 /// Lo recibido de un fichero a medias, para hacerlo duradero y anotarlo.
 struct Persistencia {
@@ -1065,11 +1068,7 @@ fn persistir_en_hilo(c: &Compartido, rx: &Receiver<Persistencia>) {
 /// Plan del delta: qué tramos del fichero nuevo salen de la versión anterior
 /// y cuáles hay que pedir. `None` si conviene pedirlo entero (la versión
 /// anterior no se puede leer o cambió más de la mitad).
-fn planear(
-    base: &Path,
-    trozos: &[(u32, [u8; cdc::LONGITUD_HUELLA_TROZO])],
-    tamano: u64,
-) -> Option<Vec<Segmento>> {
+fn planear(base: &Path, trozos: &[TrozoFirma], tamano: u64) -> Option<Vec<Segmento>> {
     let base_trozos = cdc::trocear_fichero(base).ok()?;
     let mut mapa: HashMap<([u8; cdc::LONGITUD_HUELLA_TROZO], u32), u64> =
         HashMap::with_capacity(base_trozos.len());
