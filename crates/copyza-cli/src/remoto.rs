@@ -2,9 +2,12 @@
 
 //! Copias entre equipos (Fase 5): `copyza cp ORIGEN usuario@host:/ruta`,
 //! `copyza cp usuario@host:/ruta DESTINO` y `copyza agent --servir`, el otro
-//! lado, que lanza SSH. Diseño en `docs/diseno/fase5.md`.
+//! lado, que lanza SSH; y con los equipos emparejados, por QUIC,
+//! `copyza cp ORIGEN copyza://equipo/ruta` contra `copyza agent --escuchar`
+//! (ver [`crate::equipos`]). Diseño en `docs/diseno/fase5.md`.
 
 use std::io::{IsTerminal, Write};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -49,6 +52,12 @@ pub struct ArgsRed {
     #[arg(long, value_name = "NIVEL", value_parser = compresion_desde_texto)]
     compresion: Option<NivelCompresion>,
 
+    /// Flujos de datos en paralelo con un equipo emparejado (copyza://), de 1 a 16.
+    /// Por defecto, 4
+    #[arg(long, value_name = "N", default_value_t = 4, hide_default_value = true,
+          value_parser = clap::value_parser!(u8).range(1..=16))]
+    flujos: u8,
+
     /// Pruebas y comparativas: habla con un `copyza agent --servir` lanzado aquí
     /// mismo por tuberías, sin SSH (el host de la ruta se ignora)
     #[arg(long, hide = true)]
@@ -76,7 +85,26 @@ fn compresion_desde_texto(texto: &str) -> Result<NivelCompresion, formato::Valor
 
 /// `true` si alguna ruta es de otro equipo.
 pub fn hay_remoto(rutas: &[PathBuf]) -> bool {
-    rutas.iter().any(|r| rutas::remoto(r).is_some())
+    rutas.iter().any(|r| extremo(r).is_some())
+}
+
+/// Prefijo con el que se distingue un equipo emparejado de un host de SSH
+/// en [`Remoto::destino_ssh`].
+const PREFIJO_EQUIPO: &str = copyza_net::rutas::PREFIJO_EQUIPO;
+
+/// Un extremo en otro equipo: por SSH (`usuario@host:ruta`) o emparejado
+/// (`copyza://equipo/ruta`). Para el segundo, `destino_ssh` es
+/// `copyza://equipo` (así se comparan y se identifican igual) y se guarda
+/// cómo llegar.
+fn extremo(r: &Path) -> Option<(Remoto, Option<rutas::EnEquipo>)> {
+    if let Some(e) = rutas::en_equipo(r) {
+        let remoto = Remoto {
+            destino_ssh: format!("{PREFIJO_EQUIPO}{}", e.nombre),
+            ruta: e.ruta.clone(),
+        };
+        return Some((remoto, Some(e)));
+    }
+    rutas::remoto(r).map(|x| (x, None))
 }
 
 /// Opciones del agente.
@@ -84,8 +112,25 @@ pub fn hay_remoto(rutas: &[PathBuf]) -> bool {
 #[command(next_help_heading = "Opciones")]
 pub struct ArgsAgente {
     /// Atiende una copia por la entrada y la salida estándar (lo lanza copyza por SSH)
-    #[arg(long)]
+    #[arg(long, conflicts_with = "escuchar")]
     servir: bool,
+
+    /// Atiende por QUIC a los equipos emparejados (por defecto, puerto UDP 47017)
+    #[arg(long, value_name = "PUERTO", num_args = 0..=1, default_missing_value = "")]
+    escuchar: Option<String>,
+
+    /// Con --escuchar: dirección en la que escuchar (por defecto, todas)
+    #[arg(long, value_name = "IP", requires = "escuchar")]
+    direccion: Option<IpAddr>,
+
+    /// Con --escuchar: carpeta que se comparte (se puede repetir). Por defecto,
+    /// las de equipos.json o ~/Copyza. Nada fuera de ellas se lee ni se escribe
+    #[arg(long, value_name = "CARPETA", requires = "escuchar")]
+    carpeta: Vec<PathBuf>,
+
+    /// Con --escuchar: sin anunciarse en la red por mDNS
+    #[arg(long, requires = "escuchar")]
+    sin_mdns: bool,
 
     /// Carpeta de los diarios de la red (por defecto, junto a los del motor)
     #[arg(long, value_name = "CARPETA")]
@@ -94,9 +139,27 @@ pub struct ArgsAgente {
 
 /// `copyza agent`.
 pub fn agente(a: ArgsAgente) -> u8 {
+    if let Some(p) = &a.escuchar {
+        let puerto = if p.is_empty() {
+            None
+        } else {
+            match p.parse::<u16>() {
+                Ok(n) => Some(n),
+                Err(_) => return error_uso(&format!("puerto no válido «{p}»")),
+            }
+        };
+        return crate::equipos::escuchar(crate::equipos::Escuchar {
+            puerto,
+            direccion: a.direccion,
+            carpetas: a.carpeta,
+            sin_mdns: a.sin_mdns,
+            diarios: a.diarios,
+        });
+    }
     if !a.servir {
         return error_uso(
-            "el agente lo lanza copyza por SSH en el otro equipo: copyza agent --servir",
+            "el agente lo lanza copyza por SSH en el otro equipo (copyza agent --servir) o \
+             atiende a los equipos emparejados (copyza agent --escuchar)",
         );
     }
     if std::io::stdout().is_terminal() {
@@ -177,12 +240,15 @@ pub fn copiar(a: ArgsCopia, mover: bool) -> u8 {
     let Some(destino) = rutas_cli.pop() else {
         return error_uso("faltan el origen y el destino");
     };
-    let destino_remoto = rutas::remoto(&destino);
-    let origenes_remotos: Vec<Option<Remoto>> =
-        rutas_cli.iter().map(|r| rutas::remoto(r)).collect();
+    let destino_remoto = extremo(&destino);
+    let origenes_remotos: Vec<Option<(Remoto, Option<rutas::EnEquipo>)>> =
+        rutas_cli.iter().map(|r| extremo(r)).collect();
+    // Cómo llegar a un equipo emparejado (None: por SSH).
+    let en_equipo: Option<rutas::EnEquipo>;
 
-    let (abrir, local, host, descripcion) = match destino_remoto {
-        Some(d) => {
+    let (mut abrir, local, host, descripcion) = match destino_remoto {
+        Some((d, eq)) => {
+            en_equipo = eq;
             if origenes_remotos.iter().any(Option::is_some) {
                 return error_uso(
                     "de un equipo remoto a otro no se puede: uno de los dos extremos tiene que \
@@ -192,7 +258,12 @@ pub fn copiar(a: ArgsCopia, mover: bool) -> u8 {
             let origenes: Vec<String> = rutas_cli.iter().map(|o| absoluta_texto(o)).collect();
             let id =
                 copyza_net::id_transferencia(&origenes, &format!("{}:{}", d.destino_ssh, d.ruta));
-            let dentro = rutas_cli.len() > 1 || d.ruta.ends_with('/') || d.ruta.ends_with('\\');
+            let dentro = rutas_cli.len() > 1
+                || d.ruta.ends_with('/')
+                || d.ruta.ends_with('\\')
+                // copyza://equipo/ o copyza://equipo/Carpeta: dentro de la carpeta
+                // compartida, nunca en su lugar.
+                || (en_equipo.is_some() && !d.ruta.trim_end_matches('/').contains('/'));
             let abrir = Abrir {
                 id,
                 flujos: 0,
@@ -207,16 +278,21 @@ pub fn copiar(a: ArgsCopia, mover: bool) -> u8 {
                 origenes: rutas_cli.clone(),
                 opciones: opciones_emisor(&a),
             });
-            let desc = format!("{}:{}", d.destino_ssh, d.ruta);
+            let desc = if en_equipo.is_some() {
+                format!("{}/{}", d.destino_ssh, d.ruta)
+            } else {
+                format!("{}:{}", d.destino_ssh, d.ruta)
+            };
             (abrir, local, d.destino_ssh, desc)
         }
         None => {
-            let Some(Some(primero)) = origenes_remotos.first().cloned() else {
+            let Some(Some((primero, eq))) = origenes_remotos.first().cloned() else {
                 return error_uso("ningún extremo es de otro equipo");
             };
+            en_equipo = eq;
             if origenes_remotos.iter().any(|o| {
                 o.as_ref()
-                    .is_none_or(|o| o.destino_ssh != primero.destino_ssh)
+                    .is_none_or(|(o, _)| o.destino_ssh != primero.destino_ssh)
             }) {
                 return error_uso(
                     "todos los orígenes tienen que ser del mismo equipo remoto (y ninguno de este)",
@@ -225,7 +301,7 @@ pub fn copiar(a: ArgsCopia, mover: bool) -> u8 {
             let remotas: Vec<String> = origenes_remotos
                 .iter()
                 .flatten()
-                .map(|o| o.ruta.clone())
+                .map(|(o, _)| o.ruta.clone())
                 .collect();
             let claves: Vec<String> = remotas
                 .iter()
@@ -256,7 +332,16 @@ pub fn copiar(a: ArgsCopia, mover: bool) -> u8 {
         }
     };
 
-    let mut transporte: Box<dyn Transporte> = if a.red.agente_local {
+    let mut transporte: Box<dyn Transporte> = if let Some(e) = &en_equipo {
+        abrir.flujos = a.red.flujos;
+        match crate::equipos::conectar(e) {
+            Ok(c) => Box::new(c),
+            Err(e) => {
+                fallo(&e);
+                return codigos::FALLIDA;
+            }
+        }
+    } else if a.red.agente_local {
         let exe = match std::env::current_exe() {
             Ok(e) => e,
             Err(e) => {
@@ -385,6 +470,13 @@ fn resumen(inf: &Informe, destino: &str) -> u8 {
             err,
             "  no reenviado (recibido antes del corte): {}",
             formato::bytes(inf.bytes_reanudados)
+        );
+    }
+    if inf.bytes_delta > 0 {
+        let _ = writeln!(
+            err,
+            "  no reenviado (ya estaba en la versión anterior): {}",
+            formato::bytes(inf.bytes_delta)
         );
     }
     if inf.saltados > 0 {

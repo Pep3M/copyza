@@ -114,7 +114,7 @@ pub struct Remoto {
 /// es una letra de unidad (`C:\…`).
 pub fn remoto(ruta: &Path) -> Option<Remoto> {
     let texto = ruta.to_str()?;
-    if ruta.exists() {
+    if ruta.exists() || texto.starts_with(PREFIJO_EQUIPO) {
         return None;
     }
     let (host, resto) = if let Some(abre) = texto.find('[') {
@@ -150,9 +150,65 @@ pub fn remoto(ruta: &Path) -> Option<Remoto> {
     })
 }
 
+/// Prefijo de las rutas de los equipos emparejados.
+pub const PREFIJO_EQUIPO: &str = "copyza://";
+
+/// Una ruta en un equipo emparejado: `copyza://equipo/ruta`, o
+/// `copyza://equipo@ip:puerto/ruta` para no depender del descubrimiento.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnEquipo {
+    /// Nombre del equipo, como se emparejó.
+    pub nombre: String,
+    /// Dirección explícita (`ip:puerto`, `[ipv6]:puerto` o `ip`).
+    pub direccion: Option<String>,
+    /// Ruta dentro de sus carpetas compartidas («Carpeta/sub/…»; vacía: la
+    /// primera carpeta).
+    pub ruta: String,
+}
+
+/// Interpreta `copyza://equipo[@dirección]/ruta`.
+pub fn en_equipo(ruta: &Path) -> Option<EnEquipo> {
+    let texto = ruta.to_str()?.strip_prefix(PREFIJO_EQUIPO)?;
+    let (equipo, resto) = match texto.find('/') {
+        Some(i) => (&texto[..i], &texto[i + 1..]),
+        None => (texto, ""),
+    };
+    let (nombre, direccion) = match equipo.split_once('@') {
+        Some((n, d)) => (n, Some(d.to_owned())),
+        None => (equipo, None),
+    };
+    if nombre.is_empty() || direccion.as_deref() == Some("") {
+        return None;
+    }
+    Some(EnEquipo {
+        nombre: nombre.to_owned(),
+        direccion,
+        ruta: resto.to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rutas_de_equipos() {
+        assert_eq!(
+            en_equipo(Path::new("copyza://sobremesa/Copyza/fotos/")),
+            Some(EnEquipo {
+                nombre: "sobremesa".into(),
+                direccion: None,
+                ruta: "Copyza/fotos/".into()
+            })
+        );
+        let e = en_equipo(Path::new("copyza://portatil@127.0.0.1:47017")).unwrap();
+        assert_eq!(e.direccion.as_deref(), Some("127.0.0.1:47017"));
+        assert_eq!(e.ruta, "");
+        assert!(en_equipo(Path::new("copyza:///x")).is_none());
+        assert!(en_equipo(Path::new("equipo:/x")).is_none());
+        // No es una ruta de SSH.
+        assert!(remoto(Path::new("copyza://sobremesa/x")).is_none());
+    }
 
     #[test]
     fn rutas_seguras() {

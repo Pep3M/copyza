@@ -6,6 +6,7 @@
 //! `--json`, stdout lleva solo los eventos del motor, uno por línea (JSON
 //! Lines, `copyza_core::VERSION_EVENTOS`).
 
+mod equipos;
 mod formato;
 mod historial;
 mod integrar;
@@ -188,11 +189,14 @@ enum OrdenCli {
     /// Agente para las copias entre equipos (lo lanza copyza por SSH)
     #[command(
         help_template = PLANTILLA,
-        override_usage = "copyza agent --servir",
+        override_usage = "copyza agent --servir | --escuchar [PUERTO]",
         long_about = "El otro lado de una copia entre equipos. «copyza cp Fotos \
                       usuario@host:/ruta» lo lanza en el otro equipo con «ssh usuario@host \
                       copyza agent --servir» y le habla por la entrada y la salida estándar, \
-                      como rsync. No hace falta lanzarlo a mano."
+                      como rsync. No hace falta lanzarlo a mano.\n\n«copyza agent --escuchar» \
+                      atiende por QUIC a los equipos emparejados (copyza equipos), con \
+                      cifrado y solo dentro de las carpetas compartidas: «copyza cp Fotos \
+                      copyza://equipo/» desde el otro."
     )]
     Agent(remoto::ArgsAgente),
     // --- F8A: integridad avanzada (docs/diseno/fase8.md) ---
@@ -233,6 +237,21 @@ enum OrdenCli {
     )]
     Espejo(integridad::ArgsEspejo),
     // --- fin F8A ---
+    /// Equipos emparejados para copiar sin SSH (copyza://equipo/ruta)
+    #[command(
+        help_template = PLANTILLA,
+        override_usage = "copyza equipos [lista|emparejar|olvidar] [OPCIONES]",
+        subcommand_help_heading = "Acciones",
+        subcommand_value_name = "ACCIÓN",
+        long_about = "Empareja este equipo con otro de la red de casa: uno espera \
+                      («copyza equipos emparejar --esperar»), el otro lo inicia («copyza \
+                      equipos emparejar») y los dos enseñan un código de 6 cifras que hay \
+                      que comprobar que es el mismo. Desde entonces cada uno reconoce al \
+                      otro por su clave y nadie más puede conectarse. En el que recibe, \
+                      «copyza agent --escuchar» atiende las copias.",
+        after_help = "Ejemplos:\n  copyza equipos\n  copyza equipos emparejar --esperar\n  copyza equipos emparejar\n  copyza equipos emparejar 192.168.1.20\n  copyza equipos olvidar portatil\n  copyza cp Fotos copyza://sobremesa/"
+    )]
+    Equipos(equipos::ArgsEquipos),
 }
 
 /// Qué hacer si el destino ya existe y es distinto.
@@ -657,6 +676,7 @@ fn principal() -> u8 {
         OrdenCli::Reparar(a) => integridad::reparar(a),
         OrdenCli::Espejo(a) => integridad::espejo(a),
         // --- fin F8A ---
+        OrdenCli::Equipos(a) => equipos::ejecutar(a),
     }
 }
 
