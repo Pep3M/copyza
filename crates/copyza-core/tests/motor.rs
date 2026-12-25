@@ -539,10 +539,14 @@ fn cancelar_a_mitad_y_reanudar_el_diario() {
     // Con sincronización agrupada, `ficheros_hechos` va hasta ~0,75 s por
     // detrás de lo copiado (grupo + cobertura del diario): hacen falta
     // ficheros para más de eso.
+    // El retraso por operación es alto a propósito: con 30 ms, en la CI de
+    // windows-x86_64 la copia llegó a terminar antes de que el progreso
+    // contara 3 ficheros y la cancelación llegase (salió Completada). Solo se
+    // espera hasta cancelar, así que no alarga el test.
     muchos(&o, 60);
     let mut op = opciones(&j);
     op.hilos = 2;
-    let tarea = motor_lento(30)
+    let tarea = motor_lento(120)
         .iniciar(peticion(&o, &d, op))
         .expect("inicia");
     let mando = tarea.mando();
