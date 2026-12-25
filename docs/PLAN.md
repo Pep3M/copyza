@@ -91,7 +91,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Destinos favoritos y perfiles de copia.
 - [x] Idiomas español e inglés y revisión de accesibilidad (teclado, lector de pantalla y contraste). Inglés empaquetado y con cobertura completa, idioma del sistema, región viva, contraste AA, foco y «reducir movimiento» del sistema; selector de idioma en los ajustes; queda la pasada manual con Orca, Narrador y VoiceOver ([fase3](diseno/fase3.md) §7.K).
 - [x] Medir la interfaz en Linux (arranque, memoria, CPU, fluidez, respuesta y GUI frente a CLI) y protocolo a mano para Windows y macOS ([benchmarks](benchmarks.md#interfaz-fase-3), [protocolo](benchmarks/protocolo.md) caso 7). Cumplen arranque (56-64 ms), memoria en reposo (28 MiB) y con una copia (64 MiB), CPU oculta y en reposo, respuesta y `pequenos` al 98,7 % de la CLI.
-- [ ] Metas de la interfaz que no se cumplen en Linux (2026-12-25): un fotograma por entrega (de 2,3 a 1,27 con la gráfica); CPU copiando 2,39-2,49 % en «Simple» (meta 2 %, la limita el maquetado de texto de parley), 3,68-3,78 % con gráfica (✓) y 3,98-4,08 % con gráfica y cola (en el límite); 100 copias +3,2-4,0 MiB cerrando las tarjetas (✓); `grandes` GUI/CLI 101 % (✓); quedan 10 tareas en 288 MiB (búferes del motor: presupuesto común en la Fase 6), latencia p99 de 32-36 ms y binario de 29,1 MiB (25,6 con el perfil `distribucion`; fijo de ICU, zbus y Slint). Ver [benchmarks](benchmarks.md).
+- [ ] Metas de la interfaz que no se cumplen en Linux (2026-12-25): un fotograma por entrega (de 2,3 a 1,27 con la gráfica); CPU copiando 2,39-2,49 % en «Simple» (meta 2 %, la limita el maquetado de texto de parley), 3,68-3,78 % con gráfica (✓) y 3,98-4,08 % con gráfica y cola (en el límite); 100 copias +3,2-4,0 MiB cerrando las tarjetas (✓); `grandes` GUI/CLI 101 % (✓); 10 tareas: el motor bajó de 233 a 61 MB en la Fase 6 (falta medirlo con la ventana, protocolo O4), latencia p99 de 32-36 ms y binario de 29,1 MiB (25,6 con el perfil `distribucion`; fijo de ICU, zbus y Slint). Ver [benchmarks](benchmarks.md).
 - [ ] Medir la interfaz en Windows y macOS y pasar las pruebas a mano ([protocolo](benchmarks/protocolo.md), caso 7).
 
 - [x] Bocetos del rediseño de la interfaz aprobados: pestañas Copias, Registro y Ajustes; columna de copias con detalle; cola ordenable; gráfica con ejes y cuello de botella ([fase3-rediseno](diseno/fase3-rediseno.md), [bocetos](https://claude.ai/artifact/Mb8KrSJnby1KzGBeNKajcY)).
@@ -124,15 +124,15 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Interfaz: los equipos emparejados aparecen como destinos.
 
 ### Fase 6: optimizador adaptativo (4 semanas)
-- [ ] Métricas por etapa cada 250 ms con ocupación de los buffers entre etapas.
-- [ ] Detección del cuello de botella y su exposición a la interfaz.
-- [ ] Perfiles iniciales por tipo de hardware para copias cortas.
-- [ ] Bucle de control con histéresis para hilos, bloque, nivel de zstd, tamaño de paquete y flujos.
-- [ ] Diccionarios zstd entrenados por lote para ficheros pequeños parecidos.
-- [ ] Ajuste por batería y energía.
-- [ ] Registro de decisiones con su motivo (nivel 3) y exportación JSON.
-- [ ] Validar con la comparativa que cada palanca mejora o se desactiva sola.
-- [ ] Probar el temporal sin nombre (O_TMPFILE y linkat) para pasar de unos 12 000 a 20 000 ficheros pequeños/s en Btrfs.
+- [x] Métricas por etapa cada 250 ms con ocupación de los buffers entre etapas.
+- [x] Detección del cuello de botella y su exposición a la interfaz.
+- [x] Perfiles iniciales por tipo de hardware para copias cortas.
+- [x] Bucle de control con histéresis para hilos, bloque, nivel de zstd, tamaño de paquete y flujos.
+- [x] Diccionarios zstd entrenados por lote para ficheros pequeños parecidos: medido y descartado (con paquetes de 4 MiB empeoran la compresión un 0,4-1,1 %); la capacidad queda reservada en el protocolo ([fase6](diseno/fase6.md) §11).
+- [x] Ajuste por batería y energía.
+- [x] Registro de decisiones con su motivo (nivel 3) y exportación JSON.
+- [x] Validar con la comparativa que cada palanca mejora o se desactiva sola. Probado con plantas y discos simulados; en el SSD de desarrollo los perfiles ya aciertan y cada prueba se deshace sola; la ganancia en HDD, USB o NAS queda para la prueba a mano ([protocolo](benchmarks/protocolo.md), O1).
+- [x] Probar el temporal sin nombre (O_TMPFILE y linkat) para pasar de unos 12 000 a 20 000 ficheros pequeños/s en Btrfs: probado y descartado; con los datos sincronizados antes de dar nombre (la garantía del motor) va de un 6 % mejor a un 15 % peor en Btrfs; queda la medida en `copyza-bench perfil` para ext4 y XFS (protocolo, O3).
 
 ### Fase 7: distribución y lanzamiento (3 semanas)
 - [ ] Windows: instalador MSI o MSIX, versión portable, winget y Scoop, y firma de código. MSI por usuario, zip portable y plantillas de winget y Scoop hechos y probados en release.yml; falta la firma (secretos de Azure Trusted Signing o SignPath) y MSIX.
