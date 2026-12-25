@@ -48,7 +48,10 @@ impl Backend for DiscoQueSeAtasca {
             let c = self.en_vuelo.fetch_add(1, Ordering::SeqCst) + 1;
             {
                 let _cabeza = self.cabeza.lock().unwrap_or_else(|p| p.into_inner());
-                std::thread::sleep(self.base.mul_f64(1.0 + 0.15 * (c - 1) as f64));
+                // Penalización fuerte (50 % por cada uno que espera): con 0,15 la
+                // ganancia de bajar de 8 a 4 hilos era ~40 % teórica y, en los
+                // runners macOS de GitHub, el ruido de la medida la tapaba.
+                std::thread::sleep(self.base.mul_f64(1.0 + 0.5 * (c - 1) as f64));
             }
             self.en_vuelo.fetch_sub(1, Ordering::SeqCst);
             self.interior
@@ -119,7 +122,7 @@ fn optimizador_en_el_motor() {
     origen_pequenos(&origen, 2500);
     let destino = t.path().join("destino-1");
     std::fs::create_dir_all(&destino).unwrap();
-    let motor = motor_atasco(Duration::from_millis(3));
+    let motor = motor_atasco(Duration::from_millis(2));
     let tarea = motor
         .iniciar(peticion(&origen, &destino, opciones(&diarios)))
         .unwrap();
