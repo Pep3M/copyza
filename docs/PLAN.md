@@ -140,7 +140,7 @@ Las duraciones suponen dedicación parcial (unas 10-15 h por semana). Cada fase 
 - [x] Linux: AppImage, Flatpak (Flathub), .deb, .rpm y AUR. Paquetes hechos y probados en release.yml; el envío a Flathub y AUR queda para la publicación.
 - [x] Actualizaciones automáticas opcionales y firmadas (desactivadas por defecto, minisign; falta generar el par de claves, ver [fase7](diseno/fase7.md) §5.2).
 - [x] Web del proyecto con comparativas reales y documentación de la CLI (`web/`; se despliega al activar Pages y la variable `COPYZA_PAGES`).
-- [ ] Beta pública con un canal para informar de fallos.
+- [ ] Beta pública con un canal para informar de fallos. 0.9.0-beta.2 de prueba en un Windows 11 real: ventana que cabe a cualquier escala, icono y VERSIONINFO, instalador con interfaz; falta la prueba del usuario y la etiqueta.
 - [ ] Versión 1.0.
 
 ### Fase 8: integridad avanzada y extras (continuo)
