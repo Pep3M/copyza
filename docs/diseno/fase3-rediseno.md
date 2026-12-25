@@ -213,6 +213,62 @@ Los ficheros compartidos (`evento.rs`, `mando.rs`, `opciones.rs`, `coordinador.r
 **Protocolo a mano.** P12 a P16 en el caso 7 de [protocolo.md](../benchmarks/protocolo.md): pestañas y atajos; varias copias, arrastre en la columna y «Empezar ya»; la cola (arrastrar, el grupo, quitar y deshacer); Registro; y Ajustes con el límite en caliente.
 
 **Pendiente.**
-- Los dos fotogramas por entrega.
-- La velocidad de la GUI frente a la CLI con la cola viva (`medir.py --fases velocidad`; no se repitió: el A/B del motor ya lo midieron R1, R2 y R6).
+- Los dos fotogramas por entrega: resuelto en §6.
+- La velocidad de la GUI frente a la CLI con la cola viva: medida en §6 con `grandes` (101 %).
 - Las pruebas a mano P12-P16 en las tres plataformas.
+
+## 6. Metas de la interfaz en Linux (pendientes de la Fase 3, 2026-12-25)
+
+Lo que quedó fuera de las metas al cerrar R8 (§5), medido con `humo/local.sh medir` (Xvfb, release) antes y después. La tabla y las cifras de cada fase están en [benchmarks.md](../benchmarks.md#linux-pendientes-de-la-fase-3-2026-12-25).
+
+### CPU de la interfaz: el segundo fotograma de cada entrega
+
+**Causa, comprobada con gdb** (puntos de parada en `request_redraw` de la ventana de winit y en `i_slint_core::animations::current_tick`): cada entrega del puente cambia la fila de la copia (`set_row_data` de la tarjeta, un struct), y eso ensucia todo lo que depende de ella, aunque el valor final no cambie: en Slint la suciedad se propaga sin comparar valores. Si entre lo ensuciado hay una propiedad con `animate`, al reevaluarse lee el reloj de animaciones (`current_tick`) y el fotograma pasa a depender de él. El siguiente tic del reloj (unos 16 ms después, con el `TimerBasedFrameThrottle` de X11) marca la ventana como sucia y se pinta otro fotograma, igual al anterior. Pasa con `animate` de 0 ms también. Había cuatro:
+
+- la anchura del relleno de `BarraProgreso` (`animate width`, de 0 ms sin interpolar);
+- el color del relleno de `BarraProgreso` y el fondo de `Boton`, que dependen de `pausada`, `con-error`, `habilitado` y `principal`, propiedades que salen de la fila;
+- las barras de desplazamiento de los `ScrollView` de Slint (la de la columna de copias y la del detalle), que animan su tamaño, y este depende del alto del contenido, una expresión del diseño de lo de dentro, que se ensucia con cada cifra nueva.
+
+**Arreglo**, sin cambiar lo que se ve:
+
+- **Cortafuegos**: la propiedad que se ensucia se copia a otra con `changed X => { self.x-fijo = X; }` (más un `init`). Asignar sí compara: solo propaga si el valor cambia de verdad. Lo animado lee la copia. En `BarraProgreso` (pausada, con error), `Boton` (habilitado, principal), el alto del contenido de las dos listas y el tamaño de los dos `ScrollView`, que van con tamaño fijo y `x: 0; y: 0` (sin posición explícita, un hijo de tamaño fijo fija el tamaño del padre en el diseño de Slint).
+- **El relleno de la barra en dos versiones** (`if`): con `animate width` solo cuando interpola y no hay «reducir movimiento»; sin animación en los demás casos.
+
+**Resultado**: fotogramas por entrega, de 1,57 a 0,86 en «Simple» (no todas las entregas cambian algo visible) y de 2,3 a 1,27 con la gráfica y con la cola. Lo que queda por encima de 1 son animaciones de verdad: la barra de desplazamiento del detalle, 150 ms, cuando su contenido crece. CPU de la interfaz: «Con gráfica y cola» baja de 4,2-4,3 % a 3,98 % y «Con gráfica», de 3,8-4,0 % a 3,7-3,8 %: las dos cumplen la meta de 4 %, por poco.
+
+**«Simple» sigue en 2,4-2,5 %** (meta 2 %). Con un fotograma por entrega, lo que queda es el coste de cada fotograma, y la mayor parte es texto: con `SLINT_SOFTWARE_RENDERER_PARLEY_DISABLED=1` (el renderizador por software con su maquetado de texto simple en vez de parley) la misma sesión gasta 1,7 % y el fotograma mediano baja de 2,6 a 1,5 ms. No se usa: cambia cómo se dibuja el texto (sin respaldo de fuentes para otros alfabetos ni emojis) y la interfaz aprobada se vería distinta. Sin un perfilador de muestreo en esta máquina (`perf_event_paranoid` = 2, sin permisos para cambiarlo), no se ha podido ver qué parte del maquetado de parley se repite en cada fotograma. **Siguiente paso**: perfilarlo donde se pueda (o con `SLINT_DEBUG_PERFORMANCE`) y, si es el maquetado de las cifras que cambian, proponerlo aguas arriba (Slint 1.19 no guarda el maquetado de un texto entre fotogramas).
+
+**Latencia p99, 32-36 ms** (meta 20 ms): no cambia. La mediana es de 4 ms; el p99 (dos o tres de las 100-150 entregas de una sesión) coincide con los fotogramas más largos, de 28-32 ms, uno o dos por sesión, también con la ventana que luego se oculta. **Siguiente paso**: averiguar qué pinta ese fotograma (probablemente el primero de la copia, con la tarjeta y el detalle nuevos).
+
+### Memoria tras 100 copias
+
+**Causa, medida con `/proc/PID/smaps`**: (1) la aplicación guardaba la `Tarea` de cada copia terminada, con su motor, hasta cerrar la tarjeta; (2) al soltarse, glibc no devolvía la memoria: los búferes de 1 MiB del motor se piden desde hilos distintos, cada hilo usa su propia arena y, con el umbral de `mmap` dinámico de glibc (sube hasta 32 MiB al liberar un bloque grande), esos búferes ya no se piden con `mmap` sino dentro de las arenas, que quedan llenas de huecos. En una sesión de 60 copias crecían una región de 21 MiB y muchas de 2,1 MiB, todas residentes.
+
+**Arreglo**:
+
+- Al terminar una copia, la aplicación la suelta del coordinador (`liberar_terminadas`, en `app.rs`): espera a su hilo en el hilo de servicios y libera el motor. La tarjeta se queda con la vista (`InstantaneaVista`), que es lo que pinta. El coordinador ya hacía lo mismo al cerrar la tarjeta.
+- `copyza_io::preparar_proceso_largo()` al abrir la ventana fija el umbral de `mmap` en 256 KiB (`mallopt`): los búferes grandes vuelven al sistema al soltarse. Solo en la ventana, que vive mucho; la CLI no lo usa. Medido: sin efecto en la CPU ni en la velocidad (`grandes`).
+- `copyza_io::devolver_memoria_libre()` (`malloc_trim`) tras soltar copias terminadas o cerradas, en el hilo de servicios.
+
+**Resultado**: tras 100 copias, la ventana crece 6,9-8,3 MiB con las tarjetas abiertas (antes 83,7) y 3,2-4,0 MiB cerrándolas (antes 52,0). Con las tarjetas cerradas cumple la meta de 5 MB; con las 100 tarjetas abiertas quedan unos 70 KiB por tarjeta, que deberían ser su vista (la fila del modelo, la historia de velocidades de la gráfica y la instantánea de la cola), lo que la ventana enseña; no se ha desglosado.
+
+### Memoria con 10 tareas
+
+288 MiB (antes 291; meta 80 MB). **No es la interfaz**: con las diez copias en marcha, el proceso tiene diez regiones de 17 MiB y cuatro de 8 MiB residentes (los búferes de lectura y escritura de cada motor, pedidos con `mmap`), 224 hilos (20 MiB de pilas) y 22 MiB de ficheros (el binario y las bibliotecas). La CLI con una sola copia ya ocupa 38 MiB. Acotarlo es cosa del motor (un presupuesto de búferes común a las copias de un mismo proceso), no de este paquete: **queda para la fase del motor que lo retome**.
+
+### Velocidad con la ventana
+
+`grandes` (3 repeticiones, `medir.py --fases velocidad`): la copia desde la ventana dura lo mismo que con la CLI según el propio motor (mediana 301 ms frente a 304 ms, 101 %; meta 99 %). En tiempo de reloj, 0,42 s frente a 0,32 s: la diferencia es abrir y cerrar la ventana, porque en este disco la copia de 4 GB va a 13 GB/s (el motor no copia los datos: lo más probable es que el sistema de ficheros los clone).
+
+### Binario
+
+| | bytes | MiB |
+|---|---|---|
+| release antes (`lto = "thin"`) | 33 000 528 | 31,5 |
+| release ahora | 30 505 936 | 29,1 |
+| perfil `distribucion` (`lto = "fat"`) | 26 842 248 | 25,6 |
+
+- **`opt-level = "s"`** para copyza-app (el código que genera Slint de los `.slint`, que es lo que más pesa) y para lo que no es camino caliente: las fuentes (skrifa, read-fonts, fontique) y el renderizador OpenGL opcional (femtovg, i-slint-renderer-femtovg, glow). Medido: la CPU de la interfaz copiando no cambia (2,49 / 3,78 / 3,98 %). Con un ajuste por paquete para el propio binario, Cargo 1.100 deja de aplicarle el `strip` del perfil, así que se repite en `[profile.release.package.copyza-app]` (y se quita en `bench-release`).
+- **Perfil `distribucion`** (release con `lto = "fat"`), para los binarios que se publiquen: −3,5 MiB más. No va en release porque compilar todo con él tarda unos 12 min en el portátil y el enlace de copyza-app llegó a 2,4 GB de RAM en un solo rustc, y release es lo que compilan los tests de velocidad y las medidas.
+- **Descartado**: `panic = "abort"` (convierte cualquier pánico en SIGABRT y volcado, regla de la máquina); `-z pack-relative-relocs` (quitaría ~1,3 MiB de reubicaciones, pero necesita glibc 2.36 y Ubuntu 22.04 trae la 2.35); quitar `.eh_frame` (2 MiB, hace falta para desenrollar los pánicos).
+- **Por qué no llega a 20 MiB**: en el de `distribucion`, unos 2-3 MiB son los datos del segmentador de texto de ICU (los trae parley, el maquetado de texto de Slint, y sin ellos no hay saltos de línea correctos), 3,6 MiB zbus y zvariant (D-Bus: bandeja, notificaciones, portal y apagado), unos 5 MiB el código que genera Slint de los `.slint`, los decodificadores PNG y JPEG que i-slint-core incluye siempre, y 2 MiB de `.eh_frame`. Quitar el renderizador femtovg (opcional, `COPYZA_RENDERIZADOR`) ahorraría menos de 1 MiB y es una decisión de producto. **La meta de 20 MiB no se alcanza sin quitar funciones**; se propone revisarla a 26 MiB con el perfil `distribucion`.

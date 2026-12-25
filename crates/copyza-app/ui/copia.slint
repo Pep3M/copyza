@@ -595,6 +595,25 @@ export component ColumnaCopias {
         root.pedir-foco += 1;
     }
 
+    // Alto del contenido de la lista para su ScrollView, con cortafuegos:
+    // por defecto el alto del contenido es una expresión del diseño de lo de
+    // dentro, que se ensucia en cada tic (cambian las cifras de las
+    // entradas) aunque no cambie de valor; las barras de desplazamiento de
+    // Slint animan su tamaño y una animación que se reevalúa lee el reloj de
+    // animaciones, así que cada entrega del puente pintaba dos fotogramas.
+    // Copiado aquí por un `changed`, solo se propaga si cambia de verdad
+    // (fase3-rediseno §6, CPU de la interfaz).
+    property <length> alto-lista-pedido: lista.min-height;
+    property <length> alto-lista;
+    property <length> ancho-vista;
+    property <length> alto-vista;
+    changed alto-lista-pedido => {
+        self.alto-lista = self.alto-lista-pedido;
+    }
+    init => {
+        self.alto-lista = self.alto-lista-pedido;
+    }
+
     width: 264px;
     accessible-role: list;
     accessible-label: @tr("Copias");
@@ -619,38 +638,62 @@ export component ColumnaCopias {
                 font-weight: Tema.peso-semi;
                 accessible-role: none;
             }
-            ScrollView {
+            // El ScrollView mide lo que su hueco, copiado por un `changed`
+            // (cortafuegos, ver `alto-lista`): el diseño de la columna se
+            // ensucia en cada tic con las cifras de las entradas.
+            Rectangle {
                 vertical-stretch: 1;
-                // Solo en vertical: un título largo se corta en vez de
-                // ensanchar la columna.
-                content-width: self.visible-width;
-                VerticalLayout {
-                    spacing: Tema.e2;
-                    alignment: start;
-                    for t[i] in root.tarjetas: EntradaCopia {
-                        t: t;
-                        fraccion: root.fracciones[i];
-                        elegida: t.id == root.elegida;
-                        indice: i;
-                        cuantas: root.tarjetas.length;
-                        pedir-foco: root.pedir-foco;
-                        elegir => { root.elegir-indice(i); }
-                        vecina(paso) => { root.elegir-vecina(paso); }
-                        cancelar => { root.cancelar(t.id); }
-                        cerrar => { root.cerrar(t.id); }
-                        // --- R6 ---
-                        linea-arriba: root.hueco == i && root.arrastrada >= 0 && i != root.arrastrada && i != root.arrastrada + 1;
-                        linea-abajo: root.hueco == root.tarjetas.length && i == root.tarjetas.length - 1 && root.arrastrada >= 0 && root.arrastrada != i;
-                        arrastrar(dy, alto) => { root.arrastrar(i, dy, alto); }
-                        soltar => { root.soltar(i); }
-                        dejar-de-arrastrar => {
-                            root.arrastrada = -1;
-                            root.hueco = -1;
+                min-height: 50px;
+                changed width => {
+                    root.ancho-vista = self.width;
+                }
+                changed height => {
+                    root.alto-vista = self.height;
+                }
+                init => {
+                    root.ancho-vista = self.width;
+                    root.alto-vista = self.height;
+                }
+                ScrollView {
+                    // Con posición explícita no cuenta para el diseño del
+                    // padre: si contara, su tamaño fijo fijaría el del hueco
+                    // y nunca cambiaría.
+                    x: 0;
+                    y: 0;
+                    width: root.ancho-vista;
+                    height: root.alto-vista;
+                    // Solo en vertical: un título largo se corta en vez de
+                    // ensanchar la columna.
+                    content-width: self.visible-width;
+                    content-height: max(self.visible-height, root.alto-lista);
+                    lista := VerticalLayout {
+                        spacing: Tema.e2;
+                        alignment: start;
+                        for t[i] in root.tarjetas: EntradaCopia {
+                            t: t;
+                            fraccion: root.fracciones[i];
+                            elegida: t.id == root.elegida;
+                            indice: i;
+                            cuantas: root.tarjetas.length;
+                            pedir-foco: root.pedir-foco;
+                            elegir => { root.elegir-indice(i); }
+                            vecina(paso) => { root.elegir-vecina(paso); }
+                            cancelar => { root.cancelar(t.id); }
+                            cerrar => { root.cerrar(t.id); }
+                            // --- R6 ---
+                            linea-arriba: root.hueco == i && root.arrastrada >= 0 && i != root.arrastrada && i != root.arrastrada + 1;
+                            linea-abajo: root.hueco == root.tarjetas.length && i == root.tarjetas.length - 1 && root.arrastrada >= 0 && root.arrastrada != i;
+                            arrastrar(dy, alto) => { root.arrastrar(i, dy, alto); }
+                            soltar => { root.soltar(i); }
+                            dejar-de-arrastrar => {
+                                root.arrastrada = -1;
+                                root.hueco = -1;
+                            }
+                            mover(paso) => { root.mover(i, paso); }
+                            enfocar-al-crear: root.enfocar-nueva;
+                            enfocada => { root.enfocar-nueva = false; }
+                            // --- fin R6 ---
                         }
-                        mover(paso) => { root.mover(i, paso); }
-                        enfocar-al-crear: root.enfocar-nueva;
-                        enfocada => { root.enfocar-nueva = false; }
-                        // --- fin R6 ---
                     }
                 }
             }
@@ -709,6 +752,29 @@ export component DetalleCopia {
     accessible-role: groupbox;
     accessible-label: t.nombre-accesible;
 
+    // Alto del contenido del detalle y alto a la vista para su ScrollView,
+    // con el mismo cortafuegos que la columna de copias (ver `alto-lista`
+    // allí): el alto del detalle sale del diseño de la ventana, que también
+    // se ensucia en cada tic.
+    property <length> alto-detalle-pedido: detalle.min-height;
+    property <length> alto-detalle;
+    property <length> alto-vista;
+    property <length> ancho-vista;
+    changed alto-detalle-pedido => {
+        self.alto-detalle = self.alto-detalle-pedido;
+    }
+    changed height => {
+        self.alto-vista = self.height;
+    }
+    changed width => {
+        self.ancho-vista = self.width;
+    }
+    init => {
+        self.alto-detalle = self.alto-detalle-pedido;
+        self.alto-vista = self.height;
+        self.ancho-vista = self.width;
+    }
+
     // Atajos sobre el detalle con el foco (fase3 §4.4): Espacio para pausar
     // o reanudar y Supr para cancelar.
     foco := FocusScope {
@@ -741,8 +807,17 @@ export component DetalleCopia {
             // Solo en vertical: el detalle mide lo que mide la ventana, y un
             // texto largo (una ruta) se corta en vez de ensancharlo y dejar
             // los botones fuera de la vista.
+            // Con posición explícita no cuenta para el diseño del detalle:
+            // si contara, su tamaño fijo fijaría el del detalle y nunca
+            // cambiaría.
+            x: 0;
+            y: 0;
+            width: root.ancho-vista;
+            height: root.alto-vista;
             content-width: self.visible-width;
-            VerticalLayout {
+            // Con cortafuegos, como en la columna (`alto-detalle`).
+            content-height: max(self.visible-height, root.alto-detalle);
+            detalle := VerticalLayout {
                 padding-left: Tema.e6;
                 padding-right: Tema.e6;
                 padding-top: Tema.e5;

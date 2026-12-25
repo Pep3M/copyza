@@ -25,16 +25,47 @@ export component BarraProgreso {
     accessible-value-minimum: 0;
     accessible-value-maximum: 100;
 
+    // El color cambia solo al pausar o con un error: ahí sí se anima. Lee
+    // copias de `pausada` y `con-error` hechas en un `changed` (cortafuegos):
+    // sus enlaces se ensucian en cada tic aunque no cambien de valor, y una
+    // animación que se reevalúa lee el reloj de animaciones y pide otro
+    // fotograma.
+    property <bool> pausada-fija;
+    property <bool> con-error-fijo;
+    changed pausada => {
+        self.pausada-fija = self.pausada;
+    }
+    changed con-error => {
+        self.con-error-fijo = self.con-error;
+    }
+    init => {
+        self.pausada-fija = self.pausada;
+        self.con-error-fijo = self.con-error;
+    }
+    property <color> color-relleno: root.con-error-fijo ? Tema.error : root.pausada-fija ? Tema.texto-secundario : Tema.acento;
+    animate color-relleno { duration: Tema.medio; }
+
+    // El relleno, en dos versiones: con la anchura animada solo si se
+    // interpola. Un `animate` con 0 ms no sale gratis: al cambiar la
+    // fracción, la animación lee el reloj de animaciones de Slint, el
+    // fotograma pasa a depender de él y el siguiente tic del reloj pide
+    // otro fotograma. Era el segundo fotograma de cada entrega del puente
+    // (fase3-rediseno §6, CPU de la interfaz).
     Rectangle {
         border-radius: self.height / 2;
         background: Tema.pista;
-        relleno := Rectangle {
+        if root.interpolar && !Tema.sin-movimiento: Rectangle {
             x: 0;
             width: parent.width * clamp(root.fraccion, 0, 1);
             border-radius: parent.border-radius;
-            background: root.con-error ? Tema.error : root.pausada ? Tema.texto-secundario : Tema.acento;
-            animate width { duration: root.interpolar ? Tema.rapido : 0ms; easing: linear; }
-            animate background { duration: Tema.medio; }
+            background: root.color-relleno;
+            animate width { duration: Tema.rapido; easing: linear; }
+        }
+        if !root.interpolar || Tema.sin-movimiento: Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.fraccion, 0, 1);
+            border-radius: parent.border-radius;
+            background: root.color-relleno;
         }
     }
 }

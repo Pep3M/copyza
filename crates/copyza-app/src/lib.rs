@@ -169,6 +169,10 @@ fn pegado_explorador() -> ExitCode {
 // --- fin Fase 4 ---
 
 fn abrir_ventana(args: &Argumentos, permiso: Permiso) -> ExitCode {
+    // La ventana vive mucho y lanza muchas copias: que los búferes grandes
+    // del motor vuelvan al sistema al soltarse (memoria tras 100 copias,
+    // `docs/benchmarks.md`). Antes de crear ningún hilo.
+    copyza_io::preparar_proceso_largo();
     // Una biblioteca del sistema que falta (libxkbcommon-x11, por ejemplo)
     // hace que winit entre en pánico al abrir la ventana: se recoge aquí y se
     // sale con un mensaje y un código, como sin pantalla (fase3 §5.2). El

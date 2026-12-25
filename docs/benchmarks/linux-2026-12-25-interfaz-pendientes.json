@@ -1,0 +1,581 @@
+{
+ "app": "/home/pep3marquez/Projects/Personal/calco/.claude/worktrees/agent-aef238de81dfc744a/target/release/copyza-app",
+ "pantalla": "xvfb",
+ "fecha": "2026-12-25 01:58",
+ "carga_al_empezar": 3.5810546875,
+ "extra": [],
+ "carga_al_empezar_cada_fase": {
+  "arranque": 2.81,
+  "reposo": 2.38,
+  "copia": 1.73,
+  "oculta": 0.75,
+  "diez": 1.21,
+  "cien": 1.57,
+  "motor": 1.16,
+  "respuesta": 0.75
+ },
+ "arranque": {
+  "caliente": {
+   "mediana_ms": 57.7,
+   "min_ms": 55.0,
+   "max_ms": 60.6,
+   "muestras_ms": [
+    55.0,
+    59.0,
+    57.4,
+    57.8,
+    57.4,
+    59.0,
+    57.7,
+    59.5,
+    60.6,
+    57.7
+   ]
+  },
+  "frio": {
+   "mediana_ms": 94.3,
+   "min_ms": 69.7,
+   "max_ms": 120.1,
+   "muestras_ms": [
+    69.7,
+    102.5,
+    120.1,
+    103.8,
+    93.2,
+    89.6,
+    96.0,
+    91.4,
+    91.3,
+    95.4
+   ]
+  }
+ },
+ "reposo": {
+  "interfaz_pct": 0.0,
+  "proceso_pct": 0.0,
+  "pss_max_mib": 23.25,
+  "pss_mediana_mib": 23.25,
+  "puente_pct": 0.0,
+  "sesiones": 3,
+  "muestras": [
+   {
+    "proceso_pct": 0.0,
+    "interfaz_pct": 0.0,
+    "puente_pct": 0.0,
+    "pss_max_mib": 23.25,
+    "pss_mediana_mib": 23.25
+   },
+   {
+    "proceso_pct": 0.0,
+    "interfaz_pct": 0.0,
+    "puente_pct": 0.0,
+    "pss_max_mib": 23.31,
+    "pss_mediana_mib": 23.31
+   },
+   {
+    "proceso_pct": 0.2,
+    "interfaz_pct": 0.0,
+    "puente_pct": 0.0,
+    "pss_max_mib": 23.03,
+    "pss_mediana_mib": 23.03
+   }
+  ]
+ },
+ "copia": {
+  "simple": {
+   "interfaz_pct": 2.49,
+   "proceso_pct": 6.96,
+   "pss_max_mib": 60.87,
+   "pss_mediana_mib": 60.82,
+   "puente_pct": 0.0,
+   "fluidez": {
+    "fotograma_max_ms": 29.99,
+    "fotograma_p99_ms": 4.1,
+    "latencia_p50_ms": 3.77,
+    "latencia_p99_ms": 31.92,
+    "intervalo_p50_ms": 101.34,
+    "intervalo_p99_ms": 300.86,
+    "aplicar_max_ms": 0.42,
+    "fotogramas": 372,
+    "fotogramas_por_entrega": 0.83
+   },
+   "sesiones": 3,
+   "muestras": [
+    {
+     "proceso_pct": 6.96,
+     "interfaz_pct": 2.49,
+     "puente_pct": 0.0,
+     "pss_max_mib": 61.07,
+     "pss_mediana_mib": 61.04
+    },
+    {
+     "proceso_pct": 7.06,
+     "interfaz_pct": 2.49,
+     "puente_pct": 0.0,
+     "pss_max_mib": 60.23,
+     "pss_mediana_mib": 60.09
+    },
+    {
+     "proceso_pct": 6.96,
+     "interfaz_pct": 2.49,
+     "puente_pct": 0.0,
+     "pss_max_mib": 60.87,
+     "pss_mediana_mib": 60.82
+    }
+   ]
+  },
+  "con_grafica": {
+   "interfaz_pct": 3.78,
+   "proceso_pct": 7.96,
+   "pss_max_mib": 61.6,
+   "pss_mediana_mib": 61.56,
+   "puente_pct": 0.0,
+   "fluidez": {
+    "fotograma_max_ms": 31.94,
+    "fotograma_p99_ms": 4.28,
+    "latencia_p50_ms": 4.22,
+    "latencia_p99_ms": 34.78,
+    "intervalo_p50_ms": 100.06,
+    "intervalo_p99_ms": 110.35,
+    "aplicar_max_ms": 0.72,
+    "fotogramas": 571,
+    "fotogramas_por_entrega": 1.28
+   },
+   "sesiones": 3,
+   "muestras": [
+    {
+     "proceso_pct": 8.46,
+     "interfaz_pct": 3.78,
+     "puente_pct": 0.0,
+     "pss_max_mib": 61.6,
+     "pss_mediana_mib": 61.56
+    },
+    {
+     "proceso_pct": 7.96,
+     "interfaz_pct": 3.78,
+     "puente_pct": 0.0,
+     "pss_max_mib": 61.6,
+     "pss_mediana_mib": 61.56
+    },
+    {
+     "proceso_pct": 7.66,
+     "interfaz_pct": 3.48,
+     "puente_pct": 0.0,
+     "pss_max_mib": 61.25,
+     "pss_mediana_mib": 61.22
+    }
+   ]
+  },
+  "con_grafica_y_cola": {
+   "interfaz_pct": 3.98,
+   "proceso_pct": 8.55,
+   "pss_max_mib": 61.75,
+   "pss_mediana_mib": 61.7,
+   "puente_pct": 0.0,
+   "fluidez": {
+    "fotograma_max_ms": 32.52,
+    "fotograma_p99_ms": 5.58,
+    "latencia_p50_ms": 4.52,
+    "latencia_p99_ms": 36.2,
+    "intervalo_p50_ms": 99.96,
+    "intervalo_p99_ms": 110.08,
+    "aplicar_max_ms": 0.89,
+    "fotogramas": 573,
+    "fotogramas_por_entrega": 1.27
+   },
+   "sesiones": 3,
+   "muestras": [
+    {
+     "proceso_pct": 8.55,
+     "interfaz_pct": 3.88,
+     "puente_pct": 0.0,
+     "pss_max_mib": 61.98,
+     "pss_mediana_mib": 61.93
+    },
+    {
+     "proceso_pct": 8.45,
+     "interfaz_pct": 3.98,
+     "puente_pct": 0.0,
+     "pss_max_mib": 61.75,
+     "pss_mediana_mib": 61.7
+    },
+    {
+     "proceso_pct": 8.65,
+     "interfaz_pct": 4.18,
+     "puente_pct": 0.0,
+     "pss_max_mib": 61.69,
+     "pss_mediana_mib": 61.65
+    }
+   ]
+  },
+  "con_grafica_sin_movimiento": {
+   "interfaz_pct": 3.68,
+   "proceso_pct": 7.96,
+   "pss_max_mib": 61.32,
+   "pss_mediana_mib": 61.31,
+   "puente_pct": 0.0,
+   "fluidez": {
+    "fotograma_max_ms": 31.18,
+    "fotograma_p99_ms": 4.65,
+    "latencia_p50_ms": 4.23,
+    "latencia_p99_ms": 35.97,
+    "intervalo_p50_ms": 100.08,
+    "intervalo_p99_ms": 109.13,
+    "aplicar_max_ms": 0.66,
+    "fotogramas": 575,
+    "fotogramas_por_entrega": 1.28
+   },
+   "sesiones": 3,
+   "muestras": [
+    {
+     "proceso_pct": 8.15,
+     "interfaz_pct": 3.78,
+     "puente_pct": 0.0,
+     "pss_max_mib": 61.32,
+     "pss_mediana_mib": 61.31
+    },
+    {
+     "proceso_pct": 7.95,
+     "interfaz_pct": 3.68,
+     "puente_pct": 0.0,
+     "pss_max_mib": 61.38,
+     "pss_mediana_mib": 61.34
+    },
+    {
+     "proceso_pct": 7.96,
+     "interfaz_pct": 3.68,
+     "puente_pct": 0.0,
+     "pss_max_mib": 61.11,
+     "pss_mediana_mib": 61.07
+    }
+   ]
+  }
+ },
+ "oculta": {
+  "interfaz_pct": 0.1,
+  "proceso_pct": 4.87,
+  "pss_max_mib": 61.16,
+  "pss_mediana_mib": 61.13,
+  "puente_pct": 0.0,
+  "fluidez": {
+   "fotograma_max_ms": 30.26,
+   "fotograma_p99_ms": 30.26,
+   "latencia_p50_ms": 3.58,
+   "latencia_p99_ms": 45.44,
+   "intervalo_p50_ms": 101.09,
+   "intervalo_p99_ms": 203.98,
+   "aplicar_max_ms": 0.33,
+   "fotogramas": 70,
+   "fotogramas_por_entrega": 0.53
+  },
+  "sesiones": 3,
+  "muestras": [
+   {
+    "proceso_pct": 4.77,
+    "interfaz_pct": 0.0,
+    "puente_pct": 0.0,
+    "pss_max_mib": 61.27,
+    "pss_mediana_mib": 61.24
+   },
+   {
+    "proceso_pct": 4.87,
+    "interfaz_pct": 0.1,
+    "puente_pct": 0.0,
+    "pss_max_mib": 61.16,
+    "pss_mediana_mib": 61.13
+   },
+   {
+    "proceso_pct": 4.87,
+    "interfaz_pct": 0.1,
+    "puente_pct": 0.0,
+    "pss_max_mib": 60.99,
+    "pss_mediana_mib": 60.98
+   }
+  ],
+  "ocultada_en_la_bandeja": true
+ },
+ "diez": {
+  "interfaz_pct": 3.34,
+  "proceso_pct": 10.41,
+  "pss_max_mib": 288.04,
+  "pss_mediana_mib": 287.85,
+  "puente_pct": 0.2,
+  "sesiones": 3,
+  "muestras": [
+   {
+    "proceso_pct": 11.18,
+    "interfaz_pct": 4.12,
+    "puente_pct": 0.39,
+    "pss_max_mib": 287.99,
+    "pss_mediana_mib": 287.8
+   },
+   {
+    "proceso_pct": 10.01,
+    "interfaz_pct": 2.95,
+    "puente_pct": 0.2,
+    "pss_max_mib": 288.04,
+    "pss_mediana_mib": 287.85
+   },
+   {
+    "proceso_pct": 10.41,
+    "interfaz_pct": 3.34,
+    "puente_pct": 0.2,
+    "pss_max_mib": 288.5,
+    "pss_mediana_mib": 288.31
+   }
+  ]
+ },
+ "cien": {
+  "tarjetas_abiertas": {
+   "pss_antes_mib": 24.56,
+   "pss_despues_mib": 31.45,
+   "crece_mib": 6.88,
+   "segundos": 35.0,
+   "cpu_reposo_despues": {
+    "proceso_pct": 0.0,
+    "interfaz_pct": 0.0,
+    "puente_pct": 0.0,
+    "pss_max_mib": 31.45,
+    "pss_mediana_mib": 31.45
+   }
+  },
+  "tarjetas_cerradas": {
+   "pss_antes_mib": 25.17,
+   "pss_despues_mib": 28.37,
+   "crece_mib": 3.2,
+   "segundos": 35.0,
+   "cpu_reposo_despues": {
+    "proceso_pct": 0.0,
+    "interfaz_pct": 0.0,
+    "puente_pct": 0.0,
+    "pss_max_mib": 28.37,
+    "pss_mediana_mib": 28.37
+   }
+  }
+ },
+ "motor": {
+  "interfaz_pct": 0.0,
+  "proceso_pct": 4.78,
+  "pss_max_mib": 38.35,
+  "pss_mediana_mib": 38.33,
+  "sesiones": 3,
+  "muestras": [
+   {
+    "proceso_pct": 4.38,
+    "interfaz_pct": 0.0,
+    "pss_max_mib": 38.28,
+    "pss_mediana_mib": 38.27
+   },
+   {
+    "proceso_pct": 4.78,
+    "interfaz_pct": 0.0,
+    "pss_max_mib": 38.35,
+    "pss_mediana_mib": 38.33
+   },
+   {
+    "proceso_pct": 4.98,
+    "interfaz_pct": 0.0,
+    "pss_max_mib": 38.35,
+    "pss_mediana_mib": 38.34
+   }
+  ]
+ },
+ "respuesta": {
+  "cancelacion_terminada_ms": {
+   "mediana": 17.8,
+   "max": 21.0
+  },
+  "cancelar_pintado_ms": {
+   "mediana": 6.4,
+   "max": 25.0
+  },
+  "cancelar_visto_ms": {
+   "mediana": 3.1,
+   "max": 21.0
+  },
+  "pausar_pintado_ms": {
+   "mediana": 7.7,
+   "max": 8.8
+  },
+  "pausar_visto_ms": {
+   "mediana": 4.5,
+   "max": 5.5
+  },
+  "reanudar_pintado_ms": {
+   "mediana": 6.7,
+   "max": 7.7
+  },
+  "reanudar_visto_ms": {
+   "mediana": 3.0,
+   "max": 4.2
+  },
+  "sesiones": 5,
+  "muestras": [
+   {
+    "pausar_visto_ms": 5.5,
+    "pausar_pintado_ms": 8.8,
+    "reanudar_visto_ms": 4.1,
+    "reanudar_pintado_ms": 7.7,
+    "cancelar_visto_ms": 3.1,
+    "cancelar_pintado_ms": 6.4,
+    "cancelacion_terminada_ms": 19.0
+   },
+   {
+    "pausar_visto_ms": 4.2,
+    "pausar_pintado_ms": 7.7,
+    "reanudar_visto_ms": 3.0,
+    "reanudar_pintado_ms": 5.9,
+    "cancelar_visto_ms": 2.1,
+    "cancelar_pintado_ms": 5.6,
+    "cancelacion_terminada_ms": 17.8
+   },
+   {
+    "pausar_visto_ms": 4.5,
+    "pausar_pintado_ms": 7.5,
+    "reanudar_visto_ms": 2.8,
+    "reanudar_pintado_ms": 6.7,
+    "cancelar_visto_ms": 2.0,
+    "cancelar_pintado_ms": 6.1,
+    "cancelacion_terminada_ms": 17.5
+   },
+   {
+    "pausar_visto_ms": 1.5,
+    "pausar_pintado_ms": 4.6,
+    "reanudar_visto_ms": 0.6,
+    "reanudar_pintado_ms": 4.5,
+    "cancelar_visto_ms": 17.1,
+    "cancelacion_terminada_ms": 17.1,
+    "cancelar_pintado_ms": 19.9
+   },
+   {
+    "pausar_visto_ms": 5.4,
+    "pausar_pintado_ms": 8.8,
+    "reanudar_visto_ms": 4.2,
+    "reanudar_pintado_ms": 7.0,
+    "cancelar_visto_ms": 21.0,
+    "cancelacion_terminada_ms": 21.0,
+    "cancelar_pintado_ms": 25.0
+   }
+  ]
+ },
+ "carga_al_acabar": 1.85986328125,
+ "velocidad": {
+  "resumen_md": "\n| Conjunto | Herramienta | Mediana (s) | MB/s | Ficheros/s | CPU usr (s) | CPU sys (s) |\n|---|---|---:|---:|---:|---:|---:|\n| grandes | copyza-cli | 0.32 | 13250 | 9 | 0.00 | 0.24 |\n| grandes | copyza-app | 0.42 | 10317 | 7 | 0.13 | 0.27 |\n",
+  "detalle": {
+   "fecha_unix": 1798179068,
+   "sistema": "linux",
+   "arquitectura": "x86_64",
+   "nucleo": "7.3.10-1-omarchy",
+   "maquina": "portátil de desarrollo (medir.py, GUI frente a CLI)",
+   "cache_vaciada": false,
+   "metodo_cache": "ninguno",
+   "incluye_sync": true,
+   "metodo_sync": "sync",
+   "espera_disco": true,
+   "corpus": [
+    {
+     "conjunto": "grandes",
+     "version": 1,
+     "semilla": 1,
+     "escala": 1.0,
+     "ficheros": 3,
+     "directorios": 0,
+     "bytes": 4294967296
+    }
+   ],
+   "medidas": [
+    {
+     "herramienta": "copyza-cli",
+     "conjunto": "grandes",
+     "repeticion": 1,
+     "segundos": 0.324153738,
+     "cpu_usuario_s": 0.004028,
+     "cpu_sistema_s": 0.235191,
+     "espera_disco_s": 0.516929397,
+     "latencia_disco_ms": 5.364515,
+     "ok": true,
+     "error": null
+    },
+    {
+     "herramienta": "copyza-app",
+     "conjunto": "grandes",
+     "repeticion": 1,
+     "segundos": 0.416289224,
+     "cpu_usuario_s": 0.132577,
+     "cpu_sistema_s": 0.272793,
+     "espera_disco_s": 0.515019125,
+     "latencia_disco_ms": 5.282992999999999,
+     "ok": true,
+     "error": null
+    },
+    {
+     "herramienta": "copyza-app",
+     "conjunto": "grandes",
+     "repeticion": 2,
+     "segundos": 0.40334967,
+     "cpu_usuario_s": 0.128878,
+     "cpu_sistema_s": 0.2672199999999999,
+     "espera_disco_s": 0.515344386,
+     "latencia_disco_ms": 5.481836,
+     "ok": true,
+     "error": null
+    },
+    {
+     "herramienta": "copyza-cli",
+     "conjunto": "grandes",
+     "repeticion": 2,
+     "segundos": 0.287388135,
+     "cpu_usuario_s": 0.003697999999999979,
+     "cpu_sistema_s": 0.22475899999999993,
+     "espera_disco_s": 0.515803723,
+     "latencia_disco_ms": 5.94887,
+     "ok": true,
+     "error": null
+    },
+    {
+     "herramienta": "copyza-cli",
+     "conjunto": "grandes",
+     "repeticion": 3,
+     "segundos": 0.357271237,
+     "cpu_usuario_s": 0.008036000000000043,
+     "cpu_sistema_s": 0.2561340000000001,
+     "espera_disco_s": 0.516582311,
+     "latencia_disco_ms": 5.368542,
+     "ok": true,
+     "error": null
+    },
+    {
+     "herramienta": "copyza-app",
+     "conjunto": "grandes",
+     "repeticion": 3,
+     "segundos": 0.425251333,
+     "cpu_usuario_s": 0.11935899999999999,
+     "cpu_sistema_s": 0.29515,
+     "espera_disco_s": 0.514307998,
+     "latencia_disco_ms": 5.50948,
+     "ok": true,
+     "error": null
+    }
+   ]
+  },
+  "motor": {
+   "grandes copyza-app": {
+    "mediana_ms": 301,
+    "muestras_ms": [
+     290,
+     301,
+     311
+    ]
+   },
+   "grandes copyza-cli": {
+    "mediana_ms": 304,
+    "muestras_ms": [
+     266,
+     304,
+     327
+    ]
+   }
+  }
+ },
+ "nota": "Pendientes de la Fase 3 (rama pendientes-f3), release, Xvfb. velocidad: grandes, 3 repeticiones."
+}

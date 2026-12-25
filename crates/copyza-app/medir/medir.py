@@ -378,6 +378,11 @@ def resumir(sesiones):
             "intervalo_p99_ms": max(f["intervalo_ms"]["p99"] for f in fl),
             "aplicar_max_ms": max(f["aplicar_ms"]["max"] for f in fl),
             "fotogramas": sum(f["fotograma_ms"]["n"] for f in fl),
+            # Entregas aplicadas = muestras de `aplicar_ms`. Lo ideal es 1
+            # fotograma por entrega (o menos, si alguna no cambia nada).
+            "fotogramas_por_entrega": round(
+                sum(f["fotograma_ms"]["n"] for f in fl)
+                / max(1, sum(f["aplicar_ms"]["n"] for f in fl)), 2),
         }
     r["sesiones"] = len(sesiones)
     r["muestras"] = [{k: v for k, v in x.items() if k != "fluidez"} for x in sesiones]

@@ -511,3 +511,47 @@ Los JSON: [linux-2026-12-24-interfaz-antes.json](benchmarks/linux-2026-12-24-int
 - **Corregido en R8**: si llega otra entrega antes de que empiece el fotograma, cuenta la nueva (`medir.rs`, «Fluidez»). Un hilo de la interfaz parado sigue contando, porque la entrega se apunta al llamar a `upgrade_in_event_loop`.
 - **Con la corrección**, «Simple» da un p99 de 29,3 ms (la segunda tanda, solo de la fase de copia, en `copia_segunda_tanda` del JSON). En los modos con gráfica nada cambia, porque cada entrega pinta: la gráfica avanza siempre.
 - **El intervalo p99 de 300 ms en «Simple»** sale de lo mismo: pasan hasta 300 ms sin nada nuevo que pintar, y no es la interfaz parada (el fotograma más largo es de 28 ms).
+
+### Linux: pendientes de la Fase 3 (2026-12-25)
+
+Las metas que quedaron fuera al cerrar el rediseño, repetidas con la rama `pendientes-f3` en las mismas condiciones que la tabla de arriba (Xvfb, release, `humo/local.sh medir`). Qué se cambió y por qué: [diseno/fase3-rediseno §6](diseno/fase3-rediseno.md#6-metas-de-la-interfaz-en-linux-pendientes-de-la-fase-3-2026-12-25). La columna «Antes» es la de «Con el rediseño» de arriba, más una tanda de la fase de copia con el binario de `main` (`cd27b50`) la misma noche. Ningún volcado. JSON: [linux-2026-12-25-interfaz-pendientes.json](benchmarks/linux-2026-12-25-interfaz-pendientes.json).
+
+```sh
+cargo build --release -p copyza-app -p copyza-cli -p copyza-bench
+flock ~/copyza-bench/.cerrojo crates/copyza-app/humo/local.sh medir --salida nuevo.json
+# La velocidad, con rutas absolutas (local.sh cambia HOME):
+flock ~/copyza-bench/.cerrojo crates/copyza-app/humo/local.sh medir --fases velocidad --conjuntos grandes \
+    --repeticiones-velocidad 3 --corpus ~/copyza-bench/corpus --destino ~/copyza-bench/destino-gui
+cargo build --profile distribucion -p copyza-app   # el binario con LTO completo
+```
+
+| Medida | Meta | Antes | Ahora | |
+|---|---|---|---|---|
+| Fotogramas por entrega del puente, Simple / Con gráfica / Con gráfica y cola | 1 | 1,57 / 2,33 / 2,30 | **0,86 / 1,27 / 1,27** | el segundo fotograma, quitado |
+| CPU de la interfaz copiando, Simple | ≤ 2 % | 2,49-2,59 % | **2,40-2,49 %** | ✗, ver abajo |
+| CPU de la interfaz copiando, Con gráfica (sin movimiento) | ≤ 4 % | 3,78-3,98 % (3,78-3,88) | **3,68-3,78 %** (3,48-3,68) | ✓ |
+| CPU de la interfaz copiando, Con gráfica y cola | ≤ 4 % | 4,18-4,28 % | **3,98-4,00 %** | ✓ por poco |
+| CPU del proceso copiando (Simple / gráfica / cola) | — | 6,8 / 7,7-8,2 / 8,6 % | 7,0 / 8,0 / 8,4-8,6 % | = |
+| Memoria con una copia, Simple / Con gráfica / Con gráfica y cola | < 70 MB | 62,5 / 63,6 / 63,9 MiB | **60,9 / 61,6 / 61,8 MiB** | −2 MiB |
+| 100 copias: crece el reposo, tarjetas abiertas | ≤ 5 MB | +83,7 MiB | **+6,9 / +8,3 MiB** (dos tandas) | casi |
+| 100 copias: crece el reposo, tarjetas cerradas | ≤ 5 MB | +52,0 MiB | **+3,2 / +4,0 MiB** | ✓ |
+| 10 tareas a la vez: memoria / CPU de la interfaz | < 80 MB | 291 MiB / 4,5 % | **288 MiB / 3,1-3,3 %** | ✗, es el motor |
+| `grandes`, la GUI frente a la CLI (duración según el motor, mediana de 3) | ≥ 99 % | — | **301 / 304 ms (101 %)** | ✓ |
+| Latencia entrega → fotograma, p50 / p99 | p99 ≤ 20 ms | 3,5-4,2 / 29-33 ms | **3,8-4,5 / 32-36 ms** | ✗, ver abajo |
+| Fotograma más largo / p99 | ≤ 100 ms | 28-31 / 3,5-5,6 ms | 30-33 / 4,1-5,6 ms | = |
+| Arranque en caliente / en frío | ≤ 200 / 400 ms | 56,1 / 93,2 ms | 57,7 / 94,3 ms | = |
+| Memoria y CPU en reposo | < 60 MB, 0 % | 23,7 MiB, 0,0 % | 23,3 MiB, 0,0 % | = |
+| CPU con la ventana oculta | ≤ 0,3 % | 0,1 % | 0,1 % | = |
+| Pausar se ve / Cancelar se ve / Cancelar termina (medianas) | ≤ 100 ms / 1 s | 4,2 / 3,3 / 18,9 ms | 4,5 / 3,1 / 17,8 ms | = |
+| Binario release, sin símbolos | ≤ 20 MiB | 31,5 MiB (33 000 528 bytes) | **29,1 MiB** (30 505 936) | ✗ |
+| Binario con el perfil `distribucion` (`lto = "fat"`) | ≤ 20 MiB | — | **25,6 MiB** (26 842 248) | ✗, ver abajo |
+
+Los fotogramas por entrega salen de `fotogramas_por_entrega`, nuevo en el resumen de `medir.py`; la columna «Antes» se midió con la misma cuenta. La CPU en dos cifras es de dos tandas (la de `medir` y la de una sesión de 10 s midiendo solo el hilo de la interfaz, de usuario y de sistema por separado: el sistema es 0,1-0,2 puntos).
+
+**Lo que no se alcanza, y por qué (medido).**
+
+1. **CPU en «Simple», 2,4-2,5 %**: con un fotograma por entrega, lo que queda es el coste de cada fotograma, mediana 2,6 ms. Con `SLINT_SOFTWARE_RENDERER_PARLEY_DISABLED=1` la misma sesión da 1,7 % y 1,5 ms: la mayor parte es el maquetado del texto con parley. Ese modo cambia cómo se dibuja el texto, así que no se usa.
+2. **Latencia p99, 32-36 ms**: la mediana es de 4 ms. El p99 son las dos o tres entregas que caen en los fotogramas más largos (28-33 ms, uno o dos por sesión).
+3. **Memoria con 10 tareas, 288 MiB**: diez regiones de 17 MiB y cuatro de 8 MiB, los búferes de cada motor en marcha, más 224 hilos (20 MiB de pilas). Es el motor, no la ventana.
+4. **Binario**: lo fijo (datos de ICU del segmentador de texto, zbus, el código que genera Slint, los decodificadores de imagen de Slint, `.eh_frame`) pasa de 20 MiB. Detalle en fase3-rediseno §6.
+5. **100 copias con las tarjetas abiertas, +6,9-8,3 MiB**: unos 70 KiB por tarjeta abierta; con las tarjetas cerradas, +3,2-4,0 MiB.

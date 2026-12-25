@@ -245,6 +245,55 @@ impl Compartido {
     }
 }
 
+/// Las copias terminadas cuya tarea ya se soltó (hilo de la interfaz).
+#[derive(Default)]
+struct Liberar {
+    app: std::rc::Weak<Interior>,
+    liberadas: std::collections::HashSet<IdTarea>,
+}
+
+thread_local! {
+    static LIBERAR: std::cell::RefCell<Liberar> = std::cell::RefCell::default();
+}
+
+/// Suelta la [`Tarea`] de cada copia que acaba de terminar (su hilo, su
+/// informe y su mando: la tarjeta sigue con la instantánea del puente) y
+/// devuelve al sistema la memoria libre del asignador
+/// ([`copyza_io::devolver_memoria_libre`]). Lo hace el hilo de servicios:
+/// esperar al hilo de la tarea puede tardar lo que tarde en cerrar su diario.
+/// Sin esto, cada copia terminada retiene su tarea hasta que se cierra la
+/// tarjeta y la memoria liberada se queda en las arenas de glibc (fase
+/// `cien` de medir.py, `docs/benchmarks.md`).
+fn liberar_terminadas(inst: &copyza_vista::Instantanea) {
+    let (app, nuevas) = LIBERAR.with_borrow_mut(|l| {
+        let nuevas: Vec<IdTarea> = inst
+            .tareas
+            .iter()
+            .filter(|t| t.terminada())
+            .map(|t| t.id)
+            .filter(|id| l.liberadas.insert(*id))
+            .collect();
+        // Las que ya no están (tarjeta cerrada) no hace falta recordarlas.
+        l.liberadas.retain(|id| inst.tarea(*id).is_some());
+        (l.app.upgrade(), nuevas)
+    });
+    let Some(app) = app else { return };
+    if nuevas.is_empty() {
+        return;
+    }
+    let c = Arc::clone(&app.compartido);
+    app.servicios.encargar(move || {
+        for id in nuevas {
+            if let Some(t) = c.soltar(id)
+                && let Err(e) = t.esperar()
+            {
+                eprintln!("copyza-app: {e}");
+            }
+        }
+        copyza_io::devolver_memoria_libre();
+    });
+}
+
 /// Hilo de servicios: una cola de trabajos lentos.
 struct Servicios {
     cola: Option<Sender<Box<dyn FnOnce() + Send>>>,
@@ -353,6 +402,8 @@ impl App {
                         crate::ajustes::observar(&ui, &inst);
                         // --- K: región viva (fin, errores y conflictos) ---
                         crate::accesibilidad::anunciar(&ui, &inst);
+                        // Las terminadas sueltan su tarea y la memoria libre.
+                        liberar_terminadas(&inst);
                         // --- L: medida de la interfaz ---
                         crate::medir::aplicada(&ui, &inst, antes);
                     }
@@ -380,6 +431,10 @@ impl App {
                 servicios: Servicios::iniciar()?,
             }),
         };
+        LIBERAR.with_borrow_mut(|l| {
+            l.app = Rc::downgrade(&app.interior);
+            l.liberadas.clear();
+        });
         app.conectar_tarjetas(ui);
         app.conectar_pendientes(ui);
         // --- E: conflictos ---
@@ -783,6 +838,9 @@ impl App {
                 {
                     eprintln!("copyza-app: {e}");
                 }
+                // Lo que la tarjeta y el puente tenían de la copia ya se
+                // soltó (o se está soltando): que vuelva al sistema.
+                copyza_io::devolver_memoria_libre();
             });
         });
 

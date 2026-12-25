@@ -254,9 +254,43 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.miniz_oxide]
 opt-level = "s"
+# Pendientes de la Fase 3 (binario de la interfaz, `docs/benchmarks.md`): el
+# código que genera Slint de los `.slint` (copyza-app) es lo que más pesa y no
+# es camino caliente del motor, que va en copyza-core y copyza-io; las
+# fuentes (lectura de contornos y rasterizado de glifos, que se cachean) y el
+# renderizador OpenGL opcional, tampoco.
+[profile.release.package.copyza-app]
+opt-level = "s"
+# Con un ajuste propio para el paquete del binario, Cargo 1.100 deja de
+# aplicarle el `strip` del perfil: hay que repetirlo (y quitarlo en
+# bench-release, abajo).
+strip = "symbols"
+[profile.release.package.skrifa]
+opt-level = "s"
+[profile.release.package."read-fonts"]
+opt-level = "s"
+[profile.release.package.fontique]
+opt-level = "s"
+[profile.release.package.femtovg]
+opt-level = "s"
+[profile.release.package."i-slint-renderer-femtovg"]
+opt-level = "s"
+[profile.release.package.glow]
+opt-level = "s"
+
+# Perfil de los binarios que se publican: como release, con LTO completo
+# (todo el programa en una sola unidad: más pequeño). No va en release porque
+# enlazar así copyza-app dispara la memoria y el tiempo de compilación (ver
+# `docs/benchmarks.md`, «Binario»), y release es lo que compilan los tests de
+# velocidad y las medidas en el portátil.
+[profile.distribucion]
+inherits = "release"
+lto = "fat"
 
 # Perfil para comparativas: como release, pero con símbolos para perfilar.
 [profile.bench-release]
 inherits = "release"
 debug = "line-tables-only"
+strip = "none"
+[profile.bench-release.package.copyza-app]
 strip = "none"

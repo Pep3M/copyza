@@ -25,6 +25,7 @@ mod error;
 pub mod escritorio;
 mod fisico;
 mod flujo;
+mod memoria;
 mod metadatos;
 mod nombres;
 mod plataforma;
@@ -44,6 +45,7 @@ pub use dispositivo::{ClaseDisco, DiscoFisico, IdDisco, describir};
 pub use error::{ClaseError, ErrorIo, MotivoNombre, Operacion};
 pub use fisico::posicion_fisica;
 pub use flujo::UMBRAL_DOBLE_BUFFER;
+pub use memoria::{UMBRAL_MMAP, devolver_memoria_libre, preparar_proceso_largo};
 pub use metadatos::{
     EstadoEntrada, InformeMetadatos, OpcionesMetadatos, ParteMetadatos, TipoEntrada,
 };
