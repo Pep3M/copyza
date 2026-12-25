@@ -112,7 +112,13 @@ fn instalar_estado_y_quitar_dejan_todo_como_estaba() {
     let desktop =
         std::fs::read_to_string(raiz.join("home/.local/share/applications/copyza.desktop"))
             .expect("desktop");
-    assert!(desktop.contains(app_texto), "{desktop}");
+    // La ruta, con el escape del formato (en Windows, las `\` dobladas).
+    assert!(
+        desktop.lines().any(|l| l.starts_with("Exec=")
+            && l.contains("copyza-app")
+            && l.ends_with(" --nueva -- %F")),
+        "{desktop}"
+    );
 
     let mut quitar = vec!["quitar"];
     quitar.extend(GESTORES);
